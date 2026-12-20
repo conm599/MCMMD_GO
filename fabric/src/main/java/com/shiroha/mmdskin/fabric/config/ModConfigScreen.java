@@ -109,6 +109,28 @@ public final class ModConfigScreen {
             .setSaveConsumer(value -> data.firstPersonCameraVerticalOffset = value.intValue() / 1000.0F)
             .build());
 
+        BooleanListEntry neckCutEntry = entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.first_person_neck_cut"),
+                data.firstPersonNeckCutEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_neck_cut.tooltip"))
+            .setSaveConsumer(value -> data.firstPersonNeckCutEnabled = value)
+            .build();
+        category.addEntry(neckCutEntry);
+
+        category.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.first_person_neck_cut_offset"),
+                Math.round(data.firstPersonNeckCutOffset * 20.0F),
+                -80, 80)
+            .setDefaultValue(0)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_neck_cut_offset.tooltip"))
+            .setTextGetter(value -> Component.literal(String.format(Locale.ROOT, "%.2f", value.intValue() / 20.0F)))
+            .setRequirement(Requirement.isTrue(neckCutEntry))
+            .setSaveConsumer(value -> data.firstPersonNeckCutOffset = value.intValue() / 20.0F)
+            .build());
+
         category.addEntry(entryBuilder
             .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.model_height_arm_reach"),

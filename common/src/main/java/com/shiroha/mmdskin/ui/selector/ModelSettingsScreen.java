@@ -23,7 +23,7 @@ public class ModelSettingsScreen extends Screen {
     private static final int PANEL_WIDTH = 140;
     private static final int PANEL_MARGIN = 4;
     private static final int HEADER_HEIGHT = 28;
-    private static final int FOOTER_HEIGHT = 20;
+    private static final int FOOTER_HEIGHT = 38;
 
     private static final int COLOR_PANEL_BG = 0xFF101418;
     private static final int COLOR_PANEL_BORDER = 0xFF2A3A4A;
@@ -82,7 +82,14 @@ public class ModelSettingsScreen extends Screen {
         listBottom = panelY + panelH - FOOTER_HEIGHT;
         updateMaxScroll();
 
-        int btnY = listBottom + 4;
+        int packBtnY = listBottom + 3;
+        this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.mmdskin.model_settings.anim_pack"),
+                        btn -> Minecraft.getInstance().gui.setScreen(
+                                new com.shiroha.mmdskin.ui.selector.anim.AnimationSelectionScreen(this)))
+                .bounds(panelX + 4, packBtnY, PANEL_WIDTH - 8, 14).build());
+
+        int btnY = listBottom + 20;
         int btnW = (PANEL_WIDTH - 16) / 3;
 
         this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_settings.save"), btn -> saveAndClose())

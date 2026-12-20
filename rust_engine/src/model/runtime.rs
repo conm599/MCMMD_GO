@@ -235,6 +235,12 @@ pub struct MmdModel {
     /// 所以这里绝不能跟着 `first_person_enabled` 走 ——
     /// 否则会覆盖 VRM 作者自己安排的第一人称网格。
     head_mask_enabled: bool,
+    /// 手动脖子水平切割平面开关（启用时绕过整块材质隐藏，按 plane_y 精确裁剪三角形）
+    first_person_neck_cut_enabled: bool,
+    /// 手动切割平面相对 `head_cutoff_y` 的 Y 偏移（模型局部空间单位）
+    first_person_neck_cut_offset: f32,
+    /// 自动骨骼权重头部掩码缓存，关闭手动切割平面时可直接恢复
+    auto_head_vertex_mask: Vec<bool>,
     /// CPU 蒙皮路径的头部掩码过滤结果（None = 未过滤，索引缓冲与原始完全一致）
     cpu_head_filter: Option<CpuHeadFilter>,
     /// 头部检测是否已初始化
@@ -366,6 +372,9 @@ impl MmdModel {
             head_cutoff_y: None,
             head_vertex_mask: Vec::new(),
             head_mask_enabled: false,
+            first_person_neck_cut_enabled: false,
+            first_person_neck_cut_offset: 0.0,
+            auto_head_vertex_mask: Vec::new(),
             cpu_head_filter: None,
             head_detection_initialized: false,
             eye_bone_index: None,
@@ -412,7 +421,7 @@ impl MmdModel {
         let user_visible = self.user_material_visibility_snapshot();
         self.replace_material_visibility(user_visible);
 
-        if self.first_person_enabled {
+        if self.first_person_enabled && !self.first_person_neck_cut_enabled {
             self.apply_first_person_material_mask();
         }
         if self.vr_hand_mode != 0 {
@@ -937,8 +946,9 @@ impl MmdModel {
             }
         }
 
-        // 5. 掩码算完后立刻刷新两条渲染路径的过滤结果，
-        // 否则「先开第一人称、后算头部检测」的顺序下掩码会一直不生效。
+        // 5. 保存自动骨骼权重掩码，并按当前模式（自动/手动切割平面）刷新两条渲染路径
+        self.auto_head_vertex_mask = self.head_vertex_mask.clone();
+        self.rebuild_active_head_vertex_mask();
         self.refresh_head_mask_geometry();
 
         // 6. 查找眼睛骨骼（用于第一人称相机位置）
@@ -1048,8 +1058,49 @@ impl MmdModel {
         // 三角形级头部隐藏：材质级隐藏救不了「身体皮肤与脖子皮肤同材质」的模型，
         // 这里同步刷新顶点掩码的过滤结果（并让 GPU 拓扑缓存失效重建）。
         self.head_mask_enabled = enabled;
+        self.rebuild_active_head_vertex_mask();
         self.refresh_head_mask_geometry();
         self.refresh_effective_material_visibility();
+    }
+
+    /// 设置第一人称手动脖子水平切割平面（相对 `head_cutoff_y` 的 Y 偏移，模型局部空间）。
+    pub fn set_first_person_neck_cut(&mut self, enabled: bool, offset: f32) {
+        let clamped_offset = if offset.is_finite() {
+            offset.clamp(-4.0, 4.0)
+        } else {
+            0.0
+        };
+        if self.first_person_neck_cut_enabled == enabled
+            && (self.first_person_neck_cut_offset - clamped_offset).abs() <= 1e-5
+        {
+            return;
+        }
+        self.first_person_neck_cut_enabled = enabled;
+        self.first_person_neck_cut_offset = clamped_offset;
+        if self.vrm_runtime_state.is_some() {
+            return;
+        }
+        if !self.head_detection_initialized {
+            self.init_head_detection();
+        } else {
+            self.rebuild_active_head_vertex_mask();
+            self.refresh_head_mask_geometry();
+        }
+        self.refresh_effective_material_visibility();
+    }
+
+    fn rebuild_active_head_vertex_mask(&mut self) {
+        if self.first_person_neck_cut_enabled {
+            let base_y = self.head_cutoff_y.unwrap_or(0.0);
+            let plane_y = base_y + self.first_person_neck_cut_offset;
+            self.head_vertex_mask = self
+                .vertices
+                .iter()
+                .map(|v| v.position.y >= plane_y)
+                .collect();
+        } else if !self.auto_head_vertex_mask.is_empty() {
+            self.head_vertex_mask = self.auto_head_vertex_mask.clone();
+        }
     }
 
     /// 依据当前的第一人称开关与头部顶点掩码，重算两条渲染路径要用的过滤结果。
@@ -3605,5 +3656,33 @@ mod tests {
             "switching back to GPU skinning left CPU-skinned vertex dirty: {}",
             model.update_positions[0].x
         );
+    }
+
+    #[test]
+    fn manual_neck_cut_plane_slices_by_height_and_skips_blanket_material_hide() {
+        let mut model = make_head_mask_test_model();
+        model.set_first_person_mode(true);
+        assert!(!model.is_material_visible(1), "auto mode hides pure head material");
+
+        // 开启手动切割平面，偏移 0.0 -> 平面 = head_cutoff_y (10.0)
+        model.set_first_person_neck_cut(true, 0.0);
+        assert!(model.is_material_visible(1), "manual plane must not blanket-hide head material");
+        let at_zero: Vec<bool> = model.head_vertex_mask.clone();
+        for (i, v) in model.vertices.iter().enumerate() {
+            assert_eq!(at_zero[i], v.position.y >= 10.0);
+        }
+
+        // 抬高平面 +2.0 -> 隐藏更少顶点；降低平面 -2.0 -> 隐藏更多顶点
+        model.set_first_person_neck_cut(true, 2.0);
+        let higher_masked = model.head_vertex_mask.iter().filter(|&&x| x).count();
+        model.set_first_person_neck_cut(true, -2.0);
+        let lower_masked = model.head_vertex_mask.iter().filter(|&&x| x).count();
+        assert!(higher_masked <= lower_masked);
+
+        // 非有限数值回退 0.0，且关闭后恢复自动骨骼权重掩码
+        model.set_first_person_neck_cut(true, f32::NAN);
+        assert_eq!(model.first_person_neck_cut_offset, 0.0);
+        model.set_first_person_neck_cut(false, 0.0);
+        assert!(!model.is_material_visible(1), "disabling manual plane restores auto hiding");
     }
 }

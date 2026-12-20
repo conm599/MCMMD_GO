@@ -727,3 +727,273 @@ impl Default for AnimationLayerManager {
         Self::new(4)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::VmdFile;
+    use crate::skeleton::BoneLink;
+    use std::path::PathBuf;
+
+    fn resource_dir(sub: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../common/src/main/resources/assets/mmdskin")
+            .join(sub)
+    }
+
+    fn build_test_skeleton() -> BoneManager {
+        let mut bm = BoneManager::new();
+        let center = BoneLink::new("センター".to_string());
+        let left_leg = BoneLink::new("左足ＩＫ".to_string());
+        let mut right_shoulder = BoneLink::new("右肩".to_string());
+        right_shoulder.parent_index = 0;
+        let mut right_arm = BoneLink::new("右腕".to_string());
+        right_arm.parent_index = 2;
+        bm.add_bone(center);
+        bm.add_bone(left_leg);
+        bm.add_bone(right_shoulder);
+        bm.add_bone(right_arm);
+        bm
+    }
+
+    #[test]
+    fn all_new_action_vmds_load_with_expected_frame_counts() {
+        let expected = [
+            ("walk.vmd", 40),
+            ("jog.vmd", 24),
+            ("run.vmd", 20),
+            ("jump.vmd", 30),
+            ("mine.vmd", 30),
+            ("place.vmd", 24),
+            ("hurt.vmd", 30),
+            ("sit_down.vmd", 30),
+            ("stand_up.vmd", 30),
+            ("swingLeft.vmd", 24),
+            ("Drink.vmd", 48),
+            ("itemActive_minecraft.bow_Left_using.vmd", 54),
+            ("itemActive_minecraft.iron_sword_Right_swinging.vmd", 32),
+            ("swim.vmd", 40),
+        ];
+        let dir = resource_dir("default_anim_new");
+        for (name, max_frame) in expected {
+            let vmd = VmdFile::load(dir.join(name))
+                .unwrap_or_else(|e| panic!("Failed to load {}: {}", name, e));
+            assert_eq!(
+                vmd.max_frame(),
+                max_frame,
+                "Unexpected frame count for {}",
+                name
+            );
+            assert!(
+                !vmd.motion.bone_tracks.is_empty(),
+                "{} should contain bone tracks",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn all_eight_ragdoll_death_vmds_load_and_hold_after_frame_22() {
+        let files = [
+            "death_01_supine_spread.vmd",
+            "death_02_prone.vmd",
+            "death_03_left_curl.vmd",
+            "death_04_right_spread.vmd",
+            "death_05_kneel_prone.vmd",
+            "death_06_supine_tuck.vmd",
+            "death_07_prone_reach.vmd",
+            "death_08_supine_twist.vmd",
+        ];
+        let dir = resource_dir("default_ragdoll");
+        for name in files {
+            let vmd = VmdFile::load(dir.join(name))
+                .unwrap_or_else(|e| panic!("Failed to load {}: {}", name, e));
+            assert_eq!(vmd.max_frame(), 36, "Expected 36 frames for {}", name);
+            for bone_name in vmd.motion.bone_track_names() {
+                let f22 = vmd.motion.find_bone_transform(bone_name, 22, 0.0);
+                let f36 = vmd.motion.find_bone_transform(bone_name, 36, 0.0);
+                assert!(
+                    (f22.translation - f36.translation).length() < 1e-3,
+                    "{} bone {} moved after frame 22: {:?} vs {:?}",
+                    name,
+                    bone_name,
+                    f22.translation,
+                    f36.translation
+                );
+                assert!(
+                    f22.orientation.dot(f36.orientation).abs() > 0.999,
+                    "{} bone {} rotated after frame 22",
+                    name,
+                    bone_name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_17_new_vmds_exclude_physics_bones_and_unknown_morphs() {
+        let forbidden_substrings = ["髪", "スカート", "マント", "耳", "リボン", "hair", "skirt"];
+        let allowed_morphs = ["まばたき", "にこり", "あ"];
+
+        let mut paths = Vec::new();
+        for sub in ["default_anim_new", "default_ragdoll"] {
+            let dir = resource_dir(sub);
+            for entry in std::fs::read_dir(&dir).expect("read dir") {
+                let path = entry.expect("entry").path();
+                if path.extension().and_then(|e| e.to_str()) == Some("vmd") {
+                    paths.push(path);
+                }
+            }
+        }
+        assert_eq!(paths.len(), 22, "Expected 22 new VMD files (14 actions + 8 ragdoll)");
+
+        for path in paths {
+            let vmd = VmdFile::load(&path).expect("load vmd");
+            for bone_name in vmd.motion.bone_tracks.keys() {
+                for bad in forbidden_substrings {
+                    assert!(
+                        !bone_name.contains(bad),
+                        "{:?} should not drive physics bone {}",
+                        path.file_name(),
+                        bone_name
+                    );
+                }
+            }
+            for morph_name in vmd.motion.morph_tracks.keys() {
+                assert!(
+                    allowed_morphs.contains(&morph_name.as_str()),
+                    "{:?} uses unexpected morph {}",
+                    path.file_name(),
+                    morph_name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn right_arm_bone_mask_preserves_leg_motion_from_base_layer() {
+        let walk_vmd = VmdFile::load(resource_dir("default_anim_new").join("walk.vmd")).unwrap();
+        let mine_vmd = VmdFile::load(resource_dir("default_anim_new").join("mine.vmd")).unwrap();
+        let walk = Arc::new(VmdAnimation::from_vmd_file(walk_vmd));
+        let mine = Arc::new(VmdAnimation::from_vmd_file(mine_vmd));
+
+        let mut bm_walk_only = build_test_skeleton();
+        let mut mm_walk_only = MorphManager::new();
+        let mut walk_layer = AnimationLayer::new(0, "Base");
+        walk_layer.set_animation(Some(Arc::clone(&walk)));
+        walk_layer.play();
+        walk_layer.seek_to(10.0);
+        walk_layer.evaluate(&mut bm_walk_only, &mut mm_walk_only);
+        let expected_leg_pos = bm_walk_only.get_bone(1).unwrap().animation_translate;
+        let expected_leg_rot = bm_walk_only.get_bone(1).unwrap().animation_rotate;
+
+        let mut bm_mine_only = build_test_skeleton();
+        let mut mm_mine_only = MorphManager::new();
+        let mut mine_only = AnimationLayer::new(1, "Action");
+        mine_only.set_animation(Some(Arc::clone(&mine)));
+        mine_only.play();
+        mine_only.seek_to(10.0);
+        mine_only.evaluate(&mut bm_mine_only, &mut mm_mine_only);
+        let expected_arm_rot = bm_mine_only.get_bone(3).unwrap().animation_rotate;
+
+        let mut bm_masked = build_test_skeleton();
+        let mut mm_masked = MorphManager::new();
+        let mut mgr = AnimationLayerManager::new(4);
+        mgr.set_layer_animation(0, Some(walk));
+        mgr.play_layer(0);
+        mgr.seek_layer(0, 10.0);
+
+        mgr.set_layer_animation(1, Some(mine));
+        mgr.play_layer(1);
+        mgr.seek_layer(1, 10.0);
+        let mask: HashSet<usize> = [2usize, 3usize].into_iter().collect();
+        mgr.get_layer_mut(1).unwrap().set_bone_mask(Some(mask));
+
+        mgr.evaluate_normalized(&mut bm_masked, &mut mm_masked);
+
+        let leg = bm_masked.get_bone(1).unwrap();
+        assert!((leg.animation_translate - expected_leg_pos).length() < 1e-4);
+        assert!(leg.animation_rotate.dot(expected_leg_rot).abs() > 0.9999);
+
+        let arm = bm_masked.get_bone(3).unwrap();
+        assert!(arm.animation_rotate.dot(expected_arm_rot).abs() > 0.9999);
+    }
+
+    #[test]
+    fn layer_3_hurt_one_shot_finishes_and_clears_without_nans() {
+        let hurt_vmd = VmdFile::load(resource_dir("default_anim_new").join("hurt.vmd")).unwrap();
+        let hurt = Arc::new(VmdAnimation::from_vmd_file(hurt_vmd));
+
+        let mut bm = build_test_skeleton();
+        let mut mm = MorphManager::new();
+        let mut mgr = AnimationLayerManager::new(4);
+        mgr.set_layer_loop(3, false);
+        mgr.transition_layer_to(3, Some(hurt), 0.04, &bm, &mm);
+
+        assert!(!mgr.is_layer_finished(3));
+
+        // 模拟 35 帧 @ 30fps（> 30 帧）
+        for _ in 0..35 {
+            mgr.update(1.0 / 30.0);
+            mgr.evaluate_normalized(&mut bm, &mut mm);
+            for i in 0..bm.bone_count() {
+                let bone = bm.get_bone(i).unwrap();
+                assert!(bone.animation_translate.is_finite());
+                assert!(bone.animation_rotate.is_finite());
+            }
+        }
+
+        assert!(mgr.is_layer_finished(3), "Non-looping hurt layer must report finished");
+        mgr.transition_layer_to(3, None, 0.18, &bm, &mm);
+        assert!(mgr.is_layer_finished(3));
+        assert_eq!(mgr.active_layer_count(), 0);
+    }
+
+    #[test]
+    fn updated_run_and_hand_vmds_use_tilted_apose_elbow_axis() {
+        let files = [
+            "jog.vmd",
+            "run.vmd",
+            "swingLeft.vmd",
+            "Drink.vmd",
+            "itemActive_minecraft.bow_Left_using.vmd",
+            "itemActive_minecraft.iron_sword_Right_swinging.vmd",
+            "swim.vmd",
+        ];
+        let dir = resource_dir("default_anim_new");
+        for name in files {
+            let vmd = VmdFile::load(dir.join(name)).expect("load vmd");
+            let max_y = ["右ひじ", "左ひじ"]
+                .iter()
+                .filter_map(|bone| vmd.motion.bone_tracks.get(*bone))
+                .flat_map(|track| track.keyframes.values())
+                .map(|kf| kf.orientation.y.abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_y > 0.05,
+                "{} elbows should use tilted A-pose (x, ±y) axis, got max |y|={}",
+                name,
+                max_y
+            );
+        }
+    }
+
+    #[test]
+    fn mine_and_place_preserve_lower_body_bones_in_vmd() {
+        let dir = resource_dir("default_anim_new");
+        for name in ["mine.vmd", "place.vmd"] {
+            let vmd = VmdFile::load(dir.join(name)).unwrap();
+            if vmd.motion.bone_tracks.contains_key("左足ＩＫ") {
+                let f0 = vmd.motion.find_bone_transform("左足ＩＫ", 0, 0.0);
+                for f in [5u32, 10, 15, 20] {
+                    let fx = vmd.motion.find_bone_transform("左足ＩＫ", f, 0.0);
+                    assert!(
+                        (f0.translation - fx.translation).length() < 1e-3,
+                        "{} should keep left leg IK stationary",
+                        name
+                    );
+                }
+            }
+        }
+    }
+}

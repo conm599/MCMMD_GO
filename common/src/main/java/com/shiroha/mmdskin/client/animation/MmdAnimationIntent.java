@@ -1,4 +1,4 @@
-// 负责以不可变值描述一次模型帧更新需要的基础、动作与姿态动画。
+// 负责以不可变值描述一次模型帧更新需要的基础、动作、姿态与受击动画。
 package com.shiroha.mmdskin.client.animation;
 
 import java.util.Objects;
@@ -6,13 +6,20 @@ import java.util.Objects;
 public record MmdAnimationIntent(
         String baseAnimation,
         Action action,
-        String postureAnimation) {
-    private static final MmdAnimationIntent NONE = new MmdAnimationIntent(null, Action.clear(), null);
+        String postureAnimation,
+        String hurtAnimation,
+        boolean hurtTriggered) {
+    private static final MmdAnimationIntent NONE = new MmdAnimationIntent(null, Action.clear(), null, null, false);
+
+    public MmdAnimationIntent(String baseAnimation, Action action, String postureAnimation) {
+        this(baseAnimation, action, postureAnimation, null, false);
+    }
 
     public MmdAnimationIntent {
         baseAnimation = normalize(baseAnimation);
         action = Objects.requireNonNull(action, "action");
         postureAnimation = normalize(postureAnimation);
+        hurtAnimation = normalize(hurtAnimation);
     }
 
     public static MmdAnimationIntent none() {
@@ -32,9 +39,15 @@ public record MmdAnimationIntent(
             String secondaryAnimation,
             String fallbackAnimation,
             boolean loop,
-            boolean preserveCurrent) {
-        private static final Action CLEAR = new Action(null, null, null, true, false);
-        private static final Action PRESERVE = new Action(null, null, null, true, true);
+            boolean preserveCurrent,
+            boolean maskRightArm) {
+        private static final Action CLEAR = new Action(null, null, null, true, false, false);
+        private static final Action PRESERVE = new Action(null, null, null, true, true, false);
+
+        public Action(String primaryAnimation, String secondaryAnimation, String fallbackAnimation,
+                      boolean loop, boolean preserveCurrent) {
+            this(primaryAnimation, secondaryAnimation, fallbackAnimation, loop, preserveCurrent, false);
+        }
 
         public Action {
             primaryAnimation = normalize(primaryAnimation);
@@ -52,7 +65,12 @@ public record MmdAnimationIntent(
 
         public static Action play(String primaryAnimation, String secondaryAnimation,
                                   String fallbackAnimation, boolean loop) {
-            return new Action(primaryAnimation, secondaryAnimation, fallbackAnimation, loop, false);
+            return new Action(primaryAnimation, secondaryAnimation, fallbackAnimation, loop, false, false);
+        }
+
+        public static Action playMaskedRightArm(String primaryAnimation, String secondaryAnimation,
+                                                String fallbackAnimation, boolean loop) {
+            return new Action(primaryAnimation, secondaryAnimation, fallbackAnimation, loop, false, true);
         }
 
         public boolean clearsLayer() {
