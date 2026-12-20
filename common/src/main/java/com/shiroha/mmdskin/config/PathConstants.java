@@ -16,6 +16,8 @@ public final class PathConstants {
     public static final String SCENE_MODEL_DIR = "SceneModel";
 
     public static final String DEFAULT_ANIM_DIR = "DefaultAnim";
+    public static final String DEFAULT_ANIM_NEW_DIR = "DefaultAnimNew";
+    public static final String RAGDOLL_ANIM_DIR = "Ragdoll";
     public static final String CUSTOM_ANIM_DIR = "CustomAnim";
     public static final String STAGE_ANIM_DIR = "StageAnim";
     public static final String MODEL_ANIMS_DIR = "anims";
@@ -31,6 +33,7 @@ public final class PathConstants {
     public static final String MORPH_WHEEL_CONFIG = "morph_wheel.json";
     public static final String MAIN_CONFIG = "config.json";
     public static final String STAGE_CONFIG = "stage_config.json";
+    public static final String ANIMATION_SELECTION_CONFIG = "animation_selection.json";
 
     public static final String VMD_EXTENSION = ".vmd";
     public static final String VPD_EXTENSION = ".vpd";
@@ -80,6 +83,14 @@ public final class PathConstants {
         return new File(getSkinRootDir(), DEFAULT_ANIM_DIR);
     }
 
+    public static File getDefaultAnimNewDir() {
+        return new File(getSkinRootDir(), DEFAULT_ANIM_NEW_DIR);
+    }
+
+    public static File getRagdollAnimDir() {
+        return new File(getSkinRootDir(), RAGDOLL_ANIM_DIR);
+    }
+
     public static File getCustomAnimDir() {
         return new File(getSkinRootDir(), CUSTOM_ANIM_DIR);
     }
@@ -118,6 +129,10 @@ public final class PathConstants {
 
     public static File getMorphWheelConfigFile() {
         return getConfigFile(MORPH_WHEEL_CONFIG);
+    }
+
+    public static File getAnimationSelectionConfigFile() {
+        return getConfigFile(ANIMATION_SELECTION_CONFIG);
     }
 
     public static File getModelAnimsDir(String modelName) {

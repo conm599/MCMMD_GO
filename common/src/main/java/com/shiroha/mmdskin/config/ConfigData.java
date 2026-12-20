@@ -91,6 +91,10 @@ public class ConfigData {
     public boolean firstPersonHeadFollowEnabled = false;
     public float firstPersonCameraForwardOffset = 0.0f;
     public float firstPersonCameraVerticalOffset = 0.0f;
+    /** 第一人称手动脖子水平切割平面开关（默认关闭，沿用自动骨骼权重隐藏）。 */
+    public boolean firstPersonNeckCutEnabled = false;
+    /** 手动切割平面相对脖子基准高度的 Y 偏移（模型局部空间，-4.0 ~ +4.0）。 */
+    public float firstPersonNeckCutOffset = 0.0f;
     /** 是否根据模型身高/臂长缩放第一人称与服务端交互距离（默认关闭，保持原版史蒂夫触及距离）。 */
     public boolean modelHeightArmReachEnabled = false;
 
@@ -251,6 +255,9 @@ public class ConfigData {
                 : 0.0f;
         ragdollPhysicsKeepSeconds = Math.max(5, Math.min(3600, ragdollPhysicsKeepSeconds));
         ragdollWorldInteractionTier = normalizeRagdollWorldInteractionTier(ragdollWorldInteractionTier);
+        firstPersonNeckCutOffset = !Float.isFinite(firstPersonNeckCutOffset)
+                ? 0.0f
+                : clamp(firstPersonNeckCutOffset, -4.0f, 4.0f);
         vrArmIKStrength = !Float.isFinite(vrArmIKStrength) ? 1.0f : clamp(vrArmIKStrength, 0.0f, 1.0f);
     }
 

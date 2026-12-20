@@ -32,6 +32,8 @@ public final class FirstPersonSession implements AutoCloseable {
     private long modelHandle;
     private ModelLease modelLease;
     private boolean desktopActive;
+    private boolean lastNeckCutEnabled;
+    private float lastNeckCutOffset = Float.NaN;
     private boolean vrActive;
     private boolean vrEyePassActive;
     private boolean eyeBoneValid;
@@ -99,9 +101,20 @@ public final class FirstPersonSession implements AutoCloseable {
             modelHandle = nextHandle;
         }
 
+        boolean neckCutEnabled = nextDesktop && ConfigManager.isFirstPersonNeckCutEnabled();
+        float neckCutOffset = ConfigManager.getFirstPersonNeckCutOffset();
         if (modelChanged || desktopActive != nextDesktop) {
             modelPort.setFirstPersonMode(nextHandle, nextDesktop);
+            modelPort.setFirstPersonNeckCut(nextHandle, neckCutEnabled, neckCutOffset);
+            lastNeckCutEnabled = neckCutEnabled;
+            lastNeckCutOffset = neckCutOffset;
             logFirstPersonInfo(nextHandle, nextDesktop);
+        } else if (nextDesktop && (lastNeckCutEnabled != neckCutEnabled
+                || Float.isNaN(lastNeckCutOffset)
+                || Math.abs(lastNeckCutOffset - neckCutOffset) > 1e-4F)) {
+            modelPort.setFirstPersonNeckCut(nextHandle, neckCutEnabled, neckCutOffset);
+            lastNeckCutEnabled = neckCutEnabled;
+            lastNeckCutOffset = neckCutOffset;
         }
         if (vrModeChanged) {
             vrRuntime.setModelVrEnabled(nextHandle, nextVr);
@@ -112,7 +125,9 @@ public final class FirstPersonSession implements AutoCloseable {
                 : FirstPersonCamera.interpolatedOrigin(player, partialTick);
         float modelYawDegrees = nextVr
                 ? bodyYawDegrees(player, partialTick)
-                : net.minecraft.util.Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
+                : FirstPersonCamera.isAimingRangedWeapon(player)
+                        ? player.getViewYRot(partialTick)
+                        : net.minecraft.util.Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
         model.setModelPositionAndYaw(
                 (float) modelOrigin.x * 0.09F,
                 (float) modelOrigin.y * 0.09F,
@@ -230,6 +245,8 @@ public final class FirstPersonSession implements AutoCloseable {
         releaseModelLease();
         modelHandle = 0L;
         desktopActive = false;
+        lastNeckCutEnabled = false;
+        lastNeckCutOffset = Float.NaN;
         vrActive = false;
         vrEyePassActive = false;
         modelScale = 1.0F;
@@ -321,6 +338,7 @@ public final class FirstPersonSession implements AutoCloseable {
         }
         try {
             if (desktopActive) {
+                modelPort.setFirstPersonNeckCut(modelHandle, false, 0.0F);
                 modelPort.setFirstPersonMode(modelHandle, false);
             }
             if (vrActive) {

@@ -8,6 +8,11 @@ import java.util.Objects;
 public final class ModelAnimationController {
     private static final float TRANSITION_SECONDS = 0.25F;
     private static final float ACTION_TRANSITION_SECONDS = 0.05F;
+    private static final float HURT_TRANSITION_IN_SECONDS = 0.04F;
+    private static final float HURT_TRANSITION_OUT_SECONDS = 0.18F;
+    private static final int HURT_LAYER = 3;
+    private static final String RIGHT_ARM_MASK_PRIMARY = "右肩";
+    private static final String RIGHT_ARM_MASK_FALLBACK = "右腕";
 
     private final AnimationRepository animations;
 
@@ -25,6 +30,7 @@ public final class ModelAnimationController {
         transitionIfChanged(model, 0, intent.baseAnimation(), true);
         applyAction(model, intent.action());
         transitionIfChanged(model, 2, intent.postureAnimation(), true);
+        applyHurt(model, intent.hurtAnimation(), intent.hurtTriggered());
     }
 
     private void applyAction(MmdModelInstance model, MmdAnimationIntent.Action action) {
@@ -32,16 +38,57 @@ public final class ModelAnimationController {
             return;
         }
         if (action.clearsLayer()) {
+            updateActionBoneMask(model, false);
             transitionIfChanged(model, 1, null, true);
             return;
         }
 
         ResolvedAnimation resolved = firstAvailable(model, action);
         if (resolved == null) {
+            updateActionBoneMask(model, false);
             transitionIfChanged(model, 1, null, true);
             return;
         }
+        updateActionBoneMask(model, action.maskRightArm());
         transitionIfChanged(model, 1, resolved.key(), resolved.handle(), action.loop());
+    }
+
+    private static void updateActionBoneMask(MmdModelInstance model, boolean maskRightArm) {
+        if (model.animationState().layer1BoneMaskSet == maskRightArm) {
+            return;
+        }
+        if (maskRightArm) {
+            boolean applied = model.setLayerBoneMask(1, RIGHT_ARM_MASK_PRIMARY);
+            if (!applied) {
+                applied = model.setLayerBoneMask(1, RIGHT_ARM_MASK_FALLBACK);
+            }
+            model.animationState().layer1BoneMaskSet = applied;
+        } else {
+            model.setLayerBoneMask(1, null);
+            model.animationState().layer1BoneMaskSet = false;
+        }
+    }
+
+    private void applyHurt(MmdModelInstance model, String hurtAnimationKey, boolean hurtTriggered) {
+        if (model.animationState().layerAnimationKeys.length <= HURT_LAYER) {
+            return;
+        }
+        if (hurtTriggered && hurtAnimationKey != null) {
+            long handle = animations.animationFor(model, hurtAnimationKey);
+            if (handle != 0L) {
+                model.animationState().layerAnimationKeys[HURT_LAYER] = hurtAnimationKey;
+                model.animationState().stateLayers[HURT_LAYER] = null;
+                model.setLayerLoop(HURT_LAYER, false);
+                model.transitionAnimation(handle, HURT_LAYER, HURT_TRANSITION_IN_SECONDS);
+                return;
+            }
+        }
+        String activeHurt = model.animationState().layerAnimationKeys[HURT_LAYER];
+        if (activeHurt != null && model.isLayerAnimationFinished(HURT_LAYER)) {
+            model.animationState().layerAnimationKeys[HURT_LAYER] = null;
+            model.animationState().stateLayers[HURT_LAYER] = null;
+            model.transitionAnimation(0L, HURT_LAYER, HURT_TRANSITION_OUT_SECONDS);
+        }
     }
 
     private ResolvedAnimation firstAvailable(MmdModelInstance model, MmdAnimationIntent.Action action) {
