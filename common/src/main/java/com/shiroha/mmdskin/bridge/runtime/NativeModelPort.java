@@ -13,6 +13,8 @@ public interface NativeModelPort {
 
     void setFirstPersonMode(long modelHandle, boolean enabled);
 
+    default void setFirstPersonNeckCut(long modelHandle, boolean enabled, float offset) {}
+
     void getEyeBonePosition(long modelHandle, float[] output);
 
     default void getHeadCameraPose(long modelHandle, float[] output) {}

@@ -13,19 +13,32 @@ import net.minecraft.world.item.ItemUseAnimation;
 
 public final class PlayerAnimationIntentExtractor {
     static final String DRINK_ANIMATION = "Drink";
+    static final String MINE_ANIMATION = "mine";
+    static final String PLACE_ANIMATION = "place";
+    static final String HURT_ANIMATION = "hurt";
+
+    private static final HurtTriggerTracker HURT_TRACKER = new HurtTriggerTracker();
 
     private PlayerAnimationIntentExtractor() {
+    }
+
+    public static void clearTrackers() {
+        HURT_TRACKER.clear();
     }
 
     public static MmdAnimationIntent capture(AbstractClientPlayer player) {
         if (player == null) {
             return MmdAnimationIntent.none();
         }
+        boolean hurtTriggered = player.getHealth() > 0.0F
+                && HURT_TRACKER.pollTriggered(player.getUUID(), player.hurtTime);
         return new MmdAnimationIntent(
                 resolveBaseState(player).propertyName,
                 resolveAction(player),
                 player.isShiftKeyDown() && !player.isVisuallyCrawling()
-                        ? EntityAnimState.State.Sneak.propertyName : null);
+                        ? EntityAnimState.State.Sneak.propertyName : null,
+                HURT_ANIMATION,
+                hurtTriggered);
     }
 
     private static EntityAnimState.State resolveBaseState(AbstractClientPlayer player) {
