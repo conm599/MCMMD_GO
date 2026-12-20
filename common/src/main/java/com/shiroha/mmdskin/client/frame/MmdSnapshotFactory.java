@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.client.frame;
 
 import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
 import com.shiroha.mmdskin.client.entity.EntityModelSelection;
+import com.shiroha.mmdskin.client.firstperson.FirstPersonCamera;
 import com.shiroha.mmdskin.client.model.ModelKey;
 import com.shiroha.mmdskin.player.animation.PlayerAnimationIntentExtractor;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
@@ -28,9 +29,12 @@ public final class MmdSnapshotFactory {
         RagdollManager.getInstance().tryEnterRagdoll(entity, modelName);
         MmdRenderSnapshot.Visibility visibility = resolveVisibility(state);
         ModelKey key = new ModelKey(modelName, entity.getStringUUID(), usageFor(context));
+        boolean aimingRanged = FirstPersonCamera.isAimingRangedWeapon(entity);
+        float effectiveBodyRot = aimingRanged ? state.bodyRot + state.yRot : state.bodyRot;
+        float effectiveHeadRelYaw = aimingRanged ? 0.0F : state.yRot;
         MmdEntityPose pose = new MmdEntityPose(
-                state.bodyRot,
-                state.yRot,
+                effectiveBodyRot,
+                effectiveHeadRelYaw,
                 state.xRot,
                 state.ageInTicks,
                 state.walkAnimationPos,
@@ -47,7 +51,7 @@ public final class MmdSnapshotFactory {
                 (float) state.x,
                 (float) state.y,
                 (float) state.z,
-                (float) Math.toRadians(state.bodyRot),
+                (float) Math.toRadians(effectiveBodyRot),
                 context == MmdRenderSnapshot.Context.WORLD);
         return new MmdRenderSnapshot(
                 entity.getUUID(),

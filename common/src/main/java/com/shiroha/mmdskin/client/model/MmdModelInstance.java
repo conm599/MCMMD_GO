@@ -29,7 +29,7 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     private final NativeAnimationPort animations;
     private final NativeModelPort modelAccess;
     private final NativeModelMatrixPort modelMatrices;
-    private final EntityAnimState animationState = new EntityAnimState(3);
+    private final EntityAnimState animationState = new EntityAnimState(4);
     private final Properties properties = new Properties();
     private final ByteBuffer rightHandStaging = handMatrixStaging();
     private final ByteBuffer leftHandStaging = handMatrixStaging();
@@ -173,6 +173,10 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
 
     public void seekLayer(int layer, float frame) {
         animations.seekLayer(requireOpenHandle(), layer, frame);
+    }
+
+    public boolean setLayerBoneMask(int layer, String rootBoneName) {
+        return modelAccess.setLayerBoneMask(requireOpenHandle(), layer, rootBoneName);
     }
 
     public void resetPhysics() {

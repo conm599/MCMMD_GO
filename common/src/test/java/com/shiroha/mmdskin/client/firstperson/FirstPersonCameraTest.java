@@ -70,6 +70,84 @@ class FirstPersonCameraTest {
         assertEquals(forward.z, offsetPos.z, 1.0E-4);
     }
 
+    @Test
+    void poseViewVectorMatchesCameraForwardDuringHeadBobSprint() {
+        float baseYaw = 132.5F;
+        float basePitch = -14.2F;
+        Quaternionf sprintHeadBob = new Quaternionf()
+                .rotationYXZ(
+                        (float) Math.toRadians(7.5),
+                        (float) Math.toRadians(-11.0),
+                        (float) Math.toRadians(4.5));
+        Quaternionf orientation = FirstPersonCamera.composeAliveHeadOrientation(baseYaw, basePitch, sprintHeadBob);
+        float[] angles = FirstPersonCamera.extractYawPitchDegrees(orientation, baseYaw, basePitch);
+        Vec3 pos = FirstPersonCamera.applyViewOffsets(new Vec3(1.0D, 2.0D, 3.0D), orientation, 0.12D, -0.04D);
+        FirstPersonCamera.CameraPose pose = new FirstPersonCamera.CameraPose(pos, angles[0], angles[1], true, orientation);
+
+        Vec3 rayDir = FirstPersonCamera.resolvePoseViewVector(pose);
+        Vector3f camForward = new Vector3f(0.0F, 0.0F, -1.0F).rotate(orientation);
+        assertEquals(camForward.x, rayDir.x, 1.0E-5D);
+        assertEquals(camForward.y, rayDir.y, 1.0E-5D);
+        assertEquals(camForward.z, rayDir.z, 1.0E-5D);
+        assertEquals(1.0D, rayDir.length(), 1.0E-5D);
+
+        // 与未叠加头骨旋转的原版朝向必须存在明显差异，确保不是静默退回原版向量
+        Vec3 vanillaDir = FirstPersonCamera.viewVector(baseYaw, basePitch);
+        assertTrue(rayDir.distanceTo(vanillaDir) > 0.1D,
+                "Head-follow raycast must diverge from unmodified vanilla direction during bobbing");
+    }
+
+    @Test
+    void identityHeadRotationMatchesVanillaViewVectorExactly() {
+        float[][] angles = {{0.0F, 0.0F}, {90.0F, 20.0F}, {-45.0F, -35.0F}, {179.0F, 60.0F}};
+        Quaternionf identity = new Quaternionf();
+        for (float[] pair : angles) {
+            Quaternionf orientation = FirstPersonCamera.composeAliveHeadOrientation(pair[0], pair[1], identity);
+            Vec3 fromQuat = FirstPersonCamera.viewVector(orientation);
+            Vec3 vanilla = FirstPersonCamera.viewVector(pair[0], pair[1]);
+            assertEquals(vanilla.x, fromQuat.x, 1.0E-5D);
+            assertEquals(vanilla.y, fromQuat.y, 1.0E-5D);
+            assertEquals(vanilla.z, fromQuat.z, 1.0E-5D);
+        }
+    }
+
+    @Test
+    void viewOffsetsNeverAlterPoseViewDirection() {
+        Quaternionf headRot = new Quaternionf().rotationYXZ(0.18F, 0.12F, -0.09F);
+        Quaternionf orientation = FirstPersonCamera.composeAliveHeadOrientation(-25.0F, 8.0F, headRot);
+        float[] angles = FirstPersonCamera.extractYawPitchDegrees(orientation, -25.0F, 8.0F);
+        Vec3 posA = FirstPersonCamera.applyViewOffsets(Vec3.ZERO, orientation, 0.0D, 0.0D);
+        Vec3 posB = FirstPersonCamera.applyViewOffsets(Vec3.ZERO, orientation, 0.6D, -0.3D);
+
+        Vec3 dirA = FirstPersonCamera.resolvePoseViewVector(
+                new FirstPersonCamera.CameraPose(posA, angles[0], angles[1], true, orientation));
+        Vec3 dirB = FirstPersonCamera.resolvePoseViewVector(
+                new FirstPersonCamera.CameraPose(posB, angles[0], angles[1], true, orientation));
+        assertVector(dirA, dirB);
+    }
+
+    @Test
+    void poseWithoutOrientationFallsBackToYawAndPitch() {
+        FirstPersonCamera.CameraPose pose = new FirstPersonCamera.CameraPose(Vec3.ZERO, 90.0F, -30.0F, true);
+        Vec3 actual = FirstPersonCamera.resolvePoseViewVector(pose);
+        Vec3 expected = FirstPersonCamera.viewVector(90.0F, -30.0F);
+        assertVector(expected, actual);
+    }
+
+    @Test
+    void recognizesRangedAimingAnimationsToSuppressHeadFollowDrift() {
+        assertTrue(FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.BOW));
+        assertTrue(FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.CROSSBOW));
+        assertTrue(FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.TRIDENT));
+        assertTrue(FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.SPYGLASS));
+        org.junit.jupiter.api.Assertions.assertFalse(
+                FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.EAT));
+        org.junit.jupiter.api.Assertions.assertFalse(
+                FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.DRINK));
+        org.junit.jupiter.api.Assertions.assertFalse(
+                FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.NONE));
+    }
+
     private static void assertVector(Vec3 expected, Vec3 actual) {
         assertEquals(expected.x, actual.x, 1.0E-6D);
         assertEquals(expected.y, actual.y, 1.0E-6D);
