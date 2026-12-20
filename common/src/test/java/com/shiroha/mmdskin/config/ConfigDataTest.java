@@ -102,6 +102,24 @@ class ConfigDataTest {
     }
 
     @Test
+    void shouldDefaultAndClampFirstPersonNeckCut(@TempDir Path tempDir) {
+        ConfigData defaults = new ConfigData();
+        assertFalse(defaults.firstPersonNeckCutEnabled);
+        assertEquals(0.0f, defaults.firstPersonNeckCutOffset);
+
+        defaults.firstPersonNeckCutEnabled = true;
+        defaults.firstPersonNeckCutOffset = 9.5f;
+        defaults.save(tempDir);
+        ConfigData loaded = ConfigData.load(tempDir);
+        assertTrue(loaded.firstPersonNeckCutEnabled);
+        assertEquals(4.0f, loaded.firstPersonNeckCutOffset);
+
+        loaded.firstPersonNeckCutOffset = -9.5f;
+        loaded.save(tempDir);
+        assertEquals(-4.0f, ConfigData.load(tempDir).firstPersonNeckCutOffset);
+    }
+
+    @Test
     void shouldRemoveTemporaryFileAfterAtomicSave(@TempDir Path tempDir) throws IOException {
         new ConfigData().save(tempDir);
 

@@ -13,6 +13,20 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetFirstPe
     });
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetFirstPersonNeckCut(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    enabled: jboolean,
+    offset: jfloat,
+) {
+    with_model_or("SetFirstPersonNeckCut", model, (), |m| {
+        m.set_first_person_neck_cut(enabled != 0, offset);
+        Ok(())
+    });
+}
+
 // 第一人称诊断信息（供 Java 侧写日志排查，不影响渲染）
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetFirstPersonInfo(

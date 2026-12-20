@@ -18,40 +18,58 @@ final class MmdClientResourceBootstrap {
             "sprint.vmd", "swim.vmd", "swingLeft.vmd", "swingRight.vmd", "walk.vmd"
     };
 
+    private static final String[] DEFAULT_ANIM_NEW_FILES = {
+            "walk.vmd", "jog.vmd", "run.vmd", "jump.vmd",
+            "mine.vmd", "place.vmd", "hurt.vmd", "sit_down.vmd", "stand_up.vmd",
+            "swingLeft.vmd", "Drink.vmd",
+            "itemActive_minecraft.bow_Left_using.vmd",
+            "itemActive_minecraft.iron_sword_Right_swinging.vmd",
+            "swim.vmd"
+    };
+
+    private static final String[] DEFAULT_RAGDOLL_ANIM_FILES = {
+            "death_01_supine_spread.vmd", "death_02_prone.vmd",
+            "death_03_left_curl.vmd", "death_04_right_spread.vmd",
+            "death_05_kneel_prone.vmd", "death_06_supine_tuck.vmd",
+            "death_07_prone_reach.vmd", "death_08_supine_twist.vmd"
+    };
+
     private MmdClientResourceBootstrap() {
     }
 
     static void initialize() {
         check3DSkinFolder();
-        extractDefaultAnimIfNeeded();
+        extractResourcePack(PathConstants.getDefaultAnimDir(), "/assets/mmdskin/default_anim/", DEFAULT_ANIM_FILES, "默认旧动画");
+        extractResourcePack(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/", DEFAULT_ANIM_NEW_FILES, "默认新动画");
+        extractResourcePack(PathConstants.getRagdollAnimDir(), "/assets/mmdskin/default_ragdoll/", DEFAULT_RAGDOLL_ANIM_FILES, "布娃娃死亡前置动画");
         ensureEntityPlayerDirectory();
     }
 
     private static void ensureEntityPlayerDirectory() {
         PathConstants.ensureDirectoryExists(PathConstants.getEntityPlayerDir());
         PathConstants.ensureDirectoryExists(PathConstants.getCustomAnimDir());
+        PathConstants.ensureDirectoryExists(PathConstants.getRagdollAnimDir());
         PathConstants.ensureDirectoryExists(PathConstants.getCustomMorphDir());
         PathConstants.ensureDirectoryExists(PathConstants.getDefaultMorphDir());
         PathConstants.ensureDirectoryExists(PathConstants.getSceneModelDir());
     }
 
-    private static void extractDefaultAnimIfNeeded() {
-        File defaultAnimDir = PathConstants.getDefaultAnimDir();
-        PathConstants.ensureDirectoryExists(defaultAnimDir);
+    private static void extractResourcePack(File targetDir, String resourcePrefix, String[] fileNames, String label) {
+        PathConstants.ensureDirectoryExists(targetDir);
 
-        for (String fileName : DEFAULT_ANIM_FILES) {
-            File targetFile = new File(defaultAnimDir, fileName);
+        for (String fileName : fileNames) {
+            File targetFile = new File(targetDir, fileName);
             if (targetFile.exists()) {
                 continue;
             }
 
-            try (InputStream is = MmdSkinClient.class.getResourceAsStream("/assets/mmdskin/default_anim/" + fileName)) {
+            try (InputStream is = MmdSkinClient.class.getResourceAsStream(resourcePrefix + fileName)) {
                 if (is != null) {
                     Files.copy(is, targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    MmdSkinClient.logger.info("提取默认动画: {}", fileName);
+                    MmdSkinClient.logger.info("提取{}: {}", label, fileName);
                 }
             } catch (IOException e) {
-                MmdSkinClient.logger.warn("提取动画文件失败: " + fileName, e);
+                MmdSkinClient.logger.warn("提取{}失败: {}", label, fileName, e);
             }
         }
     }

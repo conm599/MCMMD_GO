@@ -9,6 +9,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemUseAnimation;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
@@ -33,7 +34,10 @@ public final class FirstPersonCamera {
             return Optional.of(new CameraPose(position, entity.getViewYRot(partialTick),
                     entity.getViewXRot(partialTick), false));
         }
-        boolean headFollow = ConfigManager.isFirstPersonHeadFollowEnabled() && session.headRotationValid();
+        boolean aimingRanged = isAimingRangedWeapon(entity);
+        boolean headFollow = !aimingRanged
+                && ConfigManager.isFirstPersonHeadFollowEnabled()
+                && session.headRotationValid();
         if (!headFollow && !session.eyeBoneValid()) {
             return Optional.empty();
         }
@@ -61,7 +65,11 @@ public final class FirstPersonCamera {
         if (!isLocalCameraEntity(entity) || !session.eyeCameraActive()) {
             return Optional.empty();
         }
-        if (!session.vrEyePassActive() && !session.eyeBoneValid()) {
+        boolean aimingRanged = isAimingRangedWeapon(entity);
+        boolean headFollow = !aimingRanged
+                && ConfigManager.isFirstPersonHeadFollowEnabled()
+                && session.headRotationValid();
+        if (!session.vrEyePassActive() && !headFollow && !session.eyeBoneValid()) {
             return Optional.empty();
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -86,6 +94,10 @@ public final class FirstPersonCamera {
                 || camera == null || !camera.isInitialized() || camera.entity() != entity) {
             return Optional.empty();
         }
+        Quaternionf rotation = camera.rotation();
+        if (rotation != null) {
+            return Optional.of(viewVector(rotation));
+        }
         return Optional.of(viewVector(camera.yRot(), camera.xRot()));
     }
 
@@ -95,8 +107,11 @@ public final class FirstPersonCamera {
                 || minecraft.options.getCameraType() != CameraType.FIRST_PERSON) {
             return Optional.empty();
         }
-        if (!session.vrEyePassActive() && session.eyeBoneValid()) {
-            return Optional.of(viewVector(entity.getViewYRot(partialTick), entity.getViewXRot(partialTick)));
+        if (!session.vrEyePassActive()) {
+            Optional<CameraPose> pose = resolve(entity, partialTick, false);
+            if (pose.isPresent()) {
+                return Optional.of(resolvePoseViewVector(pose.get()));
+            }
         }
         return resolveViewVector(entity, camera);
     }
@@ -117,10 +132,32 @@ public final class FirstPersonCamera {
 
     public Vec3 rotatedEyePosition(Entity entity, float partialTick) {
         Vec3 origin = interpolatedOrigin(entity, partialTick);
-        float bodyYaw = entity instanceof LivingEntity living
+        float bodyYaw = resolveEffectiveBodyYaw(entity, partialTick);
+        return rotateEyeOffset(origin, bodyYaw, session.scaledEyeBoneOffset());
+    }
+
+    /** 拉弓、弩、三叉戟或望远镜瞄准时，暂停头部骨骼旋转对相机的叠加，避免准星被动作甩偏。 */
+    public static boolean isAimingRangedWeapon(Entity entity) {
+        if (!(entity instanceof LivingEntity living) || !living.isUsingItem()) {
+            return false;
+        }
+        return isAimingUseAnimation(living.getUseItem().getUseAnimation());
+    }
+
+    static boolean isAimingUseAnimation(ItemUseAnimation animation) {
+        return animation == ItemUseAnimation.BOW
+                || animation == ItemUseAnimation.CROSSBOW
+                || animation == ItemUseAnimation.TRIDENT
+                || animation == ItemUseAnimation.SPYGLASS;
+    }
+
+    static float resolveEffectiveBodyYaw(Entity entity, float partialTick) {
+        if (isAimingRangedWeapon(entity)) {
+            return entity.getViewYRot(partialTick);
+        }
+        return entity instanceof LivingEntity living
                 ? Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot)
                 : Mth.rotLerp(partialTick, entity.yRotO, entity.getYRot());
-        return rotateEyeOffset(origin, bodyYaw, session.scaledEyeBoneOffset());
     }
 
     private Vec3 resolveVrEyePosition(Entity entity, float partialTick) {
@@ -230,6 +267,21 @@ public final class FirstPersonCamera {
         double yaw = Math.toRadians(-yawDegrees);
         double cosPitch = Math.cos(pitch);
         return new Vec3(Math.sin(yaw) * cosPitch, -Math.sin(pitch), Math.cos(yaw) * cosPitch);
+    }
+
+    public static Vec3 viewVector(Quaternionfc worldOrientation) {
+        Vector3f fwd = new Vector3f(0.0F, 0.0F, -1.0F).rotate(worldOrientation);
+        if (!Float.isFinite(fwd.x) || !Float.isFinite(fwd.y) || !Float.isFinite(fwd.z)) {
+            return new Vec3(0.0D, 0.0D, 1.0D);
+        }
+        return new Vec3(fwd.x, fwd.y, fwd.z);
+    }
+
+    static Vec3 resolvePoseViewVector(CameraPose pose) {
+        if (pose.orientation() != null) {
+            return viewVector(pose.orientation());
+        }
+        return viewVector(pose.yaw(), pose.pitch());
     }
 
     public record CameraPose(Vec3 position, float yaw, float pitch, boolean applyRotation, Quaternionf orientation) {
