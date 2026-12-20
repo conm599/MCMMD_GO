@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.config.ModelAnimConfig;
 import com.shiroha.mmdskin.config.PathConstants;
+import com.shiroha.mmdskin.config.anim.AnimationSelectionConfig;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -21,15 +22,39 @@ public final class AnimationRepository implements AutoCloseable {
     private final NativeAnimationPort nativeAnimations;
     private final Map<MmdModelInstance, Map<String, Long>> handles = new IdentityHashMap<>();
     private final Set<String> warnedMissing = ConcurrentHashMap.newKeySet();
-    private final File defaultDirectory;
-    private final File customDirectory;
+    private final AnimationAssetCatalog catalog;
+    private final AnimationResolver resolver;
 
     public AnimationRepository(NativeAnimationPort nativeAnimations) {
         this.nativeAnimations = nativeAnimations;
-        this.defaultDirectory = PathConstants.getDefaultAnimDir();
-        this.customDirectory = PathConstants.getCustomAnimDir();
-        PathConstants.ensureDirectoryExists(defaultDirectory);
-        PathConstants.ensureDirectoryExists(customDirectory);
+        File defaultNewDir = PathConstants.getDefaultAnimNewDir();
+        File defaultOldDir = PathConstants.getDefaultAnimDir();
+        File ragdollDir = PathConstants.getRagdollAnimDir();
+        File customDir = PathConstants.getCustomAnimDir();
+        PathConstants.ensureDirectoryExists(defaultNewDir);
+        PathConstants.ensureDirectoryExists(defaultOldDir);
+        PathConstants.ensureDirectoryExists(ragdollDir);
+        PathConstants.ensureDirectoryExists(customDir);
+        this.catalog = new AnimationAssetCatalog(defaultNewDir, defaultOldDir, ragdollDir, customDir);
+        this.resolver = new AnimationResolver();
+    }
+
+    public AnimationAssetCatalog catalog() {
+        return catalog;
+    }
+
+    /** 重新扫描动作目录并清空已缓存动画句柄与模型层状态，用于设置界面保存后即时生效。 */
+    public synchronized void reloadAll() {
+        catalog.rescan();
+        handles.forEach((model, modelHandles) -> {
+            modelHandles.values().stream().filter(handle -> handle != 0L).forEach(nativeAnimations::deleteAnimation);
+            if (model != null) {
+                model.animationState().invalidateStateLayers();
+                model.animationState().layer1BoneMaskSet = false;
+            }
+        });
+        handles.clear();
+        warnedMissing.clear();
     }
 
     public synchronized long animationFor(MmdModelInstance model, String animationName) {
@@ -38,6 +63,16 @@ public final class AnimationRepository implements AutoCloseable {
         }
         Map<String, Long> modelHandles = handles.computeIfAbsent(model, ignored -> new ConcurrentHashMap<>());
         return modelHandles.computeIfAbsent(animationName, ignored -> load(model, animationName));
+    }
+
+    /** 按显式绝对文件路径加载并缓存动画（供布娃娃死亡前置动作池使用）。 */
+    public synchronized long animationForFile(MmdModelInstance model, File file) {
+        if (model == null || file == null || !file.isFile()) {
+            return 0L;
+        }
+        String cacheKey = "file:" + file.getAbsolutePath();
+        Map<String, Long> modelHandles = handles.computeIfAbsent(model, ignored -> new ConcurrentHashMap<>());
+        return modelHandles.computeIfAbsent(cacheKey, ignored -> nativeAnimations.loadAnimation(model.handle(), file.getAbsolutePath()));
     }
 
     public synchronized void invalidate(MmdModelInstance model) {
@@ -58,10 +93,16 @@ public final class AnimationRepository implements AutoCloseable {
             handle = loadFromDirectory(model, modelDirectory, animationName);
         }
         if (handle == 0L) {
-            handle = loadFromDirectory(model, customDirectory, animationName);
-        }
-        if (handle == 0L) {
-            handle = loadFromDirectory(model, defaultDirectory, animationName);
+            AnimationSelectionConfig selection = AnimationSelectionConfig.current();
+            if (AnimationResolver.isSlotExplicitlyDisabled(animationName, selection)) {
+                return 0L;
+            }
+            File resolved = resolver.resolveGlobal(animationName, selection, catalog);
+            if (resolved != null) {
+                handle = nativeAnimations.loadAnimation(model.handle(), resolved.getAbsolutePath());
+            } else {
+                handle = loadFromDirectory(model, catalog.customDir(), animationName);
+            }
         }
         if (handle == 0L && warnedMissing.add(animationName)) {
             LOGGER.warn("未找到动画: {}", animationName);

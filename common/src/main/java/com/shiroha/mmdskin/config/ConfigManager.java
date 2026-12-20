@@ -209,6 +209,14 @@ public final class ConfigManager {
         return provider != null ? provider.getFirstPersonCameraVerticalOffset() : 0.0f;
     }
 
+    public static boolean isFirstPersonNeckCutEnabled() {
+        return provider != null && provider.isFirstPersonNeckCutEnabled();
+    }
+
+    public static float getFirstPersonNeckCutOffset() {
+        return provider != null ? provider.getFirstPersonNeckCutOffset() : 0.0f;
+    }
+
     public static boolean isModelHeightArmReachEnabled() {
         return provider != null && provider.isModelHeightArmReachEnabled();
     }

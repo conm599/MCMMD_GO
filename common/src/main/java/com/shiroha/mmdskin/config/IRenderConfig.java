@@ -33,6 +33,10 @@ public interface IRenderConfig {
 
     default float getFirstPersonCameraVerticalOffset() { return 0.0f; }
 
+    default boolean isFirstPersonNeckCutEnabled() { return false; }
+
+    default float getFirstPersonNeckCutOffset() { return 0.0f; }
+
     default boolean isModelHeightArmReachEnabled() { return false; }
 
     default void setModelHeightArmReachEnabled(boolean enabled) {}

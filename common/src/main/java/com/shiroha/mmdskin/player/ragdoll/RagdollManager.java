@@ -781,7 +781,7 @@ public final class RagdollManager {
         }
     }
 
-    /** 播放死亡动画并按已流逝时间对齐进度（30fps）。 */
+    /** 播放死亡前置动画并按已流逝时间对齐进度（30fps）；播放期间不关闭 MMD 衣服/头发物理。 */
     private void startCorpseDeathAnim(Corpse corpse) {
         if (corpse.deathAnimStarted || corpse.model == null) {
             return;
@@ -791,15 +791,26 @@ public final class RagdollManager {
         if (runtime == null) {
             return;
         }
-        long dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
+        var choiceOpt = new RagdollDeathAnimSelector().select(
+                com.shiroha.mmdskin.config.anim.AnimationSelectionConfig.current(),
+                runtime.animations().catalog());
+        long dieAnim;
+        float skipFrames;
+        if (choiceOpt.isPresent()) {
+            var choice = choiceOpt.get();
+            dieAnim = runtime.animations().animationForFile(corpse.model, choice.file());
+            skipFrames = choice.skipFrames();
+        } else {
+            dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
+            skipFrames = DEATH_ANIM_SKIP_FRAMES;
+        }
         if (dieAnim == 0L) {
             return;
         }
         corpse.model.changeAnimation(dieAnim, 0);
         corpse.model.setLayerLoop(0, false);
         float elapsedSeconds = (System.currentTimeMillis() - corpse.deathTimeMs) / 1000.0f;
-        // 按已流逝时间对齐（接得上本体那边），并跳过死亡动画开头的绑定姿势帧
-        corpse.model.seekLayer(0, elapsedSeconds * 30.0f + DEATH_ANIM_SKIP_FRAMES);
+        corpse.model.seekLayer(0, elapsedSeconds * 30.0f + skipFrames);
     }
 
     /** 启物理；false = 启动失败（记冷却并逐出该尸体）。 */

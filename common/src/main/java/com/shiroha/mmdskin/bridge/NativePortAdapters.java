@@ -156,6 +156,11 @@ public final class NativePortAdapters {
         }
 
         @Override
+        public void setFirstPersonNeckCut(long modelHandle, boolean enabled, float offset) {
+            NativeBindings.SetFirstPersonNeckCut(modelHandle, enabled, offset);
+        }
+
+        @Override
         public boolean setGpuSkinningEnabled(long modelHandle, boolean enabled) {
             return NativeBindings.SetGpuSkinningEnabled(modelHandle, enabled);
         }
