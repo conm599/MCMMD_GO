@@ -29,6 +29,7 @@
     "PictureInPictureRendererMixin",
     "EntityRenderersMixin",
     "LevelRendererMixin",
+    "GameRendererMixin",
     "ClientPacketListenerMixin"
   ],
   "injectors": {

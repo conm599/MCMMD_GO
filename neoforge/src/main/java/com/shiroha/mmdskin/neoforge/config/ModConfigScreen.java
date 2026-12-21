@@ -47,6 +47,7 @@ public final class ModConfigScreen {
         buildVrCategory(builder, entryBuilder, data);
         buildMobReplacementCategory(builder, entryBuilder, data);
         buildRagdollCategory(builder, entryBuilder, data);
+        buildShaderCompatCategory(builder, entryBuilder, data);
 
         builder.setSavingRunnable(() -> saveConfig(data));
         return builder.build();
@@ -845,6 +846,43 @@ public final class ModConfigScreen {
         } catch (UnsatisfiedLinkError error) {
             LOGGER.warn("Physics JNI is unavailable; skip runtime physics config sync.", error);
         }
+    }
+
+    private static void buildShaderCompatCategory(ConfigBuilder builder, ConfigEntryBuilder entryBuilder, ConfigData data) {
+        ConfigCategory category = builder.getOrCreateCategory(Component.translatable("gui.mmdskin.mod_settings.category.shader_compat"));
+
+        category.addEntry(entryBuilder
+            .startTextDescription(Component.translatable("gui.mmdskin.mod_settings.shader_compat.notice"))
+            .build());
+
+        category.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.iris_shader_entity_compat"), data.irisShaderEntityCompatEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.iris_shader_entity_compat.tooltip"))
+            .setSaveConsumer(value -> data.irisShaderEntityCompatEnabled = value)
+            .build());
+
+        category.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.iris_suppress_vanilla_shadow"), data.irisSuppressVanillaShadow)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.iris_suppress_vanilla_shadow.tooltip"))
+            .setSaveConsumer(value -> data.irisSuppressVanillaShadow = value)
+            .build());
+
+        category.addEntry(entryBuilder
+            .startIntSlider(Component.translatable("gui.mmdskin.mod_settings.iris_sampling_lod"), Math.clamp(data.irisSamplingLod, 0, 3), 0, 3)
+            .setDefaultValue(2)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.iris_sampling_lod.tooltip"))
+            .setTextGetter(value -> Component.translatable("gui.mmdskin.mod_settings.iris_sampling_lod." + value))
+            .setSaveConsumer(value -> data.irisSamplingLod = Math.clamp(value, 0, 3))
+            .build());
+
+        category.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.iris_static_skip"), data.irisStaticSkipEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.iris_static_skip.tooltip"))
+            .setSaveConsumer(value -> data.irisStaticSkipEnabled = value)
+            .build());
     }
 
 }

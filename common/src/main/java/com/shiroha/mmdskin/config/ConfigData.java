@@ -26,6 +26,10 @@ public class ConfigData {
     public int schemaVersion = CURRENT_SCHEMA_VERSION;
     public boolean lightingEnabled = true;
     public boolean gpuSkinningEnabled = true;
+    public boolean irisShaderEntityCompatEnabled = false;
+    public boolean irisSuppressVanillaShadow = true;
+    public int irisSamplingLod = 2;
+    public boolean irisStaticSkipEnabled = false;
     public int modelPoolMaxCount = 20;
 
     public boolean performanceProfilingEnabled = false;
@@ -304,6 +308,22 @@ public class ConfigData {
         changed |= root.remove("mmdShaderEnabled") != null;
         if (!root.has("gpuSkinningEnabled")) {
             root.addProperty("gpuSkinningEnabled", true);
+            changed = true;
+        }
+        if (!root.has("irisShaderEntityCompatEnabled")) {
+            root.addProperty("irisShaderEntityCompatEnabled", false);
+            changed = true;
+        }
+        if (!root.has("irisSuppressVanillaShadow")) {
+            root.addProperty("irisSuppressVanillaShadow", true);
+            changed = true;
+        }
+        if (!root.has("irisSamplingLod")) {
+            root.addProperty("irisSamplingLod", 2);
+            changed = true;
+        }
+        if (!root.has("irisStaticSkipEnabled")) {
+            root.addProperty("irisStaticSkipEnabled", false);
             changed = true;
         }
         if (!root.has("modelLoadMaxDistance")) {
