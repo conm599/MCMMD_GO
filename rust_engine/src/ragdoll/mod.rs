@@ -107,6 +107,8 @@ const MASK_GROUND: i32 = 0xFFFF;
 const MASK_BODY: i32 = GROUP_GROUND;
 /// 腿段：与地面 + 其他腿碰撞
 const MASK_LEG: i32 = GROUP_GROUND | GROUP_LEG;
+/// 独立世界地板半厚（模型单位；1m ≈ 11.1u，总厚 16u ≈ 1.44m，防止高速隧道穿透）
+const ISOLATED_GROUND_HALF_Y: f32 = 8.0;
 
 /// 单段刚体
 ///
@@ -256,10 +258,10 @@ impl MmdRagdoll {
             None
         };
 
-        // 5. 地面（仅独立模式创建无限平面；共享模式使用真实 3D 方块碰撞盒）
-        let ground_half_y = 0.25;
+        // 5. 地面（仅独立模式创建厚地板；共享模式使用真实 3D 方块碰撞盒）
+        // 独立模式是模型单位（1m ≈ 11.1u），此前 0.25u 总厚仅 4.5cm 极易发生高速隧道穿透。
         let (ground_shape, ground) = if let Some(ref w) = isolated_world {
-            let gs = BulletShape::r#box(160.0, ground_half_y, 160.0);
+            let gs = BulletShape::r#box(160.0, ISOLATED_GROUND_HALF_Y, 160.0);
             let g = gs.as_ref().and_then(|shape| {
                 let info = RigidBodyInfo {
                     mass: 0.0,
@@ -268,12 +270,12 @@ impl MmdRagdoll {
                     friction: 0.75,
                     restitution: 0.0,
                     additional_damping: false,
-                    is_kinematic: true,
+                    is_kinematic: false,
                     disable_deactivation: true,
                     no_contact_response: false,
                     initial_transform: Mat4::from_translation(Vec3::new(
                         0.0,
-                        p.ground_local_y - ground_half_y,
+                        p.ground_local_y - ISOLATED_GROUND_HALF_Y,
                         0.0,
                     )),
                 };
@@ -710,6 +712,15 @@ impl MmdRagdoll {
                 body.set_transform(b.initial_transform);
                 body.set_linear_velocity(0.0, 0.0, 0.0);
                 body.set_angular_velocity(0.0, 0.0, 0.0);
+            } else if !is_shared && pos.y < self.ground_y - 3.0 {
+                // 独立世界额外防穿地钳制：极端高速/关节反弹时兜底拉回地板上方
+                let mut fixed = t;
+                fixed.w_axis.y = self.ground_y + 0.25;
+                body.set_transform(fixed);
+                let v = body.get_linear_velocity();
+                if v.y < 0.0 {
+                    body.set_linear_velocity(v.x * 0.5, 0.0, v.z * 0.5);
+                }
             }
         }
 
@@ -744,7 +755,7 @@ impl MmdRagdoll {
         self.ground_y = y;
         if let (Some(ref w), Some(ref g)) = (&self.world, &self.ground) {
             let mut t = g.get_transform();
-            t.w_axis.y = y - 0.25;
+            t.w_axis.y = y - ISOLATED_GROUND_HALF_Y;
             g.set_transform(t);
             w.refresh_rigid_body(g);
         }

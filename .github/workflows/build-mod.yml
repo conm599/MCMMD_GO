@@ -80,6 +80,9 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path rust_engine/Cargo.toml
+
       - name: Build Linux x64 SO
         run: cargo build --release --manifest-path rust_engine/Cargo.toml
 
@@ -368,8 +371,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build with Gradle
-        run: ./gradlew :fabric:build --no-daemon -x test
+      - name: Build & test with Gradle
+        run: ./gradlew :fabric:build --no-daemon
 
       - name: Upload Fabric Mod
         uses: actions/upload-artifact@v4
@@ -448,8 +451,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build with Gradle
-        run: ./gradlew :fabric:build --no-daemon -x test
+      - name: Build & test with Gradle
+        run: ./gradlew :fabric:build --no-daemon
 
       - name: Rename JARs to universal
         run: |

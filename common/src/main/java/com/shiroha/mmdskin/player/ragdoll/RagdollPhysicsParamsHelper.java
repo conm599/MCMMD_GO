@@ -1,0 +1,126 @@
+package com.shiroha.mmdskin.player.ragdoll;
+
+import java.util.Random;
+
+/**
+ * 布娃娃启动物理参数的纯计算辅助类（无 Minecraft 运行时依赖，便于单元测试与复用）。
+ */
+final class RagdollPhysicsParamsHelper {
+    private static final int MAX_EXACT_FLOAT_SEED = 0x0080_0000;
+    private static final float DEFAULT_JOINT_STRENGTH = 1.40f;
+
+    private RagdollPhysicsParamsHelper() {
+    }
+
+    /** 生成 24-bit 精确浮点安全非零随机种子；关闭随机开关时返回 0。 */
+    static float nextRandomSeed(boolean randomPoseEnabled, Random rng) {
+        if (!randomPoseEnabled || rng == null) {
+            return 0.0f;
+        }
+        return (float) (1 + rng.nextInt(MAX_EXACT_FLOAT_SEED - 1));
+    }
+
+    /**
+     * 在安全范围内随机化单次死亡的布娃娃物理参数（直接原地写入 {@code params[6..11]}）：
+     * <ul>
+     *   <li>[6] 摩擦：0.50 ~ 0.90（引擎默认 0.70）</li>
+     *   <li>[7] 恢复/弹性：0.01 ~ 0.10（引擎默认 0.04）</li>
+     *   <li>[8] 线性阻尼：0.12 ~ 0.34（引擎默认 0.22）</li>
+     *   <li>[9] 角阻尼：0.38 ~ 0.72（引擎默认 0.55）</li>
+     *   <li>[10] 重力 Y：基准值 × 0.90 ~ 1.12</li>
+     *   <li>[11] 关节强度：基准值 × 0.75 ~ 1.30，钳制在 [0.30, 4.00]</li>
+     * </ul>
+     */
+    static void applyRandomPhysicsParams(float[] params, Random rng) {
+        if (params == null || params.length < 12 || rng == null) {
+            return;
+        }
+        params[6] = randomRange(rng, 0.50f, 0.90f);
+        params[7] = randomRange(rng, 0.01f, 0.10f);
+        params[8] = randomRange(rng, 0.12f, 0.34f);
+        params[9] = randomRange(rng, 0.38f, 0.72f);
+        if (Float.isFinite(params[10]) && params[10] != 0.0f) {
+            params[10] *= randomRange(rng, 0.90f, 1.12f);
+        }
+        float baseStrength = Float.isFinite(params[11]) && params[11] > 0.0f
+                ? params[11]
+                : DEFAULT_JOINT_STRENGTH;
+        float randomizedStrength = baseStrength * randomRange(rng, 0.75f, 1.30f);
+        params[11] = Math.max(0.30f, Math.min(4.00f, randomizedStrength));
+    }
+
+    /**
+     * 过滤 MC 原版受击死亡的固定轻击退/上跳脉冲：
+     * - 普通水平速度/轻击退（≤9 m/s）只保留温和惯性，让尸体顺势原地倒下而非满场飞；
+     * - 仅强击退/爆炸（>9 m/s）或高空下坠保留较明显初速度，并设安全上限。
+     */
+    static float[] sanitizeHandoffVelocity(double vx, double vy, double vz) {
+        double safeVx = Double.isFinite(vx) ? vx : 0.0;
+        double safeVy = Double.isFinite(vy) ? vy : 0.0;
+        double safeVz = Double.isFinite(vz) ? vz : 0.0;
+
+        double horiz = Math.hypot(safeVx, safeVz);
+        double outVx = 0.0;
+        double outVz = 0.0;
+        if (horiz > 1e-4) {
+            double targetHoriz;
+            if (horiz <= 2.4) {
+                targetHoriz = horiz * 0.25;
+            } else if (horiz <= 9.0) {
+                targetHoriz = 0.6 + (horiz - 2.4) * 0.30;
+            } else {
+                // 强击退/TNT 爆炸：保留大部分真实水平速度，让尸体能和视角一起被炸飞
+                targetHoriz = Math.min(2.58 + (horiz - 9.0) * 0.80, 18.0);
+            }
+            double scale = targetHoriz / horiz;
+            outVx = safeVx * scale;
+            outVz = safeVz * scale;
+        }
+
+        double outVy;
+        if (safeVy >= 0.0) {
+            // 原版普通攻击死亡默认自带 ~0.4 格/tick（8 m/s）向上小跳，常规致死大幅压低避免浮空抛飞
+            if (safeVy <= 8.5) {
+                outVy = Math.max(0.0, (safeVy - 2.5) * 0.14);
+            } else {
+                // 强爆炸抛飞（>8.5 m/s）：放开向上速度保留与上限，避免视角飞高而尸体只弹起 1 格
+                outVy = Math.min(0.84 + (safeVy - 8.5) * 0.85, 22.0);
+            }
+        } else {
+            // 坠落死亡保留向下重力惯性
+            outVy = Math.max(safeVy * 0.85, -14.0);
+        }
+        return new float[]{(float) outVx, (float) outVy, (float) outVz};
+    }
+
+    /**
+     * 合并死亡瞬间速度快照（{@code snapshotParams[1..3]}）与等待模型就绪期间的位置差分 EMA 速度。
+     *
+     * <p>MC 客户端在实体死亡后会迅速清零水平位移，只剩竖直重力下落；
+     * 若无条件用 EMA 覆盖快照，会把 TNT 爆炸/强击退的真实水平初速度抹成 ~0（只剩上下无左右）。
+     * 因此水平分量取幅值更大者；垂直分量保留更大的向上爆炸冲量，或保留更快的向下坠落速度。
+     */
+    static float[] mergeHandoffVelocity(float snapshotVx, float snapshotVy, float snapshotVz,
+                                        double emaVx, double emaVy, double emaVz) {
+        float[] ema = sanitizeHandoffVelocity(emaVx, emaVy, emaVz);
+        double snapHorizSq = (double) snapshotVx * snapshotVx + (double) snapshotVz * snapshotVz;
+        double emaHorizSq = (double) ema[0] * ema[0] + (double) ema[2] * ema[2];
+
+        float outVx = emaHorizSq >= snapHorizSq ? ema[0] : snapshotVx;
+        float outVz = emaHorizSq >= snapHorizSq ? ema[2] : snapshotVz;
+
+        float outVy;
+        if (snapshotVy > 0.0f && ema[1] < snapshotVy) {
+            outVy = snapshotVy;
+        } else if (ema[1] < 0.0f && snapshotVy <= 0.0f) {
+            outVy = Math.min(snapshotVy, ema[1]);
+        } else {
+            outVy = ema[1];
+        }
+        return new float[]{outVx, outVy, outVz};
+    }
+
+    private static float randomRange(Random rng, float min, float max) {
+        return min + rng.nextFloat() * (max - min);
+    }
+}
