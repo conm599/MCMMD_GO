@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AnimationSelectionStateTest {
@@ -72,5 +73,26 @@ class AnimationSelectionStateTest {
         assertEquals(AnimationPackMode.BUILTIN_NEW, state.mode());
         assertEquals(SprintVariant.RUN, state.sprintVariant());
         assertEquals(8, state.ragdollDeathPool().size());
+    }
+
+    @Test
+    void switchingSourceClearsStaleCustomFileAndCustomSelectionKeepsCustomSource() {
+        AnimationSelectionState state = new AnimationSelectionState(AnimationSelectionConfig.defaults());
+        state.setMode(AnimationPackMode.CUSTOM);
+
+        state.setSlotCustomFile("walk", "new:walk.vmd");
+        assertEquals(AnimationSlotSource.CUSTOM, state.ruleFor("walk").source());
+        assertEquals("new:walk.vmd", state.ruleFor("walk").customFile());
+
+        state.toggleExpandedSlot("walk");
+        state.setSlotSource("walk", AnimationSlotSource.OLD);
+        assertEquals(AnimationSlotSource.OLD, state.ruleFor("walk").source());
+        assertNull(state.ruleFor("walk").customFile());
+        assertNull(state.expandedSlotKey());
+
+        state.setSlotCustomFile("walk", "custom:my_walk.vmd");
+        state.setSlotSource("walk", AnimationSlotSource.DISABLED);
+        assertEquals(AnimationSlotSource.DISABLED, state.ruleFor("walk").source());
+        assertNull(state.ruleFor("walk").customFile());
     }
 }

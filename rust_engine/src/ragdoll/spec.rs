@@ -172,8 +172,8 @@ pub const BODY_PARTS: [BodyPartDef; BODY_COUNT] = [
 /// 下标与 BODY_PARTS 一致；f64 精度供查表，f32 运行
 pub const SPH_LIMITS_DEG: [(f32, f32, f32, f32); BODY_COUNT] = [
     (0.0, 0.0, 0.0, 0.0),        // pelvis（无关节）
-    (32.0, 32.0, 25.0, 32.0),    // chest
-    (26.0, 26.0, 22.0, 26.0),    // upperChest
+    (32.0, 32.0, 14.0, 32.0),    // chest（收紧后仰上限，防止高骨架站立时躯干向后折叠）
+    (26.0, 26.0, 12.0, 26.0),    // upperChest
     (42.0, 42.0, 38.0, 52.0),    // head
     (78.0, 78.0, 46.0, 38.0),    // lUpperArm
     (0.0, 0.0, 0.0, 0.0),        // lLowerArm（铰链）
@@ -979,6 +979,18 @@ mod tests {
             rotated.dot(front) > 0.5,
             "球关节负向 X 旋转应为前摆: {:?}",
             rotated
+        );
+    }
+
+    #[test]
+    fn spine_and_chest_back_bend_limits_prevent_folding() {
+        // chest + upperChest 合计后仰应 <= 30°，避免高个子角色站立时向后过度折叠
+        let (_, _, chest_back, _) = SPH_LIMITS_DEG[1];
+        let (_, _, upper_back, _) = SPH_LIMITS_DEG[2];
+        assert!(
+            chest_back + upper_back <= 30.0,
+            "combined spine back bend too large: {}",
+            chest_back + upper_back
         );
     }
 

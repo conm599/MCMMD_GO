@@ -38,6 +38,8 @@ pub struct PhysicsConfig {
     pub global_collision_enabled: bool,
     /// 柔顺消抖求解器模式（默认关闭=标准兼容求解器；开启=24次迭代+柔和CFM/ERP抑制静止微抖但奔跑裙摆更易软塌）
     pub soft_solver_enabled: bool,
+    /// 布娃娃死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。
+    pub ragdoll_close_eyes_on_death: bool,
     /// 弹簧蓬松度基准偏移（以 60 帧为 0 点，范围 -45..=60；负值偏垂，正值更蓬松）
     pub spring_baseline_offset: f32,
 }
@@ -61,6 +63,7 @@ impl Default for PhysicsConfig {
             idle_stabilize_enabled: true,
             global_collision_enabled: true,
             soft_solver_enabled: false,
+            ragdoll_close_eyes_on_death: false,
             spring_baseline_offset: 0.0,
         }
     }

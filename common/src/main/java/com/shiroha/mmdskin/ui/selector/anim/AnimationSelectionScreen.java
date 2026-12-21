@@ -35,6 +35,7 @@ public final class AnimationSelectionScreen extends Screen {
     private static final int ROW_GAP = 4;
 
     private static final int COLOR_ACCENT = 0xFF40C080;
+    private static final int COLOR_DISABLED_ACTIVE = 0xFFB84444;
     private static final int COLOR_WARN = 0xFFE6A23C;
     private static final int COLOR_MUTED = 0xFF6B7280;
     private static final int COLOR_SELECTED_BG = 0xCC245243;
@@ -42,6 +43,8 @@ public final class AnimationSelectionScreen extends Screen {
     private final Screen parentScreen;
     private final AnimationSelectionState state;
     private final AnimationAssetCatalog catalog;
+    private boolean dirty;
+    private Button saveButton;
 
     private int panelX;
     private int panelY;
@@ -107,6 +110,7 @@ public final class AnimationSelectionScreen extends Screen {
                     .append(Component.translatable(tabMode.translationKey()));
             this.addRenderableWidget(Button.builder(label, btn -> {
                         state.setMode(tabMode);
+                        markDirty();
                         scrollOffset = 0;
                         init();
                     })
@@ -159,14 +163,15 @@ public final class AnimationSelectionScreen extends Screen {
                         Component.translatable("mmdskin.anim.btn.reset"),
                         btn -> {
                             state.resetDefaults();
+                            markDirty();
                             scrollOffset = 0;
                             init();
                         })
                 .bounds(x, footerY, btnW, btnH).build());
         x += btnW + gap;
 
-        this.addRenderableWidget(Button.builder(
-                        Component.translatable("mmdskin.anim.btn.save"),
+        saveButton = this.addRenderableWidget(Button.builder(
+                        saveButtonLabel(),
                         btn -> saveAndReload())
                 .bounds(x, footerY, btnW, btnH).build());
         x += btnW + gap;
@@ -179,11 +184,29 @@ public final class AnimationSelectionScreen extends Screen {
 
     private void saveAndReload() {
         AnimationSelectionConfig.save(state.toConfig());
+        dirty = false;
+        updateSaveButtonLabel();
         var runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
         if (runtime != null) {
             runtime.animations().reloadAll();
         }
         onClose();
+    }
+
+    private void markDirty() {
+        dirty = true;
+        updateSaveButtonLabel();
+    }
+
+    private void updateSaveButtonLabel() {
+        if (saveButton != null) {
+            saveButton.setMessage(saveButtonLabel());
+        }
+    }
+
+    private Component saveButtonLabel() {
+        Component base = Component.translatable("mmdskin.anim.btn.save");
+        return dirty ? Component.literal("* ").append(base) : base;
     }
 
     private List<RowLayout> buildVisibleRows() {
@@ -326,7 +349,8 @@ public final class AnimationSelectionScreen extends Screen {
                 drawMiniPill(g, offX, y + 8, 70, 18,
                         Component.translatable("mmdskin.anim.source.disabled").getString(),
                         !state.hurtEnabledInNewMode(),
-                        isHovered(mouseX, mouseY, offX, y + 8, 70, 18));
+                        isHovered(mouseX, mouseY, offX, y + 8, 70, 18),
+                        true);
             }
             case POOL_TOOLBAR -> {
                 String countText = Component.translatable("mmdskin.anim.ragdoll.pool_count",
@@ -354,11 +378,11 @@ public final class AnimationSelectionScreen extends Screen {
                 g.fill(x, y + 2, x + 2, y + row.height - 2, accent);
                 String label = Component.translatable(row.slot.labelKey()).getString();
                 g.text(this.font, label, x + 8, y + 5, TranslucentTrayChrome.TITLE_TEXT);
-                String currentInfo = rule.customFile() != null
+                String currentInfo = (rule.source() == AnimationSlotSource.CUSTOM && rule.customFile() != null)
                         ? formatTokenDisplay(rule.customFile())
                         : Component.translatable(rule.source().translationKey()).getString();
                 g.text(this.font, trimToWidth(currentInfo, Math.max(60, w - 220)), x + 8, y + 16,
-                        TranslucentTrayChrome.SUBTITLE_TEXT);
+                        rule.source() == AnimationSlotSource.DISABLED ? 0xFFD98A8A : TranslucentTrayChrome.SUBTITLE_TEXT);
 
                 // 右侧四个明确状态按钮：新 / 旧 / 自定义 / 禁用
                 AnimationSlotSource[] sources = AnimationSlotSource.values();
@@ -368,7 +392,8 @@ public final class AnimationSelectionScreen extends Screen {
                     int bw = src == AnimationSlotSource.CUSTOM ? 50 : 42;
                     drawMiniPill(g, bx, y + 5, bw, 18,
                             Component.translatable(src.translationKey()).getString(),
-                            active, isHovered(mouseX, mouseY, bx, y + 5, bw, 18));
+                            active, isHovered(mouseX, mouseY, bx, y + 5, bw, 18),
+                            src == AnimationSlotSource.DISABLED);
                     bx += bw + 4;
                 }
             }
@@ -386,8 +411,17 @@ public final class AnimationSelectionScreen extends Screen {
 
     private void drawMiniPill(GuiGraphicsExtractor g, int x, int y, int w, int h,
                               String text, boolean active, boolean hover) {
-        int bg = active ? COLOR_ACCENT : (hover ? 0xCC4A5568 : 0xAA2D3748);
-        int fg = active ? 0xFF0E1713 : TranslucentTrayChrome.BODY_TEXT;
+        drawMiniPill(g, x, y, w, h, text, active, hover, false);
+    }
+
+    private void drawMiniPill(GuiGraphicsExtractor g, int x, int y, int w, int h,
+                              String text, boolean active, boolean hover, boolean danger) {
+        int bg = active
+                ? (danger ? COLOR_DISABLED_ACTIVE : COLOR_ACCENT)
+                : (hover ? 0xCC4A5568 : 0xAA2D3748);
+        int fg = active
+                ? (danger ? 0xFFFFFFFF : 0xFF0E1713)
+                : TranslucentTrayChrome.BODY_TEXT;
         g.fill(x, y, x + w, y + h, bg);
         g.centeredText(this.font, trimToWidth(text, w - 4), x + w / 2, y + (h - 8) / 2, fg);
     }
@@ -399,6 +433,7 @@ public final class AnimationSelectionScreen extends Screen {
             double my = event.y();
             if (mx >= contentX && mx <= contentX + contentW && my >= contentY && my <= contentBottom) {
                 if (handleContentClick((int) mx, (int) my)) {
+                    markDirty();
                     updateMaxScroll();
                     return true;
                 }
@@ -457,9 +492,16 @@ public final class AnimationSelectionScreen extends Screen {
                     for (AnimationSlotSource src : sources) {
                         int bw = src == AnimationSlotSource.CUSTOM ? 50 : 42;
                         if (isHovered(mx, my, bx, y + 5, bw, 18)) {
+                            AnimationSlotSource previousSource = state.ruleFor(row.slot.slotKey()).source();
                             state.setSlotSource(row.slot.slotKey(), src);
                             if (src == AnimationSlotSource.CUSTOM) {
-                                state.toggleExpandedSlot(row.slot.slotKey());
+                                // 从其他来源首次切到“自定义”时一定展开文件列表；已在“自定义”时再点则切换展开/收起
+                                if (previousSource != AnimationSlotSource.CUSTOM
+                                        && !row.slot.slotKey().equals(state.expandedSlotKey())) {
+                                    state.toggleExpandedSlot(row.slot.slotKey());
+                                } else if (previousSource == AnimationSlotSource.CUSTOM) {
+                                    state.toggleExpandedSlot(row.slot.slotKey());
+                                }
                             }
                             return true;
                         }
