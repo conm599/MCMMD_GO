@@ -29,6 +29,7 @@ import com.shiroha.mmdskin.client.texture.MinecraftTextureResource;
 import com.shiroha.mmdskin.client.texture.TextureKey;
 import com.shiroha.mmdskin.client.texture.TextureLease;
 import com.shiroha.mmdskin.client.texture.TextureRepository;
+import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
 import com.shiroha.mmdskin.config.ConfigManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -81,6 +82,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private final TextureRepository textures;
     private final Map<Long, GpuMesh> meshes = new HashMap<>();
     private final Map<GpuTexture, GpuTextureView> textureViews = new IdentityHashMap<>();
+    private final MmdIrisCompatBatch irisBatch = new MmdIrisCompatBatch();
+    private final Map<Long, StaticIrisCorpse> staticIrisCorpses = new HashMap<>();
     private GpuTexture whiteTexture;
     private GpuSampler sampler;
     private GpuBuffer uniformBuffer;
@@ -138,7 +141,194 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         // 而引用它的 GPU 命令还在飞行中 —— 于是 Vulkan 层 use-after-free，进程原生崩溃
         // （没有 Java 崩溃报告）。
         Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
-        writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
+        boolean irisMode = !isTargetOverride
+                && IrisCompatibility.isShaderPackActive()
+                && ConfigManager.isIrisShaderEntityCompatEnabled();
+        List<PreparedDraw> irisDraws = draws;
+        List<PreparedDraw> bypassDraws = List.of();
+        if (irisMode) {
+            int lod = ConfigManager.getIrisSamplingLod();
+            boolean staticSkip = ConfigManager.isIrisStaticSkipEnabled();
+            int interval = lod <= 0 ? (staticSkip ? 2 : 1) : (lod + 1);
+            float minAreaSq = switch (lod) {
+                case 2 -> 1.0e-6F;
+                case 3 -> 4.0e-6F;
+                default -> 0.0F;
+            };
+            // 物理已静止冻结的布娃娃尸体各自持有一份静态 56B Iris VBO，之后每帧零 CPU 转换与上传。
+            ArrayList<PreparedDraw> activeIris = new ArrayList<>(draws.size());
+            ArrayList<PreparedDraw> frozenBypass = null;
+            HashMap<Long, ArrayList<Integer>> staticGroups = null;
+            for (int index = 0; index < draws.size(); index++) {
+                PreparedDraw draw = draws.get(index);
+                long modelId = draw.request().model().modelInstanceId();
+                if (draw.request().bypassIris()) {
+                    if (draw.guiContext() || draw.outline() || draw.mesh().gpuSkinning) {
+                        if (frozenBypass == null) {
+                            frozenBypass = new ArrayList<>();
+                        }
+                        frozenBypass.add(draw);
+                    } else {
+                        if (staticGroups == null) {
+                            staticGroups = new HashMap<>();
+                        }
+                        staticGroups.computeIfAbsent(modelId, ignored -> new ArrayList<>()).add(index);
+                    }
+                } else {
+                    StaticIrisCorpse stale = staticIrisCorpses.remove(modelId);
+                    if (stale != null) {
+                        stale.close();
+                    }
+                    activeIris.add(draw);
+                }
+            }
+            ArrayList<PreparedDraw> staticIrisDraws = null;
+            if (staticGroups != null) {
+                staticIrisDraws = new ArrayList<>();
+                float[] matColor = new float[4];
+                for (Map.Entry<Long, ArrayList<Integer>> group : staticGroups.entrySet()) {
+                    long modelId = group.getKey();
+                    ArrayList<Integer> indices = group.getValue();
+                    PreparedDraw sample = draws.get(indices.get(0));
+                    GpuMesh mesh = sample.mesh();
+                    int packedLight = sample.request().snapshot().packedLight();
+                    StaticIrisCorpse entry = staticIrisCorpses.get(modelId);
+                    if (entry == null
+                            || entry.vertexRevision != mesh.uploadedRevision
+                            || entry.lod != lod
+                            || entry.packedLight != packedLight) {
+                        if (entry == null) {
+                            entry = new StaticIrisCorpse();
+                            staticIrisCorpses.put(modelId, entry);
+                        }
+                        int maxCmdIndex = 0;
+                        for (int idx : indices) {
+                            maxCmdIndex = Math.max(maxCmdIndex, draws.get(idx).commandIndex());
+                        }
+                        int[] starts = new int[maxCmdIndex + 1];
+                        int[] counts = new int[maxCmdIndex + 1];
+                        java.util.Arrays.fill(starts, -1);
+                        entry.batch.beginFrame(minAreaSq);
+                        for (int idx : indices) {
+                            PreparedDraw d = draws.get(idx);
+                            materialColor(d.command().materialColor(), matColor);
+                            int startQuad = entry.batch.appendCommand(
+                                    d.mesh().vertexStaging,
+                                    d.mesh().indexStaging,
+                                    d.mesh().nativeIndexType,
+                                    d.command(),
+                                    d.modelMatrix(),
+                                    packedLight,
+                                    matColor);
+                            if (startQuad >= 0) {
+                                starts[d.commandIndex()] = startQuad;
+                                counts[d.commandIndex()] = entry.batch.writtenQuadCountFrom(startQuad);
+                            }
+                        }
+                        if (entry.batch.hasQueuedQuads()) {
+                            entry.batch.upload(encoder, viewMatrix);
+                            entry.batch.storeCache(mesh.uploadedRevision, starts, counts);
+                            entry.batch.trimCpuCaches();
+                            entry.vertexRevision = mesh.uploadedRevision;
+                            entry.lod = lod;
+                            entry.packedLight = packedLight;
+                        } else {
+                            entry.close();
+                            staticIrisCorpses.remove(modelId);
+                            continue;
+                        }
+                    }
+                    Matrix4f mv = new Matrix4f(viewMatrix).mul(sample.modelMatrix());
+                    com.mojang.blaze3d.buffers.GpuBufferSlice slice =
+                            RenderSystem.getDynamicUniforms().writeTransform(mv);
+                    entry.batch.setDrawTransforms(new com.mojang.blaze3d.buffers.GpuBufferSlice[]{slice});
+                    for (int idx : indices) {
+                        PreparedDraw d = draws.get(idx);
+                        int start = entry.batch.cachedStartQuad(d.commandIndex());
+                        int count = entry.batch.cachedQuadCount(d.commandIndex());
+                        if (start >= 0 && count > 0) {
+                            staticIrisDraws.add(d.withIrisRange(start, count));
+                        }
+                    }
+                }
+            }
+            if (frozenBypass != null) {
+                bypassDraws = frozenBypass;
+            }
+            if (!activeIris.isEmpty()) {
+                long sig = computeIrisBatchSignature(activeIris, lod);
+                if (irisBatch.shouldReuse(sig, interval)) {
+                    for (int index = 0; index < activeIris.size(); index++) {
+                        int start = irisBatch.cachedStartQuad(index);
+                        int count = irisBatch.cachedQuadCount(index);
+                        if (start >= 0 && count > 0) {
+                            activeIris.set(index, activeIris.get(index).withIrisRange(start, count));
+                        }
+                    }
+                    irisBatch.setDrawTransforms(buildIrisDrawTransforms(activeIris, viewMatrix));
+                } else {
+                    irisBatch.beginFrame(minAreaSq);
+                    int[] starts = new int[activeIris.size()];
+                    int[] counts = new int[activeIris.size()];
+                    java.util.Arrays.fill(starts, -1);
+                    float[] matColor = new float[4];
+                    for (int index = 0; index < activeIris.size(); index++) {
+                        PreparedDraw draw = activeIris.get(index);
+                        if (draw.guiContext() || draw.outline() || draw.mesh().gpuSkinning) {
+                            continue;
+                        }
+                        materialColor(draw.command().materialColor(), matColor);
+                        int startQuad = irisBatch.appendCommand(
+                                draw.mesh().vertexStaging,
+                                draw.mesh().indexStaging,
+                                draw.mesh().nativeIndexType,
+                                draw.command(),
+                                draw.modelMatrix(),
+                                draw.request().snapshot().packedLight(),
+                                matColor);
+                        if (startQuad >= 0) {
+                            int count = irisBatch.writtenQuadCountFrom(startQuad);
+                            starts[index] = startQuad;
+                            counts[index] = count;
+                            activeIris.set(index, draw.withIrisRange(startQuad, count));
+                        }
+                    }
+                    if (irisBatch.hasQueuedQuads()) {
+                        irisBatch.upload(encoder, viewMatrix);
+                        irisBatch.setDrawTransforms(buildIrisDrawTransforms(activeIris, viewMatrix));
+                        irisBatch.storeCache(sig, starts, counts);
+                    } else {
+                        irisBatch.invalidateCache();
+                        ArrayList<PreparedDraw> merged = new ArrayList<>(activeIris.size() + bypassDraws.size());
+                        merged.addAll(activeIris);
+                        merged.addAll(bypassDraws);
+                        activeIris.clear();
+                        bypassDraws = merged;
+                    }
+                }
+            } else {
+                irisBatch.invalidateCache();
+            }
+            if (staticIrisDraws != null && !staticIrisDraws.isEmpty()) {
+                ArrayList<PreparedDraw> combined = new ArrayList<>(activeIris.size() + staticIrisDraws.size());
+                combined.addAll(activeIris);
+                combined.addAll(staticIrisDraws);
+                irisDraws = combined;
+            } else {
+                irisDraws = activeIris;
+            }
+            if (irisDraws.isEmpty()) {
+                irisMode = false;
+            }
+            if (!bypassDraws.isEmpty()) {
+                writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+            }
+        } else {
+            clearStaticIrisCorpses();
+            writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
+            irisDraws = List.of();
+            bypassDraws = draws;
+        }
 
         // 与 vanilla 主 pass 完全一致地用 6 参重载建 pass：
         //   createRenderPass(label, colorView, Optional.empty(), depthView, OptionalDouble.empty())
@@ -152,8 +342,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 depth,
                 java.util.OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
-            for (int index = 0; index < draws.size(); index++) {
-                submit(pass, draws.get(index), index, fallback);
+            if (irisMode) {
+                for (int index = 0; index < irisDraws.size(); index++) {
+                    submit(pass, irisDraws.get(index), index, fallback, true);
+                }
+            }
+            for (int index = 0; index < bypassDraws.size(); index++) {
+                submit(pass, bypassDraws.get(index), index, fallback, false);
             }
         } finally {
             // 26.3 的 CommandEncoder 是"记录式"的：不调用 submit()，这一帧录进去的
@@ -194,13 +389,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     boolean toon = isToon(request.pipeline());
                     draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                             selectMainPipeline(request.pipeline(), command, transparent),
-                            texture, textureLease, transparent, distanceSquared, sequence++, false, guiContext));
+                            texture, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
                     if (!guiContext && toon && uniforms.outlineEnabled()
                             && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
                             && mesh.outlineIndexBuffer != null) {
                         draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                                 PipelineVariant.TOON_OUTLINE,
-                                texture, null, transparent, distanceSquared, sequence++, true, false));
+                                texture, null, transparent, distanceSquared, sequence++, true, false, -1, 0));
                     }
                 }
             } catch (RuntimeException exception) {
@@ -312,9 +507,67 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return uniformBuffer;
     }
 
-    private void submit(RenderPass pass, PreparedDraw draw, int slot, GpuTexture fallback) {
+    private static com.mojang.blaze3d.buffers.GpuBufferSlice[] buildIrisDrawTransforms(
+            List<PreparedDraw> draws, Matrix4f viewMatrix) {
+        int size = draws.size();
+        com.mojang.blaze3d.buffers.GpuBufferSlice[] slices =
+                new com.mojang.blaze3d.buffers.GpuBufferSlice[size];
+        java.util.HashMap<Long, com.mojang.blaze3d.buffers.GpuBufferSlice> byModel =
+                new java.util.HashMap<>();
+        Matrix4f mv;
+        for (int i = 0; i < size; i++) {
+            PreparedDraw d = draws.get(i);
+            if (d.irisQuadCount() <= 0) {
+                continue;
+            }
+            long modelId = d.request().model().modelInstanceId();
+            com.mojang.blaze3d.buffers.GpuBufferSlice slice = byModel.get(modelId);
+            if (slice == null) {
+                // 必须每个模型新建 Matrix4f：DynamicUniforms 会缓存 lastData 引用并用 equals 去重，
+                // 复用同一个可变 Matrix4f 会导致后续模型（如布娃娃尸体）误命中上一个模型（活体玩家）的矩阵槽位。
+                mv = new Matrix4f(viewMatrix).mul(d.modelMatrix());
+                slice = RenderSystem.getDynamicUniforms().writeTransform(mv);
+                byModel.put(modelId, slice);
+            }
+            slices[i] = slice;
+        }
+        return slices;
+    }
+
+    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod) {
+        long sig = 1469598103934665603L ^ lod;
+        sig = sig * 1099511628211L + draws.size();
+        for (int i = 0; i < draws.size(); i++) {
+            PreparedDraw d = draws.get(i);
+            sig = sig * 1099511628211L + d.request().model().modelInstanceId();
+            sig = sig * 1099511628211L + d.command().firstIndex();
+            sig = sig * 1099511628211L + d.command().indexCount();
+            sig = sig * 1099511628211L + (d.mesh().gpuSkinning ? 1 : 0);
+        }
+        return sig;
+    }
+
+    private void submit(RenderPass pass, PreparedDraw draw, int slot, GpuTexture fallback, boolean irisMode) {
         NativeDrawCommand command = draw.command();
         GpuMesh mesh = draw.mesh();
+        if (irisMode) {
+            if (draw.irisQuadCount() <= 0) {
+                return;
+            }
+            GpuTexture texture = draw.texture() == null ? fallback : draw.texture();
+            GpuTextureView view = textureView(texture);
+            if (draw.request().bypassIris()) {
+                StaticIrisCorpse entry = staticIrisCorpses.get(draw.request().model().modelInstanceId());
+                if (entry != null) {
+                    entry.batch.submit(pass, draw.pipeline(), draw.transparent(),
+                            0, draw.irisStartQuad(), draw.irisQuadCount(), view, sampler());
+                }
+                return;
+            }
+            irisBatch.submit(pass, draw.pipeline(), draw.transparent(),
+                    slot, draw.irisStartQuad(), draw.irisQuadCount(), view, sampler());
+            return;
+        }
         RenderPipeline pipeline = MmdRenderPipelines.compiledPipeline(draw.pipeline(), mesh.gpuSkinning);
         if (pipeline == null) {
             // 管线没编译成功时静默跳过 = "MMD 模型偶尔/完全不出现且没有任何报错"。
@@ -466,6 +719,18 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         if (mesh != null) {
             mesh.close();
         }
+        StaticIrisCorpse stale = staticIrisCorpses.remove(modelInstanceId);
+        if (stale != null) {
+            stale.close();
+        }
+    }
+
+    private void clearStaticIrisCorpses() {
+        if (staticIrisCorpses.isEmpty()) {
+            return;
+        }
+        staticIrisCorpses.values().forEach(StaticIrisCorpse::close);
+        staticIrisCorpses.clear();
     }
 
     @Override
@@ -499,6 +764,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             return;
         }
         closed = true;
+        clearStaticIrisCorpses();
+        irisBatch.close();
         meshes.values().forEach(GpuMesh::close);
         meshes.clear();
         for (GpuTextureView view : textureViews.values()) {
@@ -522,6 +789,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         private GpuBuffer outlineIndexBuffer;
         private GpuBuffer boneBuffer;
         private IndexType indexType;
+        private NativeRenderDataPort.IndexType nativeIndexType;
+        private ByteBuffer indexStaging;
         private ByteBuffer vertexStaging;
         private ByteBuffer commandStaging;
         private ByteBuffer paletteStaging;
@@ -647,10 +916,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             vertexStride = description.vertexStride();
             paletteEntryCount = description.paletteEntryCount();
             indexType = toGpuIndexType(description.indexType());
+            nativeIndexType = description.indexType();
             ByteBuffer indices = direct(description.indexBufferBytes());
             requireWritten("copyIndices", nativeData.copyIndices(modelHandle, indices),
                     description.indexBufferBytes());
             indices.clear().limit(description.indexBufferBytes());
+            indexStaging = indices;
             indexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD static indices " + modelHandle,
                     GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, indices);
@@ -730,6 +1001,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         public void close() {
             closeBuffers();
             vertexStaging = null;
+            indexStaging = null;
+            nativeIndexType = null;
             commandStaging = null;
             paletteStaging = null;
             commands = List.of();
@@ -750,7 +1023,26 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             double distanceSquared,
             long sequence,
             boolean outline,
-            boolean guiContext) {
+            boolean guiContext,
+            int irisStartQuad,
+            int irisQuadCount) {
+        PreparedDraw withIrisRange(int startQuad, int quadCount) {
+            return new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
+                    pipeline, texture, textureLease, transparent, distanceSquared,
+                    sequence, outline, guiContext, startQuad, quadCount);
+        }
+    }
+
+    private static final class StaticIrisCorpse implements AutoCloseable {
+        final MmdIrisCompatBatch batch = new MmdIrisCompatBatch();
+        long vertexRevision = Long.MIN_VALUE;
+        int lod = -1;
+        int packedLight = -1;
+
+        @Override
+        public void close() {
+            batch.close();
+        }
     }
 
     private record FrameUniforms(

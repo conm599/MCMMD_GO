@@ -19,6 +19,22 @@ public final class ConfigManager {
         return provider != null ? provider.isGpuSkinningEnabled() : true;
     }
 
+    public static boolean isIrisShaderEntityCompatEnabled() {
+        return provider != null ? provider.isIrisShaderEntityCompatEnabled() : false;
+    }
+
+    public static boolean isIrisSuppressVanillaShadow() {
+        return provider != null ? provider.isIrisSuppressVanillaShadow() : true;
+    }
+
+    public static int getIrisSamplingLod() {
+        return provider != null ? Math.clamp(provider.getIrisSamplingLod(), 0, 3) : 2;
+    }
+
+    public static boolean isIrisStaticSkipEnabled() {
+        return provider != null ? provider.isIrisStaticSkipEnabled() : false;
+    }
+
     public static int getModelPoolMaxCount() {
         return provider != null ? provider.getModelPoolMaxCount() : 20;
     }
