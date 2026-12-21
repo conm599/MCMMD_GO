@@ -436,6 +436,11 @@ public final class NativePortAdapters {
         }
 
         @Override
+        public void setCloseEyesOnDeath(boolean enabled) {
+            NativeBindings.SetRagdollCloseEyesOnDeath(enabled);
+        }
+
+        @Override
         public boolean isSharedRagdollWoken(long modelHandle) {
             return NativeBindings.RagdollSharedIsWoken(modelHandle);
         }

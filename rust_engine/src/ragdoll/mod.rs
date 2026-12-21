@@ -53,7 +53,7 @@ pub struct RagdollParams {
     pub angular_damping: f32,
     /// 重力 Y（模型单位/s²；默认 -9.81 m/s² ÷ 0.09 ≈ -109）
     pub gravity_y: f32,
-    /// 关节限位强度（lab jointStrength 1.35；越大越硬）
+    /// 关节限位强度（默认 1.40；越大越硬）
     pub joint_strength: f32,
     /// 总质量 kg（lab bodyMass 50）
     pub total_mass_kg: f32,
@@ -85,7 +85,7 @@ impl Default for RagdollParams {
             linear_damping: 0.22,
             angular_damping: 0.55,
             gravity_y: -9.81 / UNIT_TO_M,
-            joint_strength: 1.35,
+            joint_strength: 1.40,
             total_mass_kg: 50.0,
             arm_limit: 0.8,
             unit_to_m: UNIT_TO_M,

@@ -262,15 +262,13 @@ impl ArmAvoidanceState {
             &base_samples,
             current_settled,
         );
-
-        if touching_at_settled || trimmed_target > current_settled + HOLD_RELEASE_DEADBAND_RAD {
-            let next = current_settled + (trimmed_target - current_settled) * smooth_alpha;
-            self.filters[slot].settled_angle = next.clamp(0.0, MAX_ABDUCTION_RAD);
-        } else if trimmed_target + HOLD_RELEASE_DEADBAND_RAD < current_settled && raw_required <= 1e-4 {
-            // 若玩家动作张开手臂或远离，仅缓慢平滑回落，不因衣服轻微回弹立刻抖回
-            let next = current_settled + (trimmed_target - current_settled) * (smooth_alpha * 0.25);
-            self.filters[slot].settled_angle = if next < 0.01 { 0.0 } else { next };
-        }
+        self.filters[slot].settled_angle = resolve_next_settled_angle(
+            current_settled,
+            raw_required,
+            trimmed_target,
+            touching_at_settled,
+            smooth_alpha,
+        );
 
         // 4. 最终外展角 = 稳态自动避让角 + 玩家额外微调偏移（正值更远，负值贴近些）
         let final_angle = (self.filters[slot].settled_angle + user_distance_offset * 0.45)
@@ -366,6 +364,33 @@ impl ArmAvoidanceState {
             }
         }
         false
+    }
+}
+
+/// 根据当前帧真实接触与 15 帧修剪均值决定下一帧稳态外展角。
+/// 走路摆臂离开躯干时 `trimmed_target` 会被 0 值拉低；一旦摆回真正接触身体/裙摆，
+/// 必须优先朝 `raw_required.max(trimmed_target)` 快速推开，避免避让滞后失效。
+fn resolve_next_settled_angle(
+    current_settled: f32,
+    raw_required: f32,
+    trimmed_target: f32,
+    touching_at_settled: bool,
+    smooth_alpha: f32,
+) -> f32 {
+    if touching_at_settled {
+        let target = raw_required.max(trimmed_target);
+        let push_alpha = (smooth_alpha * 2.5).min(0.85);
+        let next = current_settled + (target - current_settled) * push_alpha;
+        next.clamp(0.0, MAX_ABDUCTION_RAD)
+    } else if trimmed_target > current_settled + HOLD_RELEASE_DEADBAND_RAD {
+        let next = current_settled + (trimmed_target - current_settled) * smooth_alpha;
+        next.clamp(0.0, MAX_ABDUCTION_RAD)
+    } else if trimmed_target + HOLD_RELEASE_DEADBAND_RAD < current_settled && raw_required <= 1e-4 {
+        // 若玩家动作张开手臂或远离，仅缓慢平滑回落，不因衣服轻微回弹立刻抖回
+        let next = current_settled + (trimmed_target - current_settled) * (smooth_alpha * 0.25);
+        if next < 0.01 { 0.0 } else { next }
+    } else {
+        current_settled
     }
 }
 
@@ -540,5 +565,12 @@ mod tests {
         let cfg = super::super::config::PhysicsConfig::default();
         assert!(!cfg.arm_avoidance_enabled);
         assert!(!cfg.cloth_leg_collision_enabled);
+    }
+
+    #[test]
+    fn touching_contact_during_walk_pushes_out_even_when_trimmed_mean_lags() {
+        let next = resolve_next_settled_angle(0.0, 0.35, 0.04, true, 0.20);
+        assert!(next > 0.15, "expected fast push-out on active contact, got {next}");
+        assert!(next <= MAX_ABDUCTION_RAD);
     }
 }

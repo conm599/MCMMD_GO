@@ -1352,6 +1352,15 @@ impl MmdModel {
 
     /// 更新 Morph 动画（GPU 蒙皮且无激活 Morph、已清回基线时跳过数万顶点拷贝与签名扫描；
     /// CPU 蒙皮每帧会就地覆盖 update_positions，必须恢复基线后再做蒙皮）
+    fn apply_death_eye_morph(&mut self, weight: f32) {
+        const BLINK_NAMES: &[&str] = &["まばたき", "眨眼", "闭眼", "blink", "Blink"];
+        for name in BLINK_NAMES {
+            if let Some(idx) = self.morph_manager.find_morph_by_name(name) {
+                self.morph_manager.set_morph_weight(idx, weight);
+            }
+        }
+    }
+
     pub fn update_morph_animation(&mut self) {
         let active = self.morph_manager.has_any_active_morph();
         if self.gpu_skinning_enabled && !active && !self.had_active_morph {
@@ -1725,6 +1734,28 @@ impl MmdModel {
                 self.head_angle_z,
             );
             self.bone_manager.add_bone_rotation(bone_idx, rotation);
+        }
+
+        // 第一人称下让上身与左右大臂跟随玩家视角俯仰（限幅 ±60°），避免抬头/低头时手臂僵在水平高度
+        if self.first_person_enabled && !self.vr_enabled && self.head_angle_x.is_finite() {
+            const MAX_PITCH_RAD: f32 = 60.0 * std::f32::consts::PI / 180.0;
+            let pitch = self.head_angle_x.clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
+            if pitch.abs() > 1e-4 {
+                let torso_rot = glam::Quat::from_rotation_x(pitch * 0.30);
+                let arm_rot = glam::Quat::from_rotation_x(pitch * 0.65);
+                if let Some(torso_idx) = self
+                    .bone_manager
+                    .find_bone_by_name("上半身2")
+                    .or_else(|| self.bone_manager.find_bone_by_name("上半身"))
+                {
+                    self.bone_manager.add_bone_rotation(torso_idx, torso_rot);
+                }
+                for arm_name in ["右腕", "左腕"] {
+                    if let Some(arm_idx) = self.bone_manager.find_bone_by_name(arm_name) {
+                        self.bone_manager.add_bone_rotation(arm_idx, arm_rot);
+                    }
+                }
+            }
         }
 
         // 应用眼球追踪
@@ -2301,6 +2332,15 @@ impl MmdModel {
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.process_expressions(model);
         });
+
+        if self.ragdoll.is_some() {
+            let target_weight = if crate::physics::config::get_config().ragdoll_close_eyes_on_death {
+                1.0
+            } else {
+                0.0
+            };
+            self.apply_death_eye_morph(target_weight);
+        }
 
         self.update_morph_animation();
 
@@ -3656,6 +3696,41 @@ mod tests {
             "switching back to GPU skinning left CPU-skinned vertex dirty: {}",
             model.update_positions[0].x
         );
+    }
+
+    #[test]
+    fn first_person_pitch_tilts_upper_body_and_arms_clamped() {
+        let mut model = make_head_mask_test_model();
+        let mut upper = BoneLink::new("上半身2".to_string());
+        upper.parent_index = -1;
+        let mut r_arm = BoneLink::new("右腕".to_string());
+        r_arm.parent_index = -1;
+        let mut l_arm = BoneLink::new("左腕".to_string());
+        l_arm.parent_index = -1;
+        model.bone_manager.add_bone(upper);
+        model.bone_manager.add_bone(r_arm);
+        model.bone_manager.add_bone(l_arm);
+        model.bone_manager.build_hierarchy();
+        let upper_idx = model.bone_manager.find_bone_by_name("上半身2").unwrap();
+        let r_idx = model.bone_manager.find_bone_by_name("右腕").unwrap();
+        let l_idx = model.bone_manager.find_bone_by_name("左腕").unwrap();
+
+        // 非第一人称不应倾斜手臂
+        model.set_first_person_mode(false);
+        model.set_head_angle(1.5, 0.0, 0.0);
+        model.apply_head_rotation();
+        assert!(model.bone_manager.get_bone(r_idx).unwrap().animation_rotate.x.abs() < 1e-5);
+
+        // 第一人称下按 ±60° 限幅叠加 pitch（上半身2 30%，左右大臂 65%）
+        model.set_first_person_mode(true);
+        model.set_head_angle(2.5, 0.0, 0.0); // 超过 60° 应被截断到 π/3
+        model.apply_head_rotation();
+        let clamped = 60.0 * std::f32::consts::PI / 180.0;
+        let expected_torso_x = (clamped * 0.30 * 0.5).sin();
+        let expected_arm_x = (clamped * 0.65 * 0.5).sin();
+        assert!((model.bone_manager.get_bone(upper_idx).unwrap().animation_rotate.x - expected_torso_x).abs() < 1e-3);
+        assert!((model.bone_manager.get_bone(r_idx).unwrap().animation_rotate.x - expected_arm_x).abs() < 1e-3);
+        assert!((model.bone_manager.get_bone(l_idx).unwrap().animation_rotate.x - expected_arm_x).abs() < 1e-3);
     }
 
     #[test]
