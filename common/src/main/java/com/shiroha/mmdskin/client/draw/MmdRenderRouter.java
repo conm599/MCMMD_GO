@@ -34,8 +34,10 @@ public final class MmdRenderRouter {
     private static Result route(MmdRenderSnapshot extractedSnapshot, PoseStack poseStack,
                                 AvatarRenderState playerState, SubmitNodeCollector buffers,
                                 int packedLight, boolean compatibilityConflict) {
-        if (extractedSnapshot == null || compatibilityConflict || IrisCompatibility.isShadowPass()
-                || !MmdRenderPipelines.isReady()) {
+        if (IrisCompatibility.isShadowPass()) {
+            return ConfigManager.isIrisSuppressVanillaShadow() ? Result.SUPPRESSED : Result.FALLTHROUGH;
+        }
+        if (extractedSnapshot == null || compatibilityConflict || !MmdRenderPipelines.isReady()) {
             return Result.FALLTHROUGH;
         }
         if (!extractedSnapshot.rendersBody() && !extractedSnapshot.glowing()) {

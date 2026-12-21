@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.client.gpu.MmdRenderPipelines;
 import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
 import com.shiroha.mmdskin.debug.client.RapidDeathTestController;
@@ -109,6 +110,11 @@ final class FabricClientRuntimeHooks {
         LevelRenderEvents.AFTER_RENDER_PASS.register(context -> {
             if (IrisCompatibility.isShadowPass()) {
                 MmdClientRenderRuntime.current().frameQueue().clear();
+                return;
+            }
+            if (IrisCompatibility.isShaderPackActive()) {
+                // Iris 激活期间统一延迟到 GameRenderer.render3dHud HEAD（Iris 退出 WorldRenderPass 且清深度之前）收尾，
+                // 避免 AFTER_RENDER_PASS 抢跑把绕过 Iris 的已冻结布娃娃尸体提交进 WorldRenderPass 被拦截跳过。
                 return;
             }
             MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();

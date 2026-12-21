@@ -4,6 +4,7 @@ package com.shiroha.mmdskin.mixin.fabric;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
+import com.shiroha.mmdskin.config.ConfigManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
@@ -42,6 +43,10 @@ public abstract class LevelRendererMixin {
             boolean hasWaterMask,
             CallbackInfo ci) {
         if (IrisCompatibility.isShadowPass()) {
+            return;
+        }
+        if (IrisCompatibility.isShaderPackActive() && !ConfigManager.isIrisShaderEntityCompatEnabled()) {
+            // 关闭 Iris 实体管线时，跳过主 pass 内被 Iris 拦截的录制，改为帧末独立 pass 用原 GPU 蒙皮管线绘制。
             return;
         }
         MmdClientRenderRuntime.currentIfInstalled().ifPresent(rt -> rt.recordPreparedWorldFrame(renderPass));
