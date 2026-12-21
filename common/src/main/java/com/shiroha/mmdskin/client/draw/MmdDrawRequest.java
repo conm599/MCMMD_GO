@@ -9,7 +9,13 @@ public record MmdDrawRequest(
         DrawModelRef model,
         MmdRenderSnapshot snapshot,
         PipelineVariant pipeline,
-        boolean transparent) {
+        boolean transparent,
+        boolean bypassIris) {
+
+    public MmdDrawRequest(DrawModelRef model, MmdRenderSnapshot snapshot,
+                          PipelineVariant pipeline, boolean transparent) {
+        this(model, snapshot, pipeline, transparent, false);
+    }
 
     public MmdDrawRequest {
         model = Objects.requireNonNull(model, "model");

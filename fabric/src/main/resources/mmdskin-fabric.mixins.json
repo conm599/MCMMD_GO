@@ -28,6 +28,7 @@
     "GuiEntityRendererMixin",
     "PictureInPictureRendererMixin",
     "LevelRendererMixin",
+    "GameRendererMixin",
     "ClientPacketListenerMixin"
   ],
   "injectors": {

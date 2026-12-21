@@ -6,6 +6,14 @@ public interface IRenderConfig {
 
     default boolean isGpuSkinningEnabled() { return true; }
 
+    default boolean isIrisShaderEntityCompatEnabled() { return false; }
+
+    default boolean isIrisSuppressVanillaShadow() { return true; }
+
+    default int getIrisSamplingLod() { return 2; }
+
+    default boolean isIrisStaticSkipEnabled() { return false; }
+
     int getModelPoolMaxCount();
 
     default boolean isPerformanceProfilingEnabled() { return false; }
