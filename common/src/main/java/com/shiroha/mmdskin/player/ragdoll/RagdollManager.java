@@ -180,6 +180,7 @@ public final class RagdollManager {
     private double worldAnchorZ;
     private boolean hasWorldAnchor;
     private boolean lastWorldInteractionEnabled;
+    private boolean lastCloseEyesOnDeath;
     private long lastSharedStepFrameId = Long.MIN_VALUE;
     private final RagdollWorldInteraction.WorldScratch worldInteractionScratch = new RagdollWorldInteraction.WorldScratch();
     private final ArrayList<double[]> sharedCorpseCenterPool = new ArrayList<>();
@@ -414,7 +415,7 @@ public final class RagdollManager {
         // [10] 重力 Y（模型单位/s²）。必须显式给，不能留 0 走引擎默认：
         //      引擎默认是 -9.81 / 0.09，只在模型缩放 = 1.0 时才与真实重力一致。
         params[10] = GRAVITY_METERS_PER_SEC2 / unitToMeter;
-        // [11] 关节强度（用户配置；引擎侧默认 1.35）
+        // [11] 关节强度（用户配置；引擎侧默认 1.40）
         params[11] = ConfigManager.getRagdollJointStrength();
         // [12] 总质量 / [13] 手臂限位：0 = 引擎默认
         // [14] 世界米 → 模型单位换算（含用户模型缩放；速度换算用）
@@ -446,6 +447,11 @@ public final class RagdollManager {
             } else {
                 safeConfigureSharedWorld(worldInteractionEnabled, ConfigManager.getRagdollWorldInteractionTierIndex(), -64.0f);
             }
+        }
+        boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
+        if (closeEyesOnDeath != lastCloseEyesOnDeath) {
+            lastCloseEyesOnDeath = closeEyesOnDeath;
+            safeSetCloseEyesOnDeath(closeEyesOnDeath);
         }
         if (!ConfigManager.isRagdollEnabled()) {
             // 布娃娃开关被关掉：已存在的尸体要立刻清掉，否则它们还会继续被推进、
@@ -791,16 +797,22 @@ public final class RagdollManager {
         if (runtime == null) {
             return;
         }
-        var choiceOpt = new RagdollDeathAnimSelector().select(
-                com.shiroha.mmdskin.config.anim.AnimationSelectionConfig.current(),
-                runtime.animations().catalog());
         long dieAnim;
         float skipFrames;
-        if (choiceOpt.isPresent()) {
-            var choice = choiceOpt.get();
-            dieAnim = runtime.animations().animationForFile(corpse.model, choice.file());
-            skipFrames = choice.skipFrames();
+        if (ConfigManager.isRagdollRandomPoseEnabled()) {
+            var choiceOpt = new RagdollDeathAnimSelector().select(
+                    com.shiroha.mmdskin.config.anim.AnimationSelectionConfig.current(),
+                    runtime.animations().catalog());
+            if (choiceOpt.isPresent()) {
+                var choice = choiceOpt.get();
+                dieAnim = runtime.animations().animationForFile(corpse.model, choice.file());
+                skipFrames = choice.skipFrames();
+            } else {
+                dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
+                skipFrames = DEATH_ANIM_SKIP_FRAMES;
+            }
         } else {
+            // 关闭随机姿势时保持原有全局物理起手：固定走旧版 die.vmd
             dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
             skipFrames = DEATH_ANIM_SKIP_FRAMES;
         }
@@ -835,7 +847,14 @@ public final class RagdollManager {
         if (source != null && !source.isRemoved()) {
             params[4] = source.yBodyRot * DEGREES_TO_RADIANS;
         }
-        // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/世界交互开关
+        // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/关节强度/死亡闭眼/世界交互开关
+        boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
+        lastCloseEyesOnDeath = closeEyesOnDeath;
+        safeSetCloseEyesOnDeath(closeEyesOnDeath);
+        params[11] = ConfigManager.getRagdollJointStrength();
+        if (ConfigManager.isRagdollRandomPhysicsEnabled()) {
+            applyRandomPhysicsParams(params, java.util.concurrent.ThreadLocalRandom.current());
+        }
         params[15] = nextRagdollRandomSeed();
         boolean worldInteraction = ConfigManager.isRagdollWorldInteractionEnabled();
         lastWorldInteractionEnabled = worldInteraction;
@@ -903,6 +922,45 @@ public final class RagdollManager {
             return 0.0f;
         }
         return (float) java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 0x0080_0000);
+    }
+
+    private void safeSetCloseEyesOnDeath(boolean enabled) {
+        try {
+            ragdollPort.setCloseEyesOnDeath(enabled);
+        } catch (Throwable error) {
+            LOGGER.warn("[Ragdoll] 设置死亡闭眼开关失败: enabled={}", enabled, error);
+        }
+    }
+
+    /**
+     * 在安全范围内随机化单次死亡的布娃娃物理参数（直接原地写入 {@code params[6..11]}）：
+     * <ul>
+     *   <li>[6] 摩擦：0.50 ~ 0.90（引擎默认 0.70）</li>
+     *   <li>[7] 恢复/弹性：0.01 ~ 0.10（引擎默认 0.04）</li>
+     *   <li>[8] 线性阻尼：0.12 ~ 0.34（引擎默认 0.22）</li>
+     *   <li>[9] 角阻尼：0.38 ~ 0.72（引擎默认 0.55）</li>
+     *   <li>[10] 重力 Y：基准值 × 0.90 ~ 1.12</li>
+     *   <li>[11] 关节强度：基准值 × 0.75 ~ 1.30，钳制在 [0.30, 4.00]</li>
+     * </ul>
+     */
+    static void applyRandomPhysicsParams(float[] params, java.util.Random rng) {
+        if (params == null || params.length < 12 || rng == null) {
+            return;
+        }
+        params[6] = randomRange(rng, 0.50f, 0.90f);
+        params[7] = randomRange(rng, 0.01f, 0.10f);
+        params[8] = randomRange(rng, 0.12f, 0.34f);
+        params[9] = randomRange(rng, 0.38f, 0.72f);
+        if (Float.isFinite(params[10]) && params[10] != 0.0f) {
+            params[10] *= randomRange(rng, 0.90f, 1.12f);
+        }
+        float baseStrength = Float.isFinite(params[11]) && params[11] > 0.0f ? params[11] : 1.40f;
+        float randomizedStrength = baseStrength * randomRange(rng, 0.75f, 1.30f);
+        params[11] = Math.max(0.30f, Math.min(4.00f, randomizedStrength));
+    }
+
+    private static float randomRange(java.util.Random rng, float min, float max) {
+        return min + rng.nextFloat() * (max - min);
     }
 
     /**
