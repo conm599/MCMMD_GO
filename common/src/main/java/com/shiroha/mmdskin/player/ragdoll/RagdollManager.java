@@ -969,7 +969,7 @@ public final class RagdollManager {
                     || distanceSquared <= 9.0D
                     || (cdx * lookVector.x + cdy * lookVector.y + cdz * lookVector.z) >= -3.0D;
             runtime.frameQueue().enqueue(
-                    new MmdDrawRequest(instance, snapshot, choosePipeline(), false),
+                    new MmdDrawRequest(instance, snapshot, choosePipeline(), false, corpse.physicsFrozen),
                     null,
                     inCameraView);
         }

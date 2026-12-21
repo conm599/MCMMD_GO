@@ -64,6 +64,10 @@ public final class NeoForgeRenderAdapter {
             MmdClientRenderRuntime.current().frameQueue().clear();
             return;
         }
+        if (IrisCompatibility.isShaderPackActive()) {
+            // Iris 激活期间统一延迟到 GameRenderer.render3dHud HEAD（Iris 退出 WorldRenderPass 且清深度之前）收尾。
+            return;
+        }
         MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
         var camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
         // 26.3 的世界视图矩阵（相机旋转）是在 LevelRenderer.render 期间压进

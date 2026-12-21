@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.client.animation.ModelAnimationController;
 import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.client.gpu.MmdRenderPipelines;
+import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
 
 import java.util.Objects;
 
@@ -22,7 +23,13 @@ public final class MmdModelFramePreparation implements FrameUpdatePreparation {
         if (!(target instanceof MmdModelInstance model)) {
             return;
         }
-        model.setGpuSkinningEnabled(ConfigManager.isGpuSkinningEnabled() && MmdRenderPipelines.isGpuReady());
+        // 仅在玩家开启“光影时走 Iris 实体管线”且 Iris 光影激活时切到 CPU 蒙皮。
+        boolean useIrisEntityPath = IrisCompatibility.isShaderPackActive()
+                && ConfigManager.isIrisShaderEntityCompatEnabled();
+        model.setGpuSkinningEnabled(
+                ConfigManager.isGpuSkinningEnabled()
+                        && MmdRenderPipelines.isGpuReady()
+                        && !useIrisEntityPath);
         animations.apply(model, snapshot.animationIntent());
         MmdModelMotion motion = snapshot.motion();
         if (motion.synchronizeNative()) {
