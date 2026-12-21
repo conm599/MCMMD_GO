@@ -26,6 +26,7 @@
     "ScreenEffectRendererMixin",
     "EntityMixin",
     "GuiEntityRendererMixin",
+    "GameRendererMixin",
     "ClientPacketListenerMixin"
   ],
   "injectors": {

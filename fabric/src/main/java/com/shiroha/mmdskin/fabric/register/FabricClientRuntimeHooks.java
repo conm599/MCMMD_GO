@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.client.gpu.MmdRenderPipelines;
 import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
 import com.shiroha.mmdskin.debug.client.RapidDeathTestController;
@@ -108,6 +109,10 @@ final class FabricClientRuntimeHooks {
         LevelRenderEvents.BEFORE_TRANSLUCENT_TERRAIN.register(context -> {
             if (IrisCompatibility.isShadowPass()) {
                 MmdClientRenderRuntime.current().frameQueue().clear();
+                return;
+            }
+            if (IrisCompatibility.isShaderPackActive() && !ConfigManager.isIrisShaderEntityCompatEnabled()) {
+                // 延迟到 GameRenderer.renderLevel RETURN（Iris 退出 WorldRenderPass）后再绘制，避免被跳过。
                 return;
             }
             MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
