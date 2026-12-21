@@ -131,6 +131,35 @@ class AnimationResolverTest {
         assertEquals(new File(newDir, "sit_down.vmd"), resolver.resolveGlobal("sitDown", cfg, catalog));
     }
 
+    @Test
+    void customModeIgnoresMismatchedSourcePrefixAndHandlesMissingCustomFile() {
+        Map<String, AnimationSlotRule> rules = new LinkedHashMap<>();
+        // source 是 NEW 但残留 customFile 为 old:walk.vmd，必须忽略旧前缀并正确解析到 new/walk.vmd
+        rules.put("walk", new AnimationSlotRule(AnimationSlotSource.NEW, "old:walk.vmd", List.of(), false));
+        // source 是 OLD 但残留 customFile 为 new:walk.vmd，必须忽略新前缀并正确解析到 old/sprint.vmd
+        rules.put("sprint", new AnimationSlotRule(AnimationSlotSource.OLD, "new:run.vmd", List.of(), false));
+        // 自定义文件不存在时安全返回 null 而不抛异常
+        rules.put("mine", AnimationSlotRule.custom("custom:does_not_exist.vmd"));
+
+        AnimationSelectionConfig cfg = new AnimationSelectionConfig(
+                AnimationPackMode.CUSTOM, SprintVariant.RUN, true, List.of(), rules);
+        AnimationResolver resolver = new AnimationResolver();
+
+        assertEquals(new File(newDir, "walk.vmd"), resolver.resolveGlobal("walk", cfg, catalog));
+        assertEquals(new File(oldDir, "sprint.vmd"), resolver.resolveGlobal("sprint", cfg, catalog));
+        assertNull(resolver.resolveGlobal("mine", cfg, catalog));
+    }
+
+    @Test
+    void builtinNewRespectsHurtToggleDisableFlag() {
+        AnimationSelectionConfig hurtOffCfg = new AnimationSelectionConfig(
+                AnimationPackMode.BUILTIN_NEW, SprintVariant.RUN, false, List.of(), Map.of());
+        AnimationResolver resolver = new AnimationResolver();
+
+        assertNull(resolver.resolveGlobal("hurt", hurtOffCfg, catalog));
+        assertTrue(AnimationResolver.isSlotExplicitlyDisabled("hurt", hurtOffCfg));
+    }
+
     private static void touch(File dir, String name) throws Exception {
         Files.writeString(dir.toPath().resolve(name), "vmd");
     }
