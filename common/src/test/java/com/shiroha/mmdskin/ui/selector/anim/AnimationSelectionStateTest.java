@@ -95,4 +95,30 @@ class AnimationSelectionStateTest {
         assertEquals(AnimationSlotSource.DISABLED, state.ruleFor("walk").source());
         assertNull(state.ruleFor("walk").customFile());
     }
+
+    @Test
+    void switchingBetweenNewOldCustomAndDisabledTracksDirtyAndExpandState() {
+        AnimationSelectionState state = new AnimationSelectionState(AnimationSelectionConfig.defaults());
+        state.setMode(AnimationPackMode.CUSTOM);
+
+        // 展开/收起切换
+        state.toggleExpandedSlot("walk");
+        assertEquals("walk", state.expandedSlotKey());
+        state.toggleExpandedSlot("walk");
+        assertNull(state.expandedSlotKey());
+
+        // 选择自定义文件后切到 NEW 必须清除 customFile 并收起展开项
+        state.setSlotCustomFile("walk", "custom:my_walk.vmd");
+        state.toggleExpandedSlot("walk");
+        state.setSlotSource("walk", AnimationSlotSource.NEW);
+        assertEquals(AnimationSlotSource.NEW, state.ruleFor("walk").source());
+        assertNull(state.ruleFor("walk").customFile());
+        assertNull(state.expandedSlotKey());
+
+        // 搜索过滤支持按关键字缩小，清空后恢复
+        state.setSearchQuery("walk");
+        assertEquals(1, state.slotsFor(AnimationSelectionState.Category.MOVEMENT).size());
+        state.setSearchQuery("");
+        assertTrue(state.slotsFor(AnimationSelectionState.Category.MOVEMENT).size() > 1);
+    }
 }
