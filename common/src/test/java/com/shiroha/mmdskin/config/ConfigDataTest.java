@@ -120,6 +120,37 @@ class ConfigDataTest {
     }
 
     @Test
+    void shouldDefaultAndNormalizeRagdollJointStrengthAndNewToggles(@TempDir Path tempDir) throws Exception {
+        ConfigData defaults = new ConfigData();
+        assertEquals(1.40f, defaults.ragdollJointStrength);
+        assertFalse(defaults.ragdollRandomPoseEnabled);
+        assertFalse(defaults.ragdollRandomPhysicsEnabled);
+        assertFalse(defaults.ragdollCloseEyesOnDeath);
+
+        defaults.ragdollJointStrength = Float.NaN;
+        invokeNormalize(defaults);
+        assertEquals(1.40f, defaults.ragdollJointStrength);
+
+        defaults.ragdollJointStrength = 99.0f;
+        invokeNormalize(defaults);
+        assertEquals(4.0f, defaults.ragdollJointStrength);
+
+        defaults.ragdollJointStrength = 0.05f;
+        invokeNormalize(defaults);
+        assertEquals(0.3f, defaults.ragdollJointStrength);
+
+        defaults.ragdollJointStrength = 1.65f;
+        defaults.ragdollRandomPhysicsEnabled = true;
+        defaults.ragdollCloseEyesOnDeath = true;
+        defaults.save(tempDir);
+
+        ConfigData loaded = ConfigData.load(tempDir);
+        assertEquals(1.65f, loaded.ragdollJointStrength);
+        assertTrue(loaded.ragdollRandomPhysicsEnabled);
+        assertTrue(loaded.ragdollCloseEyesOnDeath);
+    }
+
+    @Test
     void shouldRemoveTemporaryFileAfterAtomicSave(@TempDir Path tempDir) throws IOException {
         new ConfigData().save(tempDir);
 

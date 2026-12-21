@@ -163,35 +163,15 @@ public final class RagdollManager {
 
     private final NativeRagdollPort ragdollPort = NativePortAdapters.ragdoll();
 
-    // ======== 死亡界面劫持（相机） ========
-    private boolean cameraHijacked;
-    private CameraType savedCameraType;
-    // ======== 灵魂出窍相机（点击进入：锁定指针、WASD 全向穿墙飞行、内存区块边界） ========
-    private final DeathCamFlightController deathCamFlight = new DeathCamFlightController();
+    // ======== 死亡界面劫持与灵魂出窍相机 ========
+    private final RagdollDeathCamController deathCamController = new RagdollDeathCamController();
     /** 尸体第一人称头骨位姿读取缓冲 [x, y, z, qx, qy, qz, qw, valid]。 */
     private final float[] corpseHeadPoseBuf = new float[8];
-    /** 共享世界部位采样缓冲 [partIndex, rx, ry, rz] * 16。 */
-    private final float[] sharedBodyProbeBuf = new float[64];
     /** 当前世界（换世界 / 断线时清空尸体）。 */
     private Level trackedLevel;
-    /** 共享布娃娃世界相对基准锚点（避免高坐标下 f32 精度抖动）。 */
-    private double worldAnchorX;
-    private double worldAnchorY;
-    private double worldAnchorZ;
-    private boolean hasWorldAnchor;
+    private final RagdollSharedWorldSync sharedWorldSync = new RagdollSharedWorldSync(ragdollPort);
     private boolean lastWorldInteractionEnabled;
     private boolean lastCloseEyesOnDeath;
-    private long lastSharedStepFrameId = Long.MIN_VALUE;
-    private final RagdollWorldInteraction.WorldScratch worldInteractionScratch = new RagdollWorldInteraction.WorldScratch();
-    private final ArrayList<double[]> sharedCorpseCenterPool = new ArrayList<>();
-    private final ArrayList<double[]> activeCorpseCentersView = new ArrayList<>();
-    private int[] prevTerrainCellCoords = new int[0];
-    private int prevTerrainCellCount;
-    private int prevTerrainTier = -1;
-    private long lastTerrainSyncMs;
-    private boolean terrainSyncDirty = true;
-    private boolean hadSharedEntitiesLastTick;
-    private static final long TERRAIN_PERIODIC_RECHECK_MS = 400L;
 
     private static final class Corpse {
         final long id;
@@ -445,7 +425,7 @@ public final class RagdollManager {
                         worldInteractionEnabled ? "开启" : "关闭", corpses.size());
                 clearAll();
             } else {
-                safeConfigureSharedWorld(worldInteractionEnabled, ConfigManager.getRagdollWorldInteractionTierIndex(), -64.0f);
+                sharedWorldSync.safeConfigure(worldInteractionEnabled, ConfigManager.getRagdollWorldInteractionTierIndex(), -64.0f);
             }
         }
         boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
@@ -464,10 +444,7 @@ public final class RagdollManager {
             return;
         }
         if (corpses.isEmpty()) {
-            if (hasWorldAnchor) {
-                safeClearSharedWorld();
-                hasWorldAnchor = false;
-            }
+            sharedWorldSync.clearIfAnchored();
             // 尸体被逐空后仍要继续维护相机劫持，否则玩家会永久停在第三人称
             tickCameraHijack(minecraft);
             return;
@@ -558,8 +535,9 @@ public final class RagdollManager {
             if (corpse.renderReady && !corpse.permanentFrozen
                     && now - corpse.lastGroundCheckMs > GROUND_CHECK_INTERVAL_MS) {
                 corpse.lastGroundCheckMs = now;
+                double rayBaseY = Math.max(corpse.centerY, corpse.groundWorldY);
                 double groundY = sampleGroundY(
-                        minecraft.level, corpse.centerX, corpse.centerY, corpse.centerZ, corpse.groundWorldY);
+                        minecraft.level, corpse.centerX, rayBaseY, corpse.centerZ, corpse.groundWorldY);
                 if (Math.abs(groundY - corpse.groundWorldY) > 0.01) {
                     boolean dropped = groundY < corpse.groundWorldY - 0.05;
                     LOGGER.info("[Ragdoll] 地面高度变化: id={} {} -> {}", corpse.id, corpse.groundWorldY, groundY);
@@ -636,32 +614,28 @@ public final class RagdollManager {
     }
 
     private boolean shouldEvictCorpse(Minecraft minecraft, Corpse corpse, long now) {
-        String keepMode = ConfigManager.getCorpseKeepMode();
-        switch (keepMode) {
-            case "SECONDS" -> {
-                if (now - corpse.deathTimeMs > ConfigManager.getCorpseKeepSeconds() * 1000L) {
-                    LOGGER.info("[Ragdoll] 保留期到点逐出: id={} ({} s)", corpse.id,
-                            ConfigManager.getCorpseKeepSeconds());
-                    return true;
-                }
-            }
-            case "FOREVER" -> {
-                // 不按时间/距离逐出，仅受数量上限约束
-                return false;
-            }
-            // NEARBY（默认）
-            default -> {
-                if (minecraft.player != null) {
-                    double radius = ConfigManager.getCorpseKeepRadius();
-                    double dx = corpse.centerX - minecraft.player.getX();
-                    double dy = corpse.centerY - minecraft.player.getY();
-                    double dz = corpse.centerZ - minecraft.player.getZ();
-                    if (dx * dx + dy * dy + dz * dz > radius * radius) {
-                        LOGGER.info("[Ragdoll] 超出附近保留半径({} 格)逐出: id={}", (int) radius, corpse.id);
-                        return true;
-                    }
-                }
-            }
+        boolean hasPlayer = minecraft.player != null;
+        double px = hasPlayer ? minecraft.player.getX() : 0.0;
+        double py = hasPlayer ? minecraft.player.getY() : 0.0;
+        double pz = hasPlayer ? minecraft.player.getZ() : 0.0;
+        long keepSeconds = ConfigManager.getCorpseKeepSeconds();
+        double keepRadius = ConfigManager.getCorpseKeepRadius();
+        RagdollEvictionPolicy.Reason reason = RagdollEvictionPolicy.evaluateEviction(
+                ConfigManager.getCorpseKeepMode(),
+                corpse.deathTimeMs,
+                now,
+                keepSeconds,
+                hasPlayer,
+                corpse.centerX, corpse.centerY, corpse.centerZ,
+                px, py, pz,
+                keepRadius);
+        if (reason == RagdollEvictionPolicy.Reason.EXPIRED) {
+            LOGGER.info("[Ragdoll] 保留期到点逐出: id={} ({} s)", corpse.id, keepSeconds);
+            return true;
+        }
+        if (reason == RagdollEvictionPolicy.Reason.OUT_OF_RANGE) {
+            LOGGER.info("[Ragdoll] 超出附近保留半径({} 格)逐出: id={}", (int) keepRadius, corpse.id);
+            return true;
         }
         return false;
     }
@@ -673,18 +647,15 @@ public final class RagdollManager {
      * 距离按玩家位置算（相机就在玩家眼睛上，与实体路径的口径一致）。
      */
     private static boolean exceedsModelLoadDistance(Corpse corpse) {
-        float maxDistance = ConfigManager.getModelLoadMaxDistance();
-        if (maxDistance <= 0.0F) {
-            return false;
-        }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.player == null) {
-            return false;
-        }
-        double dx = corpse.centerX - minecraft.player.getX();
-        double dy = corpse.centerY - minecraft.player.getY();
-        double dz = corpse.centerZ - minecraft.player.getZ();
-        return dx * dx + dy * dy + dz * dz > (double) maxDistance * maxDistance;
+        boolean hasPlayer = minecraft != null && minecraft.player != null;
+        return RagdollEvictionPolicy.exceedsDistance(
+                ConfigManager.getModelLoadMaxDistance(),
+                hasPlayer,
+                corpse.centerX, corpse.centerY, corpse.centerZ,
+                hasPlayer ? minecraft.player.getX() : 0.0,
+                hasPlayer ? minecraft.player.getY() : 0.0,
+                hasPlayer ? minecraft.player.getZ() : 0.0);
     }
 
     /**
@@ -837,7 +808,8 @@ public final class RagdollManager {
         // （×20：EMA 是格/tick，FFI 契约要米/秒）
         // 实体已消失（mob 死亡 20 tick 后被移除）时退回登记时的速度快照。
         if (corpse.velocitySamples >= 2) {
-            float[] handoffVel = sanitizeHandoffVelocity(
+            float[] handoffVel = RagdollPhysicsParamsHelper.mergeHandoffVelocity(
+                    params[1], params[2], params[3],
                     corpse.emaVelX * 20.0, corpse.emaVelY * 20.0, corpse.emaVelZ * 20.0);
             params[1] = handoffVel[0];
             params[2] = handoffVel[1];
@@ -861,34 +833,25 @@ public final class RagdollManager {
         if (worldInteraction) {
             Minecraft mc = Minecraft.getInstance();
             Level level = mc != null ? mc.level : null;
-            if (!hasWorldAnchor) {
-                worldAnchorX = corpse.x;
-                worldAnchorY = corpse.y;
-                worldAnchorZ = corpse.z;
-                hasWorldAnchor = true;
-            }
+            sharedWorldSync.ensureAnchor(corpse.x, corpse.y, corpse.z);
             int tierIndex = ConfigManager.getRagdollWorldInteractionTierIndex();
-            float minRelY = level != null ? (float) (level.getMinY() - worldAnchorY) : -64.0f;
-            safeConfigureSharedWorld(true, tierIndex, minRelY);
+            float minRelY = level != null ? (float) (level.getMinY() - sharedWorldSync.anchorY()) : -64.0f;
+            sharedWorldSync.safeConfigure(true, tierIndex, minRelY);
             if (level != null) {
                 RagdollWorldInteraction.TierSpec spec = RagdollWorldInteraction.specForTier(tierIndex);
-                activeCorpseCentersView.clear();
+                sharedWorldSync.beginCenterCollection();
                 for (Corpse existing : corpses.values()) {
                     if (existing.ragdollReady && !existing.permanentFrozen) {
-                        appendReusableCenter(existing.centerX, existing.centerY, existing.centerZ);
+                        sharedWorldSync.appendCenter(existing.centerX, existing.centerY, existing.centerZ);
                     }
                 }
-                appendReusableCenter(corpse.x, corpse.y, corpse.z);
-                float[] terrain = RagdollWorldInteraction.collectTerrainBoxes(
-                        level, activeCorpseCentersView, worldAnchorX, worldAnchorY, worldAnchorZ,
-                        spec, worldInteractionScratch);
-                safeSyncSharedTerrain(terrain);
-                recordTerrainCells(tierIndex, System.currentTimeMillis());
+                sharedWorldSync.appendCenter(corpse.x, corpse.y, corpse.z);
+                sharedWorldSync.syncTerrainNow(level, tierIndex, spec, System.currentTimeMillis());
             }
             params[16] = 1.0f;
-            params[17] = (float) (corpse.x - worldAnchorX);
-            params[18] = (float) (corpse.y - worldAnchorY);
-            params[19] = (float) (corpse.z - worldAnchorZ);
+            params[17] = (float) (corpse.x - sharedWorldSync.anchorX());
+            params[18] = (float) (corpse.y - sharedWorldSync.anchorY());
+            params[19] = (float) (corpse.z - sharedWorldSync.anchorZ());
         } else {
             params[16] = 0.0f;
             params[17] = 0.0f;
@@ -918,10 +881,9 @@ public final class RagdollManager {
 
     /** 生成 24-bit 精确浮点安全非零随机种子；关闭随机开关时返回 0。 */
     private static float nextRagdollRandomSeed() {
-        if (!ConfigManager.isRagdollRandomPoseEnabled()) {
-            return 0.0f;
-        }
-        return (float) java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 0x0080_0000);
+        return RagdollPhysicsParamsHelper.nextRandomSeed(
+                ConfigManager.isRagdollRandomPoseEnabled(),
+                java.util.concurrent.ThreadLocalRandom.current());
     }
 
     private void safeSetCloseEyesOnDeath(boolean enabled) {
@@ -932,77 +894,12 @@ public final class RagdollManager {
         }
     }
 
-    /**
-     * 在安全范围内随机化单次死亡的布娃娃物理参数（直接原地写入 {@code params[6..11]}）：
-     * <ul>
-     *   <li>[6] 摩擦：0.50 ~ 0.90（引擎默认 0.70）</li>
-     *   <li>[7] 恢复/弹性：0.01 ~ 0.10（引擎默认 0.04）</li>
-     *   <li>[8] 线性阻尼：0.12 ~ 0.34（引擎默认 0.22）</li>
-     *   <li>[9] 角阻尼：0.38 ~ 0.72（引擎默认 0.55）</li>
-     *   <li>[10] 重力 Y：基准值 × 0.90 ~ 1.12</li>
-     *   <li>[11] 关节强度：基准值 × 0.75 ~ 1.30，钳制在 [0.30, 4.00]</li>
-     * </ul>
-     */
     static void applyRandomPhysicsParams(float[] params, java.util.Random rng) {
-        if (params == null || params.length < 12 || rng == null) {
-            return;
-        }
-        params[6] = randomRange(rng, 0.50f, 0.90f);
-        params[7] = randomRange(rng, 0.01f, 0.10f);
-        params[8] = randomRange(rng, 0.12f, 0.34f);
-        params[9] = randomRange(rng, 0.38f, 0.72f);
-        if (Float.isFinite(params[10]) && params[10] != 0.0f) {
-            params[10] *= randomRange(rng, 0.90f, 1.12f);
-        }
-        float baseStrength = Float.isFinite(params[11]) && params[11] > 0.0f ? params[11] : 1.40f;
-        float randomizedStrength = baseStrength * randomRange(rng, 0.75f, 1.30f);
-        params[11] = Math.max(0.30f, Math.min(4.00f, randomizedStrength));
+        RagdollPhysicsParamsHelper.applyRandomPhysicsParams(params, rng);
     }
 
-    private static float randomRange(java.util.Random rng, float min, float max) {
-        return min + rng.nextFloat() * (max - min);
-    }
-
-    /**
-     * 过滤 MC 原版受击死亡的固定轻击退/上跳脉冲：
-     * - 普通水平速度/轻击退（≤9 m/s）只保留温和惯性，让尸体顺势原地倒下而非满场飞；
-     * - 仅强击退/爆炸（>9 m/s）或高空下坠保留较明显初速度，并设安全上限。
-     */
     private static float[] sanitizeHandoffVelocity(double vx, double vy, double vz) {
-        double safeVx = Double.isFinite(vx) ? vx : 0.0;
-        double safeVy = Double.isFinite(vy) ? vy : 0.0;
-        double safeVz = Double.isFinite(vz) ? vz : 0.0;
-
-        double horiz = Math.hypot(safeVx, safeVz);
-        double outVx = 0.0;
-        double outVz = 0.0;
-        if (horiz > 1e-4) {
-            double targetHoriz;
-            if (horiz <= 2.4) {
-                targetHoriz = horiz * 0.25;
-            } else if (horiz <= 9.0) {
-                targetHoriz = 0.6 + (horiz - 2.4) * 0.30;
-            } else {
-                targetHoriz = Math.min(2.58 + (horiz - 9.0) * 0.55, 7.5);
-            }
-            double scale = targetHoriz / horiz;
-            outVx = safeVx * scale;
-            outVz = safeVz * scale;
-        }
-
-        double outVy;
-        if (safeVy >= 0.0) {
-            // 原版普通攻击死亡默认自带 ~0.4 格/tick（8 m/s）向上小跳，常规致死大幅压低避免浮空抛飞
-            if (safeVy <= 8.5) {
-                outVy = Math.max(0.0, (safeVy - 2.5) * 0.14);
-            } else {
-                outVy = Math.min(0.84 + (safeVy - 8.5) * 0.45, 5.5);
-            }
-        } else {
-            // 坠落死亡保留向下重力惯性
-            outVy = Math.max(safeVy * 0.85, -14.0);
-        }
-        return new float[]{(float) outVx, (float) outVy, (float) outVz};
+        return RagdollPhysicsParamsHelper.sanitizeHandoffVelocity(vx, vy, vz);
     }
 
     // ========================================================================
@@ -1126,7 +1023,7 @@ public final class RagdollManager {
         return minecraft != null
                 && minecraft.player != null
                 && corpse.sourceEntity == minecraft.player
-                && !deathCamFlight.isActive()
+                && !deathCamController.isObserving()
                 && minecraft.options != null
                 && minecraft.options.getCameraType() == CameraType.FIRST_PERSON
                 && ConfigManager.isFirstPersonModelEnabled()
@@ -1144,7 +1041,7 @@ public final class RagdollManager {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || minecraft.player != entity
-                || deathCamFlight.isActive()
+                || deathCamController.isObserving()
                 || minecraft.options == null
                 || minecraft.options.getCameraType() != CameraType.FIRST_PERSON
                 || !ConfigManager.isFirstPersonModelEnabled()
@@ -1353,21 +1250,15 @@ public final class RagdollManager {
 
     /** 死亡界面劫持是否生效（透明死亡屏 + 自动第三人称 + 观战相机）。 */
     public boolean isDeathScreenHijackActive() {
-        return ConfigManager.isHijackDeathScreen();
+        return deathCamController.isHijackActive();
     }
 
-    /**
-     * 单击切换自由观战（死亡屏点击层调用；不满足双击复活时走到这里）。
-     *
-     * <p>26.3 适配：{@code Entity.yHeadRot} 字段改为 {@code getYHeadRot()} 方法；
-     * 鼠标抓取仍是 {@code MouseHandler.grabMouse()/releaseMouse()}（SDL 输入栈下未改名）。
-     */
     /**
      * 切换灵魂出窍状态（死亡屏点击左按钮进入，右键或 ESC 退出）。
      * 指针捕获由 {@code MouseHandlerMixin} 在不关闭死亡界面的前提下直接控制。
      */
     public void toggleDeathCamObserve() {
-        if (deathCamFlight.isActive()) {
+        if (deathCamController.isObserving()) {
             exitDeathCamObserve();
             return;
         }
@@ -1389,32 +1280,30 @@ public final class RagdollManager {
             }
             startYaw = minecraft.player.getYHeadRot();
         }
-        deathCamFlight.enter(px, py, pz, startYaw, 18.0f);
+        deathCamController.toggleObserve(px, py, pz, startYaw);
     }
 
     /** 退出灵魂出窍，恢复死亡界面的按钮操作。 */
     public void exitDeathCamObserve() {
-        deathCamFlight.exit();
+        deathCamController.exitObserve();
     }
 
     public boolean isDeathCamObserve() {
-        return deathCamFlight.isActive();
+        return deathCamController.isObserving();
     }
 
     public double getDeathCamSpeedMultiplier() {
-        return deathCamFlight.getSpeedMultiplier();
+        return deathCamController.getSpeedMultiplier();
     }
 
     /** 灵魂出窍鼠标环视（灵敏度与原版一致）。 */
     public void deathCamMouseMove(double dx, double dy) {
-        Minecraft minecraft = Minecraft.getInstance();
-        double sensitivity = minecraft.options != null ? minecraft.options.sensitivity().get() : 0.5;
-        deathCamFlight.onMouseMove(dx, dy, sensitivity);
+        deathCamController.onMouseMove(dx, dy, Minecraft.getInstance());
     }
 
     /** 灵魂出窍滚轮调节飞行速度。 */
     public void deathCamScroll(double delta) {
-        deathCamFlight.onScroll(delta);
+        deathCamController.onScroll(delta);
     }
 
     /**
@@ -1423,24 +1312,9 @@ public final class RagdollManager {
     public void stepDeathCamFlight(
             boolean forward, boolean back, boolean left, boolean right,
             boolean up, boolean down, boolean sprint, boolean escapeDown) {
-        if (!deathCamFlight.isActive()) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null || !minecraft.player.isDeadOrDying()) {
-            deathCamFlight.exit();
-            return;
-        }
-        if (deathCamFlight.consumeEscapePress(escapeDown)) {
-            deathCamFlight.exit();
-            return;
-        }
-        deathCamFlight.step(
-                forward, back, left, right, up, down, sprint,
-                minecraft.level.getMinY(),
-                minecraft.level.getMaxY(),
-                minecraft.level::hasChunk,
-                System.nanoTime());
+        deathCamController.stepFlight(
+                Minecraft.getInstance(),
+                forward, back, left, right, up, down, sprint, escapeDown);
     }
 
     /**
@@ -1449,46 +1323,15 @@ public final class RagdollManager {
      * @return {x, y, z, yawDegrees, pitchDegrees}；非灵魂出窍状态返回 null（不接管）
      */
     public double[] deathCamTarget() {
-        if (!deathCamFlight.isActive()) {
-            return null;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null) {
-            return null;
-        }
-        return deathCamFlight.targetSnapshot();
+        return deathCamController.targetSnapshot(Minecraft.getInstance());
     }
 
     private void tickCameraHijack(Minecraft minecraft) {
-        boolean localDead = minecraft.player != null && minecraft.player.isDeadOrDying();
-        if (localDead && !cameraHijacked && ConfigManager.isHijackDeathScreen()) {
-            if (minecraft.options != null) {
-                savedCameraType = minecraft.options.getCameraType();
-                boolean keepFirstPerson = savedCameraType == CameraType.FIRST_PERSON
-                        && ConfigManager.isFirstPersonModelEnabled()
-                        && ConfigManager.isFirstPersonHeadFollowEnabled();
-                if (!keepFirstPerson) {
-                    minecraft.options.setCameraType(CameraType.THIRD_PERSON_BACK);
-                }
-                cameraHijacked = true;
-            }
-        } else if (!localDead && cameraHijacked) {
-            restoreCamera(minecraft);
-        }
+        deathCamController.tickCameraHijack(minecraft);
     }
 
     private void restoreCamera(Minecraft minecraft) {
-        if (cameraHijacked && minecraft.options != null && savedCameraType != null) {
-            minecraft.options.setCameraType(savedCameraType);
-        }
-        cameraHijacked = false;
-        // 退出死亡状态时必须把灵魂出窍关掉并把鼠标抓回，否则鼠标会一直飘在屏幕上。
-        if (deathCamFlight.isActive()) {
-            deathCamFlight.exit();
-            if (minecraft != null && minecraft.mouseHandler != null && minecraft.gui.screen() == null) {
-                minecraft.mouseHandler.grabMouse();
-            }
-        }
+        deathCamController.restoreCamera(minecraft);
     }
 
     // ========================================================================
@@ -1498,7 +1341,7 @@ public final class RagdollManager {
     /** 全局模型池重载时：未启用测试版重载保留则立即无差别清除所有现存布娃娃。 */
     public void onModelsReloaded() {
         if (!ConfigManager.isRagdollBetaReloadPreserveEnabled()
-                && (!corpses.isEmpty() || hasWorldAnchor)) {
+                && (!corpses.isEmpty() || sharedWorldSync.hasAnchor())) {
             LOGGER.info("[Ragdoll] 模型重载且未开启测试版重载保留，无差别清除现有尸体 {} 具", corpses.size());
             clearAll();
         }
@@ -1513,13 +1356,7 @@ public final class RagdollManager {
         corpseIdByEntity.clear();
         corpseIdByEntityId.clear();
         failedAttempts.clear();
-        safeClearSharedWorld();
-        hasWorldAnchor = false;
-        lastSharedStepFrameId = Long.MIN_VALUE;
-        terrainSyncDirty = true;
-        prevTerrainCellCount = 0;
-        prevTerrainTier = -1;
-        hadSharedEntitiesLastTick = false;
+        sharedWorldSync.resetAll();
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || RenderSystem.isOnRenderThread()) {
             // 已在渲染线程（帧间隙 / tick 阶段），可立即安全销毁 GPU 资源
@@ -1546,7 +1383,7 @@ public final class RagdollManager {
             Corpse corpse = sorted.get(i);
             corpses.remove(corpse.id);
             releaseCorpse(corpse);
-            terrainSyncDirty = true;
+            sharedWorldSync.markTerrainDirty();
             LOGGER.info("[Ragdoll] 数量上限逐出: id={}", corpse.id);
         }
     }
@@ -1686,7 +1523,7 @@ public final class RagdollManager {
         if (!ConfigManager.isRagdollEnabled()
                 || !ConfigManager.isRagdollWorldInteractionEnabled()
                 || corpses.isEmpty()
-                || !hasWorldAnchor) {
+                || !sharedWorldSync.hasAnchor()) {
             return;
         }
         int tierIndex = ConfigManager.getRagdollWorldInteractionTierIndex();
@@ -1694,9 +1531,9 @@ public final class RagdollManager {
         double clampedRadius = Math.max(0.5, Math.min(24.0, radius));
         double wakeRange = clampedRadius * spec.explosionRadiusMultiplier() + 2.5;
         double wakeRangeSq = wakeRange * wakeRange;
-        float relX = (float) (cx - worldAnchorX);
-        float relY = (float) (cy - worldAnchorY);
-        float relZ = (float) (cz - worldAnchorZ);
+        float relX = (float) (cx - sharedWorldSync.anchorX());
+        float relY = (float) (cy - sharedWorldSync.anchorY());
+        float relZ = (float) (cz - sharedWorldSync.anchorZ());
         long now = System.currentTimeMillis();
 
         for (Corpse corpse : corpses.values()) {
@@ -1722,107 +1559,35 @@ public final class RagdollManager {
             corpse.ragdollReadyMs = now;
             corpse.lastSettleCheckMs = now;
             corpse.hasPrevWorldPartPos = false;
-            terrainSyncDirty = true;
-            safeApplySharedWorldExplosion(handle, relX, relY, relZ, radius, tierIndex);
+            sharedWorldSync.markTerrainDirty();
+            sharedWorldSync.safeApplyExplosion(handle, relX, relY, relZ, radius, tierIndex);
         }
-    }
-
-    private void appendReusableCenter(double x, double y, double z) {
-        int idx = activeCorpseCentersView.size();
-        double[] slot;
-        if (idx < sharedCorpseCenterPool.size()) {
-            slot = sharedCorpseCenterPool.get(idx);
-        } else {
-            slot = new double[3];
-            sharedCorpseCenterPool.add(slot);
-        }
-        slot[0] = x;
-        slot[1] = y;
-        slot[2] = z;
-        activeCorpseCentersView.add(slot);
-    }
-
-    private boolean isTerrainRescanNeeded(int tierIndex, long now) {
-        if (terrainSyncDirty || prevTerrainTier != tierIndex || now - lastTerrainSyncMs >= TERRAIN_PERIODIC_RECHECK_MS) {
-            return true;
-        }
-        int count = activeCorpseCentersView.size();
-        if (count != prevTerrainCellCount) {
-            return true;
-        }
-        for (int i = 0; i < count; i++) {
-            double[] c = activeCorpseCentersView.get(i);
-            int base = i * 3;
-            if ((int) Math.floor(c[0]) != prevTerrainCellCoords[base]
-                    || (int) Math.floor(c[1]) != prevTerrainCellCoords[base + 1]
-                    || (int) Math.floor(c[2]) != prevTerrainCellCoords[base + 2]) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void recordTerrainCells(int tierIndex, long now) {
-        int count = activeCorpseCentersView.size();
-        if (prevTerrainCellCoords.length < count * 3) {
-            prevTerrainCellCoords = new int[count * 3];
-        }
-        for (int i = 0; i < count; i++) {
-            double[] c = activeCorpseCentersView.get(i);
-            int base = i * 3;
-            prevTerrainCellCoords[base] = (int) Math.floor(c[0]);
-            prevTerrainCellCoords[base + 1] = (int) Math.floor(c[1]);
-            prevTerrainCellCoords[base + 2] = (int) Math.floor(c[2]);
-        }
-        prevTerrainCellCount = count;
-        prevTerrainTier = tierIndex;
-        lastTerrainSyncMs = now;
-        terrainSyncDirty = false;
     }
 
     private void syncWorldInteractionTick(Minecraft minecraft, long now, boolean worldInteractionEnabled) {
-        if (!worldInteractionEnabled || !hasWorldAnchor || minecraft.level == null) {
+        if (!worldInteractionEnabled || !sharedWorldSync.hasAnchor() || minecraft.level == null) {
             return;
         }
         int tierIndex = ConfigManager.getRagdollWorldInteractionTierIndex();
         RagdollWorldInteraction.TierSpec spec = RagdollWorldInteraction.specForTier(tierIndex);
-        float minRelY = (float) (minecraft.level.getMinY() - worldAnchorY);
-        safeConfigureSharedWorld(true, tierIndex, minRelY);
+        float minRelY = (float) (minecraft.level.getMinY() - sharedWorldSync.anchorY());
+        sharedWorldSync.safeConfigure(true, tierIndex, minRelY);
 
-        activeCorpseCentersView.clear();
+        sharedWorldSync.beginCenterCollection();
         for (Corpse corpse : corpses.values()) {
             if (corpse.ragdollReady && !corpse.permanentFrozen) {
-                appendReusableCenter(corpse.centerX, corpse.centerY, corpse.centerZ);
+                sharedWorldSync.appendCenter(corpse.centerX, corpse.centerY, corpse.centerZ);
             }
         }
-        if (activeCorpseCentersView.isEmpty()) {
-            if (hadSharedEntitiesLastTick) {
-                safeSyncSharedEntities(RagdollWorldInteraction.emptyFloats());
-                hadSharedEntitiesLastTick = false;
-            }
+        if (!sharedWorldSync.hasActiveCenters()) {
+            sharedWorldSync.clearEntitiesIfNeeded();
             return;
         }
 
-        if (isTerrainRescanNeeded(tierIndex, now)) {
-            float[] terrain = RagdollWorldInteraction.collectTerrainBoxes(
-                    minecraft.level, activeCorpseCentersView, worldAnchorX, worldAnchorY, worldAnchorZ,
-                    spec, worldInteractionScratch);
-            safeSyncSharedTerrain(terrain);
-            recordTerrainCells(tierIndex, now);
-        }
+        sharedWorldSync.syncTerrainIfNeeded(minecraft.level, tierIndex, spec, now);
+        sharedWorldSync.syncEntities(minecraft.level, corpseIdByEntity.keySet(), spec);
 
-        float[] entities = RagdollWorldInteraction.collectEntityCapsules(
-                minecraft.level, activeCorpseCentersView, corpseIdByEntity.keySet(),
-                worldAnchorX, worldAnchorY, worldAnchorZ, spec);
-        if (entities.length > 0) {
-            safeSyncSharedEntities(entities);
-            hadSharedEntitiesLastTick = true;
-        } else if (hadSharedEntitiesLastTick) {
-            safeSyncSharedEntities(RagdollWorldInteraction.emptyFloats());
-            hadSharedEntitiesLastTick = false;
-        }
-
-        if (!RagdollWorldInteraction.hasAnyLiquidNearCorpses(minecraft.level, activeCorpseCentersView)) {
+        if (!sharedWorldSync.hasAnyLiquidNearActiveCorpses(minecraft.level)) {
             for (Corpse corpse : corpses.values()) {
                 corpse.hasPrevWorldPartPos = false;
             }
@@ -1838,21 +1603,11 @@ public final class RagdollManager {
             if (handle == 0L) {
                 continue;
             }
-            int partCount = safeProbeSharedWorldBodies(handle, sharedBodyProbeBuf);
-            if (partCount <= 0) {
+            float[] impulses = sharedWorldSync.computeWaterImpulses(
+                    handle, corpse.prevWorldPartPos, corpse.hasPrevWorldPartPos, spec, sampler);
+            if (impulses == null) {
                 continue;
             }
-            float[] impulses = RagdollWorldInteraction.computeWaterImpulses(
-                    sharedBodyProbeBuf,
-                    partCount,
-                    corpse.prevWorldPartPos,
-                    corpse.hasPrevWorldPartPos,
-                    worldAnchorX,
-                    worldAnchorY,
-                    worldAnchorZ,
-                    spec,
-                    sampler,
-                    worldInteractionScratch);
             corpse.hasPrevWorldPartPos = true;
             if (impulses.length >= 4) {
                 if (corpse.physicsFrozen && corpse.autoFrozen) {
@@ -1861,13 +1616,13 @@ public final class RagdollManager {
                     corpse.autoFrozen = false;
                     corpse.lastSettleCheckMs = now;
                 }
-                safeApplySharedWorldBodyImpulses(handle, impulses);
+                sharedWorldSync.safeApplyImpulses(handle, impulses);
             }
         }
     }
 
     private void stepSharedWorldOnce(long frameId, float deltaSeconds) {
-        if (!hasWorldAnchor || lastSharedStepFrameId == frameId) {
+        if (!sharedWorldSync.hasAnchor()) {
             return;
         }
         boolean anyActive = false;
@@ -1880,39 +1635,7 @@ public final class RagdollManager {
         if (!anyActive) {
             return;
         }
-        lastSharedStepFrameId = frameId;
-        try {
-            ragdollPort.stepSharedWorld(deltaSeconds);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void safeConfigureSharedWorld(boolean enabled, int tierIndex, float minWorldY) {
-        try {
-            ragdollPort.configureSharedWorld(enabled, tierIndex, minWorldY);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void safeSyncSharedTerrain(float[] aabbs) {
-        try {
-            ragdollPort.syncSharedTerrain(aabbs);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void safeSyncSharedEntities(float[] entities) {
-        try {
-            ragdollPort.syncSharedEntities(entities);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void safeClearSharedWorld() {
-        try {
-            ragdollPort.clearSharedWorld();
-        } catch (Throwable ignored) {
-        }
+        sharedWorldSync.stepOnce(frameId, deltaSeconds);
     }
 
     private boolean safeIsSharedRagdollWoken(long handle) {
@@ -1920,29 +1643,6 @@ public final class RagdollManager {
             return ragdollPort.isSharedRagdollWoken(handle);
         } catch (Throwable ignored) {
             return false;
-        }
-    }
-
-    private int safeProbeSharedWorldBodies(long handle, float[] outPartPos4) {
-        try {
-            return ragdollPort.probeSharedWorldBodies(handle, outPartPos4);
-        } catch (Throwable ignored) {
-            return 0;
-        }
-    }
-
-    private void safeApplySharedWorldBodyImpulses(long handle, float[] impulses) {
-        try {
-            ragdollPort.applySharedWorldBodyImpulses(handle, impulses);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void safeApplySharedWorldExplosion(long handle, float cx, float cy, float cz,
-                                               float radius, int tierIndex) {
-        try {
-            ragdollPort.applySharedWorldExplosion(handle, cx, cy, cz, radius, tierIndex);
-        } catch (Throwable ignored) {
         }
     }
 }
