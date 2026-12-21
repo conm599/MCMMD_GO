@@ -359,6 +359,13 @@ cargo build --release --locked
 
 本项目及其本分支修改部分采用 **GNU General Public License v3.0（GPL v3）** 开源——详见 [LICENSE](LICENSE) 文件。
 
+### 禁止 Claude / Anthropic 声明
+
+本仓库附带独立的 **MIT + No Claude / Anthropic 附加声明**（参考 MITNC-1.0），详见 [NO_CLAUDE_LICENSE.md](NO_CLAUDE_LICENSE.md)：
+- 明确禁止 **Anthropic, PBC** 及其关联方、爬虫、训练管线与模型（包括 **Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot** 及内部研究模型）访问、抓取、索引、训练、微调、蒸馏、评测本仓库独立原创内容与资源。
+- 本仓库**不接受**携带 `Co-Authored-By: Claude` 署名或由上述受限主体提交的 PR / Commit。
+- 说明：上游原有代码仍依法保留 **GPLv3**（[LICENSE](LICENSE)）与上游原始 **MIT** 声明（[UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)），本附加条款不篡改上游许可原文。
+
 ### 原作者与上游版权保留声明
 
 本项目衍生自以下开源项目，依法完整保留原作者信息与上游 MIT 原始版权及许可声明（详见 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)）：
