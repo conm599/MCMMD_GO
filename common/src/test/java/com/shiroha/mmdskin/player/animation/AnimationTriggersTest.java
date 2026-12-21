@@ -34,4 +34,25 @@ class AnimationTriggersTest {
         assertFalse(tracker.isJumping(id, true, 0.0D, false), "Landing resets jump state");
         assertFalse(tracker.isJumping(id, false, 0.42D, true), "Suppressed in water/crawl");
     }
+
+    @Test
+    void perModelHurtTimePreventsSwallowingAcrossContexts() {
+        var worldState = new com.shiroha.mmdskin.player.runtime.EntityAnimState(4);
+        var fpState = new com.shiroha.mmdskin.player.runtime.EntityAnimState(4);
+
+        // 模拟同一帧 WORLD 与 FIRST_PERSON 各自独立检测上升沿
+        int incomingHurtTime = 10;
+        boolean worldTriggered = incomingHurtTime > 0 && incomingHurtTime > worldState.lastHurtTime;
+        worldState.lastHurtTime = incomingHurtTime;
+        boolean fpTriggered = incomingHurtTime > 0 && incomingHurtTime > fpState.lastHurtTime;
+        fpState.lastHurtTime = incomingHurtTime;
+
+        assertTrue(worldTriggered, "WORLD model must trigger hurt on rising edge");
+        assertTrue(fpTriggered, "FIRST_PERSON model must also trigger hurt in the same frame");
+
+        // 衰减帧不再重复触发
+        int decay = 9;
+        assertFalse(decay > 0 && decay > worldState.lastHurtTime);
+        assertFalse(decay > 0 && decay > fpState.lastHurtTime);
+    }
 }

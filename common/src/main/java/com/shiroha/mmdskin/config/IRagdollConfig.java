@@ -34,9 +34,9 @@ public interface IRagdollConfig {
         return 2;
     }
 
-    /** 关节限位强度（1.35 = 标准手感；越大越硬，影响 Bullet 限位 ERP/CFM）。 */
+    /** 关节限位强度（1.40 = 标准手感；越大越硬，影响 Bullet 限位 ERP/CFM）。 */
     default float getRagdollJointStrength() {
-        return 1.35f;
+        return 1.40f;
     }
 
     /** 有 MMD 尸体时隐藏原版死亡白烟。 */
@@ -64,6 +64,16 @@ public interface IRagdollConfig {
 
     /** 死亡启物理时施加随机倒地倾向与肢体微扰（默认关闭）。 */
     default boolean isRagdollRandomPoseEnabled() {
+        return false;
+    }
+
+    /** 死亡物理随机模式：每次死亡启物理时在合理范围内微调物理参数（默认关闭）。 */
+    default boolean isRagdollRandomPhysicsEnabled() {
+        return false;
+    }
+
+    /** 布娃娃死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
+    default boolean isRagdollCloseEyesOnDeath() {
         return false;
     }
 

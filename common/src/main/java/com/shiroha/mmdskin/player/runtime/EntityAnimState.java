@@ -29,6 +29,7 @@ public class EntityAnimState {
     public String[] layerExitStacks;
     public String[] layerLoopStacks;
     public boolean layer1BoneMaskSet;
+    public int lastHurtTime;
 
     public EntityAnimState(int layerCount) {
         this.stateLayers = new State[layerCount];
@@ -52,6 +53,7 @@ public class EntityAnimState {
             layerExitStacks[i] = null;
             layerLoopStacks[i] = null;
         }
+        lastHurtTime = 0;
     }
 
     public void dispose() {
