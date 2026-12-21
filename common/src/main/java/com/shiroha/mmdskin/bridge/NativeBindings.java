@@ -76,6 +76,8 @@ final class NativeBindings {
 
     static native void SetPhysicsArmAvoidanceEnabled(boolean enabled);
 
+    static native void SetRagdollCloseEyesOnDeath(boolean enabled);
+
     static native void SetPhysicsArmAvoidanceDistance(float distance);
 
     static native void SetPhysicsClothLegCollisionEnabled(boolean enabled);

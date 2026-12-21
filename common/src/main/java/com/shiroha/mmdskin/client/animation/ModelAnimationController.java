@@ -30,7 +30,7 @@ public final class ModelAnimationController {
         transitionIfChanged(model, 0, intent.baseAnimation(), true);
         applyAction(model, intent.action());
         transitionIfChanged(model, 2, intent.postureAnimation(), true);
-        applyHurt(model, intent.hurtAnimation(), intent.hurtTriggered());
+        applyHurt(model, intent.hurtAnimation(), intent.hurtTriggered(), intent.hurtTime());
     }
 
     private void applyAction(MmdModelInstance model, MmdAnimationIntent.Action action) {
@@ -69,11 +69,14 @@ public final class ModelAnimationController {
         }
     }
 
-    private void applyHurt(MmdModelInstance model, String hurtAnimationKey, boolean hurtTriggered) {
+    private void applyHurt(MmdModelInstance model, String hurtAnimationKey, boolean explicitHurtTrigger, int hurtTime) {
         if (model.animationState().layerAnimationKeys.length <= HURT_LAYER) {
             return;
         }
-        if (hurtTriggered && hurtAnimationKey != null) {
+        int prevHurtTime = model.animationState().lastHurtTime;
+        model.animationState().lastHurtTime = Math.max(0, hurtTime);
+        boolean risingEdge = explicitHurtTrigger || (hurtTime > 0 && hurtTime > prevHurtTime);
+        if (risingEdge && hurtAnimationKey != null) {
             long handle = animations.animationFor(model, hurtAnimationKey);
             if (handle != 0L) {
                 model.animationState().layerAnimationKeys[HURT_LAYER] = hurtAnimationKey;

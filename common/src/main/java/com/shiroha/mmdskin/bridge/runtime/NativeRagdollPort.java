@@ -16,7 +16,7 @@ package com.shiroha.mmdskin.bridge.runtime;
  *   <li>[8] 线性阻尼（0 → 0.06）</li>
  *   <li>[9] 角阻尼（0 → 0.35）</li>
  *   <li>[10] 重力 Y（模型单位/s²；必须显式给 -9.81 / {@code unitToMeter}，引擎默认 -109 只在缩放 = 1 时正确）</li>
- *   <li>[11] 关节强度（1.35 = 标准手感）</li>
+ *   <li>[11] 关节强度（1.40 = 标准手感）</li>
  *   <li>[12] 总质量 kg（0 → 50）</li>
  *   <li>[13] 手臂关节限位乘数（0 → 0.8）</li>
  *   <li>[14] 世界米 → 模型单位换算 {@code unitToMeter}（= 0.09 × 用户模型缩放；速度换算用）</li>
@@ -32,6 +32,10 @@ public interface NativeRagdollPort {
 
     /** 拆除布娃娃，骨骼交还动画驱动。 */
     void disableRagdoll(long modelHandle);
+
+    /** 设置布娃娃尸体是否闭眼（false = 强制睁眼，true = 强制闭眼）。 */
+    default void setCloseEyesOnDeath(boolean enabled) {
+    }
 
     /** 运行中更新地面高度（模型局部单位）。 */
     void setRagdollGround(long modelHandle, float groundLocalY);

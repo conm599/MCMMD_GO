@@ -30,15 +30,15 @@ public final class PlayerAnimationIntentExtractor {
         if (player == null) {
             return MmdAnimationIntent.none();
         }
-        boolean hurtTriggered = player.getHealth() > 0.0F
-                && HURT_TRACKER.pollTriggered(player.getUUID(), player.hurtTime);
+        int effectiveHurtTime = player.getHealth() > 0.0F ? Math.max(0, player.hurtTime) : 0;
         return new MmdAnimationIntent(
                 resolveBaseState(player).propertyName,
                 resolveAction(player),
                 player.isShiftKeyDown() && !player.isVisuallyCrawling()
                         ? EntityAnimState.State.Sneak.propertyName : null,
                 HURT_ANIMATION,
-                hurtTriggered);
+                false,
+                effectiveHurtTime);
     }
 
     private static EntityAnimState.State resolveBaseState(AbstractClientPlayer player) {

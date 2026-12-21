@@ -77,6 +77,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
             idle_stabilize_enabled: get_config().idle_stabilize_enabled,
             global_collision_enabled: get_config().global_collision_enabled,
             soft_solver_enabled: get_config().soft_solver_enabled,
+            ragdoll_close_eyes_on_death: get_config().ragdoll_close_eyes_on_death,
             spring_baseline_offset: get_config().spring_baseline_offset,
         };
 
@@ -106,6 +107,23 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
 
         let mut config = get_config();
         config.arm_avoidance_enabled = enabled != 0;
+        set_config(config);
+        Ok(())
+    });
+}
+
+// 启用/禁用布娃娃死亡闭眼（默认关闭 = 睁眼）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetRagdollCloseEyesOnDeath(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jboolean,
+) {
+    bridge_or("SetRagdollCloseEyesOnDeath", (), || {
+        use crate::physics::config::{get_config, set_config};
+
+        let mut config = get_config();
+        config.ragdoll_close_eyes_on_death = enabled != 0;
         set_config(config);
         Ok(())
     });
