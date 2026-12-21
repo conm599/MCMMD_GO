@@ -8,11 +8,17 @@ public record MmdAnimationIntent(
         Action action,
         String postureAnimation,
         String hurtAnimation,
-        boolean hurtTriggered) {
-    private static final MmdAnimationIntent NONE = new MmdAnimationIntent(null, Action.clear(), null, null, false);
+        boolean hurtTriggered,
+        int hurtTime) {
+    private static final MmdAnimationIntent NONE = new MmdAnimationIntent(null, Action.clear(), null, null, false, 0);
 
     public MmdAnimationIntent(String baseAnimation, Action action, String postureAnimation) {
-        this(baseAnimation, action, postureAnimation, null, false);
+        this(baseAnimation, action, postureAnimation, null, false, 0);
+    }
+
+    public MmdAnimationIntent(String baseAnimation, Action action, String postureAnimation,
+                              String hurtAnimation, boolean hurtTriggered) {
+        this(baseAnimation, action, postureAnimation, hurtAnimation, hurtTriggered, hurtTriggered ? 1 : 0);
     }
 
     public MmdAnimationIntent {
@@ -20,6 +26,7 @@ public record MmdAnimationIntent(
         action = Objects.requireNonNull(action, "action");
         postureAnimation = normalize(postureAnimation);
         hurtAnimation = normalize(hurtAnimation);
+        hurtTime = Math.max(0, hurtTime);
     }
 
     public static MmdAnimationIntent none() {

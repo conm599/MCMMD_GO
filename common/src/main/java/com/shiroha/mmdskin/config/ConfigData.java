@@ -103,12 +103,16 @@ public class ConfigData {
     public double corpseKeepRadius = 48.0;
     public long corpseKeepSeconds = 60;
     public int maxCorpses = 2;
-    public float ragdollJointStrength = 1.35f;
+    public float ragdollJointStrength = 1.40f;
     public boolean hideDeathPoof = true;
     public boolean hijackDeathScreen = true;
     public float ragdollDeathAnimSeconds = 0.0f;
     public int ragdollPhysicsKeepSeconds = 5;
     public boolean ragdollRandomPoseEnabled = false;
+    /** 死亡物理随机模式（默认关闭）：每次死亡启物理时在安全范围内随机化摩擦、弹性、阻尼、重力系数与关节强度。 */
+    public boolean ragdollRandomPhysicsEnabled = false;
+    /** 死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
+    public boolean ragdollCloseEyesOnDeath = false;
     /** 尸体静止后提前自动冻结物理，并启用布娃娃后的动画降频 LOD（默认关闭：省性能但可能影响细节表现）。 */
     public boolean ragdollAutoFreezeAndLodEnabled = false;
     /** 布娃娃世界物理交互（默认关闭）：允许尸体之间互相堆叠、与方块凹凸、水流、爆炸和玩家/生物产生物理碰撞。 */
@@ -249,7 +253,7 @@ public class ConfigData {
         maxCorpses = Math.max(1, Math.min(64, maxCorpses));
         ragdollJointStrength = Float.isFinite(ragdollJointStrength)
                 ? clamp(ragdollJointStrength, 0.3f, 4.0f)
-                : 1.35f;
+                : 1.40f;
         ragdollDeathAnimSeconds = Float.isFinite(ragdollDeathAnimSeconds)
                 ? clamp(ragdollDeathAnimSeconds, 0.0f, 5.0f)
                 : 0.0f;

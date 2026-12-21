@@ -268,7 +268,7 @@ public final class ConfigManager {
     }
 
     public static float getRagdollJointStrength() {
-        return provider != null ? provider.getRagdollJointStrength() : 1.35f;
+        return provider != null ? provider.getRagdollJointStrength() : 1.40f;
     }
 
     public static boolean isHideDeathPoof() {
@@ -289,6 +289,14 @@ public final class ConfigManager {
 
     public static boolean isRagdollRandomPoseEnabled() {
         return provider != null ? provider.isRagdollRandomPoseEnabled() : false;
+    }
+
+    public static boolean isRagdollRandomPhysicsEnabled() {
+        return provider != null && provider.isRagdollRandomPhysicsEnabled();
+    }
+
+    public static boolean isRagdollCloseEyesOnDeath() {
+        return provider != null && provider.isRagdollCloseEyesOnDeath();
     }
 
     public static boolean isRagdollAutoFreezeAndLodEnabled() {

@@ -168,8 +168,11 @@ public final class AnimationSelectionState {
             return;
         }
         AnimationSlotRule current = ruleFor(slotKey);
-        slotRules.put(slotKey, current.withSource(source));
-        if (source == AnimationSlotSource.DISABLED) {
+        if (source == AnimationSlotSource.CUSTOM) {
+            slotRules.put(slotKey, current.withSource(source));
+        } else {
+            // 切到 新 / 旧 / 禁用 时清空残留的 customFile，避免界面副标题与解析结果继续命中旧文件
+            slotRules.put(slotKey, current.withSource(source).withCustomFile(null));
             if (slotKey.equals(expandedSlotKey)) {
                 expandedSlotKey = null;
             }
@@ -180,11 +183,9 @@ public final class AnimationSelectionState {
         if (slotKey == null || token == null || !AnimationSlotRule.isSafeEntryToken(token)) {
             return;
         }
-        AnimationSlotSource inferredSource = token.startsWith("new:")
-                ? AnimationSlotSource.NEW
-                : token.startsWith("old:") ? AnimationSlotSource.OLD : AnimationSlotSource.CUSTOM;
         AnimationSlotRule current = ruleFor(slotKey);
-        slotRules.put(slotKey, current.withSource(inferredSource).withCustomFile(token));
+        // 在自定义槽位下显式挑选具体文件时保持 source = CUSTOM，避免高亮按钮跳回 新 / 旧
+        slotRules.put(slotKey, current.withSource(AnimationSlotSource.CUSTOM).withCustomFile(token));
     }
 
     public Set<String> ragdollDeathPool() {

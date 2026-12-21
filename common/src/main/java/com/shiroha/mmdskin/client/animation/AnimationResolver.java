@@ -111,7 +111,7 @@ public final class AnimationResolver {
                         yield pooled;
                     }
                 }
-                if (rule.customFile() != null) {
+                if (rule.customFile() != null && rule.customFile().startsWith("new:")) {
                     File explicit = catalog.resolveToken(rule.customFile());
                     if (explicit != null) {
                         yield explicit;
@@ -124,7 +124,7 @@ public final class AnimationResolver {
                 yield newFile != null ? newFile : resolveBuiltinOld(key, catalog);
             }
             case OLD -> {
-                if (rule.customFile() != null) {
+                if (rule.customFile() != null && rule.customFile().startsWith("old:")) {
                     File explicit = catalog.resolveToken(rule.customFile());
                     if (explicit != null) {
                         yield explicit;

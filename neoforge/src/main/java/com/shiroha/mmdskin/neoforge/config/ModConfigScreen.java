@@ -577,6 +577,24 @@ public final class ModConfigScreen {
 
         category.addEntry(entryBuilder
                 .startBooleanToggle(
+                        Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics"),
+                        data.ragdollRandomPhysicsEnabled)
+                .setDefaultValue(false)
+                .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics.tooltip"))
+                .setSaveConsumer(value -> data.ragdollRandomPhysicsEnabled = value)
+                .build());
+
+        category.addEntry(entryBuilder
+                .startBooleanToggle(
+                        Component.translatable("gui.mmdskin.mod_settings.ragdoll_close_eyes_on_death"),
+                        data.ragdollCloseEyesOnDeath)
+                .setDefaultValue(false)
+                .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_close_eyes_on_death.tooltip"))
+                .setSaveConsumer(value -> data.ragdollCloseEyesOnDeath = value)
+                .build());
+
+        category.addEntry(entryBuilder
+                .startBooleanToggle(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_auto_freeze_lod"),
                         data.ragdollAutoFreezeAndLodEnabled)
                 .setDefaultValue(false)
@@ -675,7 +693,7 @@ public final class ModConfigScreen {
                 .startIntSlider(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_joint_strength"),
                         Math.round(data.ragdollJointStrength * 20.0F), 6, 80)
-                .setDefaultValue(27)
+                .setDefaultValue(28)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_joint_strength.tooltip"))
                 .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
                 .setSaveConsumer(value -> data.ragdollJointStrength = value.intValue() / 20.0F)
