@@ -156,6 +156,7 @@ impl SharedRagdollWorldInner {
         self.scratch_desired_keys.clear();
         self.scratch_desired_coords.clear();
         self.scratch_removed_keys.clear();
+        self.next_slot = 1;
     }
 
     #[inline]
@@ -613,5 +614,53 @@ mod tests {
             "相同地形负载应走快速返回跳过 diff 计算"
         );
         assert_eq!(inner.terrain_bodies.len(), 1);
+    }
+
+    #[test]
+    fn ragdoll_slots_overlapping_proxy_tag_bits_still_collide_with_terrain() {
+        let mut inner = SharedRagdollWorldInner::new().expect("SharedRagdollWorldInner");
+        inner.set_config(true, SharedRagdollTier::Medium, -64.0);
+        inner.sync_terrain(&[-3.0, -1.0, -3.0, 3.0, 0.0, 3.0]);
+
+        // 这些 slot 低位恰好与 BW_TAG_PROXY_HEAD(0x10)/LEG(0x20)/TORSO(0x40) 或 BW_TAG_DYNAMIC(0x01) 重叠
+        for &slot in &[1i32, 15, 16, 17, 32, 48, 64, 112, 127, 128, 255, 65534] {
+            let shape = BulletShape::sphere(0.1).unwrap();
+            let body = BulletRigidBody::new(
+                &RigidBodyInfo {
+                    mass: 1.0,
+                    linear_damping: 0.0,
+                    angular_damping: 0.0,
+                    friction: 0.7,
+                    restitution: 0.0,
+                    additional_damping: false,
+                    is_kinematic: false,
+                    disable_deactivation: false,
+                    no_contact_response: false,
+                    initial_transform: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
+                },
+                &shape,
+            )
+            .unwrap();
+            body.set_user_index(BW_TAG_RAGDOLL_SHARED | slot);
+            inner.world.add_rigid_body(
+                &body,
+                GROUP_RAGDOLL_CORE,
+                GROUP_WORLD | GROUP_ENTITY | GROUP_RAGDOLL_CORE | GROUP_RAGDOLL_MINOR,
+            );
+            for _ in 0..90 {
+                inner.step(1.0 / 60.0);
+            }
+            let y = body.get_position().y;
+            inner.world.remove_rigid_body(&body);
+            assert!(
+                y > 0.05 && y < 0.2,
+                "slot={slot} (0x{slot:x}) 不应因撞上代理胶囊位而穿透地面: y={y}"
+            );
+        }
+
+        // clear_environment 应重置 slot 计数
+        let _ = inner.alloc_corpse_slot();
+        inner.clear_environment();
+        assert_eq!(inner.alloc_corpse_slot(), 1);
     }
 }

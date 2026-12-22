@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 public final class MmdFabricMixinPlugin implements IMixinConfigPlugin {
     private static final String VIVECRAFT_MIXIN_SUFFIX = ".VivecraftVRArmHelperMixin";
+    private static final String IRIS_RENDER_TARGETS_MIXIN_SUFFIX = ".IrisRenderTargetsMixin";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -22,8 +23,13 @@ public final class MmdFabricMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return !mixinClassName.endsWith(VIVECRAFT_MIXIN_SUFFIX)
-                || FabricLoader.getInstance().isModLoaded("vivecraft");
+        if (mixinClassName.endsWith(VIVECRAFT_MIXIN_SUFFIX)) {
+            return FabricLoader.getInstance().isModLoaded("vivecraft");
+        }
+        if (mixinClassName.endsWith(IRIS_RENDER_TARGETS_MIXIN_SUFFIX)) {
+            return FabricLoader.getInstance().isModLoaded("iris");
+        }
+        return true;
     }
 
     @Override

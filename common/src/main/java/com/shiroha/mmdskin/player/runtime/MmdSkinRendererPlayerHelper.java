@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.animation.PendingAnimSignalCache;
+import com.shiroha.mmdskin.player.animation.PlayerAnimationIntentExtractor;
 import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
 import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
@@ -109,5 +110,7 @@ public final class MmdSkinRendererPlayerHelper {
     public static void onDisconnect() {
         StageAnimSyncHelper.onDisconnect();
         PendingAnimSignalCache.onDisconnect();
+        SleepPhysicsController.getInstance().clear();
+        PlayerAnimationIntentExtractor.clearTrackers();
     }
 }

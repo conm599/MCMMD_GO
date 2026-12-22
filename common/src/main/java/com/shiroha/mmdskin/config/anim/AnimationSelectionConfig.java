@@ -27,8 +27,8 @@ import java.util.Map;
  * <p>默认启用 {@link AnimationPackMode#BUILTIN_NEW}：
  * <ul>
  *   <li>奔跑默认 {@link SprintVariant#RUN}（快跑 03），可在界面切慢跑 02 或随机混选；</li>
- *   <li>受击 {@code hurt} 默认启用新动作（若用户禁用/取消勾选则不播放）；</li>
- *   <li>{@code sitDown} / {@code standUp} 默认 {@link AnimationSlotSource#DISABLED}，需在自定义模式手动挂载；</li>
+ *   <li>受击 {@code hurt}、坐下 {@code sitDown}、起身 {@code standUp}、挖矿 {@code mine}、放置 {@code place}、
+ *       左手挥动 {@code swingLeft}、游泳 {@code swim} 默认启用新动作；跳跃 {@code air} 默认旧行为；</li>
  *   <li>布娃娃死亡前置动作池默认收录 8 个新前置动作（可混选旧 {@code die.vmd} 与自定义 VMD）。</li>
  * </ul>
  */
@@ -96,13 +96,12 @@ public final class AnimationSelectionConfig {
         // 新动作重做过且默认启用的槽位
         rules.put("walk", AnimationSlotRule.of(AnimationSlotSource.NEW));
         rules.put("sprint", AnimationSlotRule.of(AnimationSlotSource.NEW));
-        rules.put("air", AnimationSlotRule.of(AnimationSlotSource.NEW));
-        rules.put("mine", AnimationSlotRule.of(AnimationSlotSource.OLD));
-        rules.put("place", AnimationSlotRule.of(AnimationSlotSource.OLD));
+        rules.put("air", AnimationSlotRule.of(AnimationSlotSource.OLD));
+        rules.put("mine", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("place", AnimationSlotRule.of(AnimationSlotSource.NEW));
         rules.put("hurt", AnimationSlotRule.of(AnimationSlotSource.NEW));
-        // 按用户要求默认不启用（在自定义模式手动挂载）
-        rules.put("sitDown", AnimationSlotRule.of(AnimationSlotSource.DISABLED));
-        rules.put("standUp", AnimationSlotRule.of(AnimationSlotSource.DISABLED));
+        rules.put("sitDown", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("standUp", AnimationSlotRule.of(AnimationSlotSource.NEW));
         // 死亡布娃娃前置动作池（默认 8 个新动作）
         rules.put("die", AnimationSlotRule.pool(AnimationSlotSource.NEW, DEFAULT_RAGDOLL_DEATH_TOKENS));
         // 尚未重做的旧动作槽位
@@ -151,11 +150,10 @@ public final class AnimationSelectionConfig {
         if (existing != null) {
             return existing;
         }
-        if ("sitDown".equals(slot) || "standUp".equals(slot)) {
-            return AnimationSlotRule.of(AnimationSlotSource.DISABLED);
-        }
-        if ("walk".equals(slot) || "sprint".equals(slot) || "air".equals(slot)
-                || "mine".equals(slot) || "place".equals(slot) || "hurt".equals(slot)) {
+        if ("walk".equals(slot) || "sprint".equals(slot)
+                || "mine".equals(slot) || "place".equals(slot) || "hurt".equals(slot)
+                || "sitDown".equals(slot) || "standUp".equals(slot)
+                || "swim".equals(slot) || "swingLeft".equals(slot)) {
             return AnimationSlotRule.of(AnimationSlotSource.NEW);
         }
         return AnimationSlotRule.of(AnimationSlotSource.OLD);

@@ -311,6 +311,14 @@ public final class ConfigManager {
         return provider != null && provider.isRagdollRandomPhysicsEnabled();
     }
 
+    public static float getRagdollRandomPhysicsMin() {
+        return provider != null ? provider.getRagdollRandomPhysicsMin() : 1.30f;
+    }
+
+    public static float getRagdollRandomPhysicsMax() {
+        return provider != null ? provider.getRagdollRandomPhysicsMax() : 3.75f;
+    }
+
     public static boolean isRagdollCloseEyesOnDeath() {
         return provider != null && provider.isRagdollCloseEyesOnDeath();
     }

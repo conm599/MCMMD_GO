@@ -191,6 +191,10 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         modelAccess.setFirstPersonMode(requireOpenHandle(), enabled);
     }
 
+    public void setRidingMode(boolean riding) {
+        modelAccess.setRidingMode(requireOpenHandle(), riding);
+    }
+
     /** 读取实时头部相机姿态（模型局部空间 [x, y, z, qx, qy, qz, qw, valid]），返回是否有效。 */
     public boolean getHeadCameraPose(float[] out8) {
         if (out8 == null || out8.length < 8) {
@@ -205,6 +209,34 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
                 && Float.isFinite(out8[0]) && Float.isFinite(out8[1]) && Float.isFinite(out8[2])
                 && Float.isFinite(out8[3]) && Float.isFinite(out8[4])
                 && Float.isFinite(out8[5]) && Float.isFinite(out8[6]);
+    }
+
+    /**
+     * 根据当前帧实时臀部骨骼局部 Y 高度和原版载具坐点锚点（{@code entity.getVehicleAttachmentPoint(vehicle).y}），
+     * 动态计算把臀部恰好放到坐垫上所需的世界 Y 偏移。
+     */
+    public float computeRidingSeatOffsetY(float seatAnchorY) {
+        if (!Float.isFinite(seatAnchorY)) {
+            return 0.0F;
+        }
+        long currentHandle = handle;
+        if (closed.get() || currentHandle == 0L) {
+            return 0.0F;
+        }
+        float[] out4 = new float[4];
+        modelAccess.getSeatBonePosition(currentHandle, out4);
+        if (out4[3] <= 0.5F || !Float.isFinite(out4[1])) {
+            return 0.0F;
+        }
+        return computeSeatOffsetY(seatAnchorY, out4[1], renderScale);
+    }
+
+    public static float computeSeatOffsetY(float seatAnchorY, float hipLocalY, float scale) {
+        if (!Float.isFinite(seatAnchorY) || !Float.isFinite(hipLocalY) || !Float.isFinite(scale) || scale <= 0.0F) {
+            return 0.0F;
+        }
+        float raw = seatAnchorY - hipLocalY * scale;
+        return Math.max(-1.5F, Math.min(1.5F, raw));
     }
 
     public boolean setGpuSkinningEnabled(boolean enabled) {
