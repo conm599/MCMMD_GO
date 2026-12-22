@@ -68,8 +68,7 @@ final class RagdollSharedWorldSync {
 
     void clearIfAnchored() {
         if (hasAnchor) {
-            safeClear();
-            hasAnchor = false;
+            resetAll();
         }
     }
 
@@ -80,6 +79,7 @@ final class RagdollSharedWorldSync {
         terrainSyncDirty = true;
         prevTerrainCellCount = 0;
         prevTerrainTier = -1;
+        lastTerrainSyncMs = 0L;
         hadEntitiesLastTick = false;
     }
 

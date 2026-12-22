@@ -37,12 +37,46 @@ final class MmdClientResourceBootstrap {
     private MmdClientResourceBootstrap() {
     }
 
+    private static final String[] UNIVERSAL_SIT_FILES = {"ride.vmd", "onHorse.vmd"};
+    private static final String UNIVERSAL_SIT_MARKER = ".universal_sit_v2";
+
     static void initialize() {
         check3DSkinFolder();
         extractResourcePack(PathConstants.getDefaultAnimDir(), "/assets/mmdskin/default_anim/", DEFAULT_ANIM_FILES, "默认旧动画");
+        refreshUniversalSitAnimations(PathConstants.getDefaultAnimDir(), "/assets/mmdskin/default_anim/");
         extractResourcePack(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/", DEFAULT_ANIM_NEW_FILES, "默认新动画");
         extractResourcePack(PathConstants.getRagdollAnimDir(), "/assets/mmdskin/default_ragdoll/", DEFAULT_RAGDOLL_ANIM_FILES, "布娃娃死亡前置动画");
         ensureEntityPlayerDirectory();
+    }
+
+    /** 一次性用高度修正后的通用坐下动作（25_Sit_坐下.vmd）覆盖旧版 ride.vmd / onHorse.vmd，后续仍保留用户手动替换自由。 */
+    private static void refreshUniversalSitAnimations(File targetDir, String resourcePrefix) {
+        PathConstants.ensureDirectoryExists(targetDir);
+        File marker = new File(targetDir, UNIVERSAL_SIT_MARKER);
+        if (marker.exists()) {
+            return;
+        }
+        boolean allCopied = true;
+        for (String fileName : UNIVERSAL_SIT_FILES) {
+            File targetFile = new File(targetDir, fileName);
+            try (InputStream is = MmdSkinClient.class.getResourceAsStream(resourcePrefix + fileName)) {
+                if (is != null) {
+                    Files.copy(is, targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    MmdSkinClient.logger.info("已更新通用坐下动作: {}", fileName);
+                } else {
+                    allCopied = false;
+                }
+            } catch (IOException e) {
+                allCopied = false;
+                MmdSkinClient.logger.warn("更新通用坐下动作失败: {}", fileName, e);
+            }
+        }
+        if (allCopied) {
+            try {
+                marker.createNewFile();
+            } catch (IOException ignored) {
+            }
+        }
     }
 
     private static void ensureEntityPlayerDirectory() {

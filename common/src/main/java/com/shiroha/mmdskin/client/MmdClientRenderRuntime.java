@@ -241,6 +241,11 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
         NativePortAdapters.physics().setSpringBaselineOffset(ConfigManager.getPhysicsSpringBaselineOffset());
     }
 
+    /** 在 Iris 绘制半透明水体前快照纯固体深度缓冲，避免水下角色身体被水面深度裁掉。 */
+    public void snapshotPreTranslucentDepth() {
+        drawDevice.snapshotPreTranslucentDepth();
+    }
+
     /** 在主 RenderPass 打开之前贡献并预上传世界帧顶点/骨骼/uniform，准备紧随固体地形后绘制。 */
     public void prepareWorldFrame(double cameraX, double cameraY, double cameraZ, int packedLight) {
         releasePendingWorldBatch();

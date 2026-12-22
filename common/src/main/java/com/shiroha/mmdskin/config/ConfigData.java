@@ -113,8 +113,12 @@ public class ConfigData {
     public float ragdollDeathAnimSeconds = 0.0f;
     public int ragdollPhysicsKeepSeconds = 5;
     public boolean ragdollRandomPoseEnabled = false;
-    /** 死亡物理随机模式（默认关闭）：每次死亡启物理时在安全范围内随机化摩擦、弹性、阻尼、重力系数与关节强度。 */
+    /** 死亡物理随机模式（默认关闭）：每次死亡启物理时在自定义区间内随机抽取关节强度，并微调摩擦、弹性、阻尼与重力系数。 */
     public boolean ragdollRandomPhysicsEnabled = false;
+    /** 死亡物理随机最小值（默认 1.30，范围 0.00 ~ 5.00）。 */
+    public float ragdollRandomPhysicsMin = 1.30f;
+    /** 死亡物理随机最大值（默认 3.75，范围 0.00 ~ 5.00）。 */
+    public float ragdollRandomPhysicsMax = 3.75f;
     /** 死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
     public boolean ragdollCloseEyesOnDeath = false;
     /** 尸体静止后提前自动冻结物理，并启用布娃娃后的动画降频 LOD（默认关闭：省性能但可能影响细节表现）。 */
@@ -258,6 +262,17 @@ public class ConfigData {
         ragdollJointStrength = Float.isFinite(ragdollJointStrength)
                 ? clamp(ragdollJointStrength, 0.3f, 4.0f)
                 : 1.40f;
+        ragdollRandomPhysicsMin = Float.isFinite(ragdollRandomPhysicsMin)
+                ? clamp(ragdollRandomPhysicsMin, 0.0f, 5.0f)
+                : 1.30f;
+        ragdollRandomPhysicsMax = Float.isFinite(ragdollRandomPhysicsMax)
+                ? clamp(ragdollRandomPhysicsMax, 0.0f, 5.0f)
+                : 3.75f;
+        if (ragdollRandomPhysicsMin > ragdollRandomPhysicsMax) {
+            float tmp = ragdollRandomPhysicsMin;
+            ragdollRandomPhysicsMin = ragdollRandomPhysicsMax;
+            ragdollRandomPhysicsMax = tmp;
+        }
         ragdollDeathAnimSeconds = Float.isFinite(ragdollDeathAnimSeconds)
                 ? clamp(ragdollDeathAnimSeconds, 0.0f, 5.0f)
                 : 0.0f;

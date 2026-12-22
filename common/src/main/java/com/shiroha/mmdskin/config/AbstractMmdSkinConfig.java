@@ -80,6 +80,8 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public int getRagdollPhysicsKeepSeconds() { return data.ragdollPhysicsKeepSeconds; }
     @Override public boolean isRagdollRandomPoseEnabled() { return data.ragdollRandomPoseEnabled; }
     @Override public boolean isRagdollRandomPhysicsEnabled() { return data.ragdollRandomPhysicsEnabled; }
+    @Override public float getRagdollRandomPhysicsMin() { return data.ragdollRandomPhysicsMin; }
+    @Override public float getRagdollRandomPhysicsMax() { return data.ragdollRandomPhysicsMax; }
     @Override public boolean isRagdollCloseEyesOnDeath() { return data.ragdollCloseEyesOnDeath; }
     @Override public boolean isRagdollAutoFreezeAndLodEnabled() { return data.ragdollAutoFreezeAndLodEnabled; }
     @Override public boolean isRagdollWorldInteractionEnabled() { return data.ragdollWorldInteractionEnabled; }

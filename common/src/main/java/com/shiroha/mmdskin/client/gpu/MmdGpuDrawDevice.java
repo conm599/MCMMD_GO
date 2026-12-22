@@ -91,6 +91,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private GpuSampler sampler;
     private GpuBuffer uniformBuffer;
     private ByteBuffer uniformStaging;
+    private GpuTexture preTranslucentDepth;
+    private GpuTextureView preTranslucentDepthView;
+    private GpuFormat preTranslucentDepthFormat;
+    private int preTranslucentDepthWidth;
+    private int preTranslucentDepthHeight;
+    private boolean preTranslucentDepthValid;
     private long uploadedVertexBytes;
     private long uploadCount;
     private boolean closed;
@@ -131,6 +137,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     batch.color, batch.depth, batch.isTargetOverride, false);
         } else {
             closeTextureLeases(batch.bypassDraws);
+        }
+        if (!batch.isTargetOverride) {
+            preTranslucentDepthValid = false;
         }
     }
 
@@ -176,6 +185,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         } else {
             closeTextureLeases(batch.bypassDraws);
         }
+        if (!batch.isTargetOverride) {
+            preTranslucentDepthValid = false;
+        }
     }
 
     public void clearPendingWorldBatch() {
@@ -185,6 +197,109 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             closeTextureLeases(stale.draws);
             closeTextureLeases(stale.bypassDraws);
         }
+    }
+
+    /**
+     * 在 Iris 绘制半透明水体之前（{@code RenderTargets.copyPreTranslucentDepth} 入口），
+     * 将主渲染目标的纯固体深度缓冲快照到独立纹理，供帧末 {@code render3dHud HEAD}
+     * 绘制未走 Iris 管线的 MMD 模型与冻结尸体时使用，避免水面深度裁掉水下身体。
+     */
+    public void snapshotPreTranslucentDepth() {
+        RenderSystem.assertOnRenderThread();
+        if (closed || !IrisCompatibility.isShaderPackActive() || IrisCompatibility.isShadowPass()) {
+            preTranslucentDepthValid = false;
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.gameRenderer == null) {
+            return;
+        }
+        RenderTarget target = minecraft.gameRenderer.mainRenderTarget();
+        if (target == null || !target.hasDepth()) {
+            return;
+        }
+        GpuTexture src = target.getDepthTexture();
+        if (src == null || src.isClosed()
+                || (src.usage() & GpuTexture.USAGE_COPY_SRC) == 0
+                || !src.getFormat().hasDepthAspect()) {
+            return;
+        }
+        int width = src.getWidth(0);
+        int height = src.getHeight(0);
+        GpuFormat format = src.getFormat();
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        ensurePreTranslucentDepth(width, height, format);
+        if (preTranslucentDepth == null || preTranslucentDepth.isClosed()) {
+            return;
+        }
+        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+        try {
+            encoder.copyTextureToTexture(src, preTranslucentDepth, 0, 0, 0, 0, 0, width, height);
+            preTranslucentDepthValid = true;
+        } finally {
+            encoder.submit();
+        }
+    }
+
+    private void ensurePreTranslucentDepth(int width, int height, GpuFormat format) {
+        if (preTranslucentDepth != null && !preTranslucentDepth.isClosed()
+                && preTranslucentDepthView != null && !preTranslucentDepthView.isClosed()
+                && preTranslucentDepthWidth == width
+                && preTranslucentDepthHeight == height
+                && preTranslucentDepthFormat == format) {
+            return;
+        }
+        releasePreTranslucentDepth();
+        preTranslucentDepth = RenderSystem.getDevice().createTexture(
+                () -> "MMD pre-translucent depth",
+                GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_RENDER_ATTACHMENT,
+                format, width, height, 1, 1);
+        preTranslucentDepthView = RenderSystem.getDevice().createTextureView(preTranslucentDepth);
+        preTranslucentDepthWidth = width;
+        preTranslucentDepthHeight = height;
+        preTranslucentDepthFormat = format;
+    }
+
+    private void releasePreTranslucentDepth() {
+        preTranslucentDepthValid = false;
+        if (preTranslucentDepthView != null) {
+            preTranslucentDepthView.close();
+            preTranslucentDepthView = null;
+        }
+        if (preTranslucentDepth != null) {
+            preTranslucentDepth.close();
+            preTranslucentDepth = null;
+        }
+        preTranslucentDepthFormat = null;
+        preTranslucentDepthWidth = 0;
+        preTranslucentDepthHeight = 0;
+    }
+
+    private GpuTextureView resolveWorldPassDepth(GpuTextureView fallbackDepth, boolean isTargetOverride) {
+        if (isTargetOverride) {
+            return fallbackDepth;
+        }
+        if (!IrisCompatibility.isShaderPackActive()) {
+            if (preTranslucentDepth != null) {
+                releasePreTranslucentDepth();
+            }
+            return fallbackDepth;
+        }
+        if (preTranslucentDepthValid
+                && preTranslucentDepth != null && !preTranslucentDepth.isClosed()
+                && preTranslucentDepthView != null && !preTranslucentDepthView.isClosed()
+                && fallbackDepth != null && !fallbackDepth.isClosed()) {
+            GpuTexture mainDepth = fallbackDepth.texture();
+            if (mainDepth != null
+                    && mainDepth.getWidth(0) == preTranslucentDepthWidth
+                    && mainDepth.getHeight(0) == preTranslucentDepthHeight
+                    && mainDepth.getFormat() == preTranslucentDepthFormat) {
+                return preTranslucentDepthView;
+            }
+        }
+        return fallbackDepth;
     }
 
     private PendingBatch prepareBatch(List<MmdDrawRequest> orderedRequests) {
@@ -431,13 +546,16 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             closeTextureLeases(draws);
             return;
         }
+        // 在 Iris 光影激活且推迟到 render3dHud HEAD 绘制时，优先使用画水前快照的纯固体深度缓冲，
+        // 既保留固体方块遮挡，又避免水面深度把水下角色身体裁掉。
+        GpuTextureView passDepth = resolveWorldPassDepth(depth, isTargetOverride);
         CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
         try (RenderPass pass = encoder.createRenderPass(
                 () -> isTargetOverride ? "MMD inventory PiP pass" : "MMD entity pass",
                 RenderPassLayouts.COLOR_DEPTH,
                 color,
                 java.util.Optional.empty(),
-                depth,
+                passDepth,
                 java.util.OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             for (int index = 0; index < draws.size(); index++) {
@@ -860,6 +978,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
         closed = true;
         clearPendingWorldBatch();
+        releasePreTranslucentDepth();
         clearStaticIrisCorpses();
         irisBatch.close();
         meshes.values().forEach(GpuMesh::close);

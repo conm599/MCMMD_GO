@@ -156,6 +156,11 @@ public final class NativePortAdapters {
         }
 
         @Override
+        public void setRidingMode(long modelHandle, boolean enabled) {
+            NativeBindings.SetRidingMode(modelHandle, enabled);
+        }
+
+        @Override
         public void setFirstPersonNeckCut(long modelHandle, boolean enabled, float offset) {
             NativeBindings.SetFirstPersonNeckCut(modelHandle, enabled, offset);
         }
@@ -173,6 +178,11 @@ public final class NativePortAdapters {
         @Override
         public void getHeadCameraPose(long modelHandle, float[] output) {
             NativeBindings.GetHeadCameraPose(modelHandle, output);
+        }
+
+        @Override
+        public void getSeatBonePosition(long modelHandle, float[] output) {
+            NativeBindings.GetSeatBonePosition(modelHandle, output);
         }
 
         @Override

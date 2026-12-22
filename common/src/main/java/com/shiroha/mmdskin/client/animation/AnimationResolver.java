@@ -66,8 +66,8 @@ public final class AnimationResolver {
     }
 
     private File resolveBuiltinNew(String key, AnimationSelectionConfig config, AnimationAssetCatalog catalog) {
-        // 按用户要求：17_SitDown / 18_StandUp 默认不启用，仅在自定义模式手动挂载后播放
-        if ("sitDown".equals(key) || "standUp".equals(key)) {
+        // 跳跃(air)默认使用旧行为（不播 jump.vmd），仅在自定义模式切换后启用
+        if ("air".equals(key)) {
             return null;
         }
         if ("hurt".equals(key) && !config.hurtEnabledInNewMode()) {
@@ -216,7 +216,7 @@ public final class AnimationResolver {
             return false;
         }
         if (config.mode() == AnimationPackMode.BUILTIN_NEW) {
-            if ("sitDown".equals(key) || "standUp".equals(key)) {
+            if ("air".equals(key)) {
                 return true;
             }
             return "hurt".equals(key) && !config.hurtEnabledInNewMode();
