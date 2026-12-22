@@ -825,7 +825,11 @@ public final class RagdollManager {
         safeSetCloseEyesOnDeath(closeEyesOnDeath);
         params[11] = ConfigManager.getRagdollJointStrength();
         if (ConfigManager.isRagdollRandomPhysicsEnabled()) {
-            applyRandomPhysicsParams(params, java.util.concurrent.ThreadLocalRandom.current());
+            applyRandomPhysicsParams(
+                    params,
+                    java.util.concurrent.ThreadLocalRandom.current(),
+                    ConfigManager.getRagdollRandomPhysicsMin(),
+                    ConfigManager.getRagdollRandomPhysicsMax());
         }
         params[15] = nextRagdollRandomSeed();
         boolean worldInteraction = ConfigManager.isRagdollWorldInteractionEnabled();
@@ -896,6 +900,10 @@ public final class RagdollManager {
 
     static void applyRandomPhysicsParams(float[] params, java.util.Random rng) {
         RagdollPhysicsParamsHelper.applyRandomPhysicsParams(params, rng);
+    }
+
+    static void applyRandomPhysicsParams(float[] params, java.util.Random rng, float minStrength, float maxStrength) {
+        RagdollPhysicsParamsHelper.applyRandomPhysicsParams(params, rng, minStrength, maxStrength);
     }
 
     private static float[] sanitizeHandoffVelocity(double vx, double vy, double vz) {

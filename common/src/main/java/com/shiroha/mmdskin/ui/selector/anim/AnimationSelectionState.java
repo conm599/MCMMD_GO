@@ -92,6 +92,15 @@ public final class AnimationSelectionState {
         this.slotRules.clear();
         this.slotRules.putAll(AnimationSelectionConfig.defaultSlotRules());
         this.slotRules.putAll(config.slotRules());
+        // 规范化历史配置：若某个没有内置新动作的槽位曾被误设为 NEW，自动回退为 OLD
+        for (SlotDescriptor descriptor : ALL_SLOTS) {
+            if (!descriptor.hasBuiltinNew()) {
+                AnimationSlotRule rule = this.slotRules.get(descriptor.slotKey());
+                if (rule != null && rule.source() == AnimationSlotSource.NEW) {
+                    this.slotRules.put(descriptor.slotKey(), rule.withSource(AnimationSlotSource.OLD).withCustomFile(null));
+                }
+            }
+        }
         this.expandedSlotKey = null;
     }
 
@@ -163,8 +172,23 @@ public final class AnimationSelectionState {
         return slotRules.getOrDefault(slotKey, AnimationSlotRule.of(AnimationSlotSource.OLD));
     }
 
+    public static boolean slotHasBuiltinNew(String slotKey) {
+        if (slotKey == null) {
+            return false;
+        }
+        for (SlotDescriptor descriptor : ALL_SLOTS) {
+            if (descriptor.slotKey().equals(slotKey)) {
+                return descriptor.hasBuiltinNew();
+            }
+        }
+        return true;
+    }
+
     public void setSlotSource(String slotKey, AnimationSlotSource source) {
         if (slotKey == null || source == null) {
+            return;
+        }
+        if (source == AnimationSlotSource.NEW && !slotHasBuiltinNew(slotKey)) {
             return;
         }
         AnimationSlotRule current = ruleFor(slotKey);

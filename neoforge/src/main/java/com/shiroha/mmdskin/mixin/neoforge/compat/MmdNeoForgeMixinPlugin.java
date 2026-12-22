@@ -9,8 +9,10 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 public final class MmdNeoForgeMixinPlugin implements IMixinConfigPlugin {
     private static final String VIVECRAFT_MIXIN_SUFFIX = ".VivecraftVRArmHelperMixin";
+    private static final String IRIS_RENDER_TARGETS_MIXIN_SUFFIX = ".IrisRenderTargetsMixin";
     /** Vivecraft 那个可选 mixin 的目标类。 */
     private static final String VIVECRAFT_TARGET_CLASS = "org.vivecraft.client_vr.render.helpers.VRArmHelper";
+    private static final String IRIS_RENDER_TARGETS_CLASS = "net.irisshaders.iris.targets.RenderTargets";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -23,14 +25,17 @@ public final class MmdNeoForgeMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!mixinClassName.endsWith(VIVECRAFT_MIXIN_SUFFIX)) {
-            return true;
-        }
-        // 这里**不能**用 ModList.get().isLoaded("vivecraft")：
+        // 这里**不能**用 ModList.get().isLoaded(...)：
         // Mixin 的 PREPARE 阶段早于 FML 初始化 ModList，那时 ModList.get() 返回
         // null，直接 NPE 会让整个模组加载失败（"Error loading mods"）。
         // 改成直接探测目标类在不在：类在就应用，不在就跳过。
-        return vivecraftTargetPresent();
+        if (mixinClassName.endsWith(VIVECRAFT_MIXIN_SUFFIX)) {
+            return optionalTargetPresent(VIVECRAFT_TARGET_CLASS);
+        }
+        if (mixinClassName.endsWith(IRIS_RENDER_TARGETS_MIXIN_SUFFIX)) {
+            return optionalTargetPresent(IRIS_RENDER_TARGETS_CLASS);
+        }
+        return true;
     }
 
     /**
@@ -41,9 +46,9 @@ public final class MmdNeoForgeMixinPlugin implements IMixinConfigPlugin {
      * 探测不出来（类加载器隔离等意外）时返回 true，交给 mixin 自身的
      * {@code @Pseudo} 兜底 —— 目标类不存在时 {@code @Pseudo} 会自动跳过。
      */
-    private static boolean vivecraftTargetPresent() {
+    private static boolean optionalTargetPresent(String className) {
         try {
-            Class.forName(VIVECRAFT_TARGET_CLASS, false, MmdNeoForgeMixinPlugin.class.getClassLoader());
+            Class.forName(className, false, MmdNeoForgeMixinPlugin.class.getClassLoader());
             return true;
         } catch (ClassNotFoundException | LinkageError absent) {
             return false;
