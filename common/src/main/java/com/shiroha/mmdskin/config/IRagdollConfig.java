@@ -77,9 +77,9 @@ public interface IRagdollConfig {
         return 1.30f;
     }
 
-    /** 死亡物理随机最大值（0.00 ~ 5.00，默认 3.75）。 */
+    /** 死亡物理随机最大值（0.00 ~ 5.00，默认 2.20）。 */
     default float getRagdollRandomPhysicsMax() {
-        return 3.75f;
+        return 2.20f;
     }
 
     /** 布娃娃死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
