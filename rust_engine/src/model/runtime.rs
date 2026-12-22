@@ -193,6 +193,7 @@ pub struct MmdModel {
     // 物理系统
     physics: Option<MMDPhysics>,
     physics_enabled: bool,
+    riding_mode: bool,
     /// 骨骼变换缓冲区（避免每帧堆分配）
     physics_bone_transforms_buf: Vec<Mat4>,
 
@@ -345,6 +346,7 @@ impl MmdModel {
             model_transform: Mat4::IDENTITY,
             physics: None,
             physics_enabled: false,
+            riding_mode: false,
             physics_bone_transforms_buf: Vec::new(),
         ragdoll: None,
         ragdoll_frozen: false,
@@ -1332,6 +1334,61 @@ impl MmdModel {
         let valid =
             has_head && pos.is_finite() && rot.is_finite() && rot.length_squared() > 1e-6;
         ([pos.x, pos.y, pos.z], [rot.x, rot.y, rot.z, rot.w], valid)
+    }
+
+    /// 获取当前帧模型局部空间的坐姿臀部底面基准点（优先取左右大腿髋关节中点，再扣除按大腿长度比例计算的臀/腿底面厚度），
+    /// 供 Java 侧按原版 `entity.getVehicleAttachmentPoint(vehicle).y` 动态对齐船/矿车/坐垫/骑乘最上层表面。
+    pub fn get_seat_bone_position(&self) -> ([f32; 3], bool) {
+        let pos = match (
+            self.bone_manager.find_bone_by_name("左足"),
+            self.bone_manager.find_bone_by_name("右足"),
+        ) {
+            (Some(left), Some(right)) => {
+                let l = self.bone_manager.get_global_transform(left).w_axis.truncate();
+                let r = self.bone_manager.get_global_transform(right).w_axis.truncate();
+                let mut hip_mid = (l + r) * 0.5;
+                // 左足/右足是髋关节中心，坐下时臀部/大腿/裙摆底面在关节下方约半个大腿长度处，
+                // 按模型自身真实大腿骨长比例扣除，确保高矮模型与任意缩放都能坐在贴图最上方。
+                let mut thigh_sum = 0.0_f32;
+                let mut thigh_count = 0_u32;
+                if let Some(left_knee) = self.bone_manager.find_bone_by_name("左ひざ") {
+                    let lk = self.bone_manager.get_global_transform(left_knee).w_axis.truncate();
+                    let len = (l - lk).length();
+                    if len.is_finite() && len > 0.1 {
+                        thigh_sum += len;
+                        thigh_count += 1;
+                    }
+                }
+                if let Some(right_knee) = self.bone_manager.find_bone_by_name("右ひざ") {
+                    let rk = self.bone_manager.get_global_transform(right_knee).w_axis.truncate();
+                    let len = (r - rk).length();
+                    if len.is_finite() && len > 0.1 {
+                        thigh_sum += len;
+                        thigh_count += 1;
+                    }
+                }
+                if thigh_count > 0 {
+                    let avg_thigh_len = thigh_sum / thigh_count as f32;
+                    hip_mid.y -= avg_thigh_len * 0.50;
+                }
+                Some(hip_mid)
+            }
+            _ => None,
+        }
+        .or_else(|| {
+            const FALLBACK_BONES: &[&str] = &["下半身", "腰", "hips", "Hips", "センター", "center", "Center"];
+            for name in FALLBACK_BONES {
+                if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
+                    return Some(self.bone_manager.get_global_transform(idx).w_axis.truncate());
+                }
+            }
+            None
+        });
+
+        match pos {
+            Some(p) if p.is_finite() => ([p.x, p.y, p.z], true),
+            _ => ([0.0, 0.0, 0.0], false),
+        }
     }
 
     /// 初始化动画状态
@@ -2446,6 +2503,7 @@ impl MmdModel {
         );
         physics.init_proxy_colliders(&self.bone_manager, &self.physics_bone_transforms_buf);
         physics.initialize(&self.physics_bone_transforms_buf);
+        physics.set_riding_mode(self.riding_mode);
 
         self.physics = Some(physics);
         self.physics_enabled = true;
@@ -2462,6 +2520,14 @@ impl MmdModel {
     /// 启用/禁用物理
     pub fn set_physics_enabled(&mut self, enabled: bool) {
         self.physics_enabled = enabled;
+    }
+
+    /// 同步当前实体是否处于骑乘态（仅骑乘且双腿坐平时启用 Bullet 原生腿部代理胶囊）
+    pub fn set_riding_mode(&mut self, riding: bool) {
+        self.riding_mode = riding;
+        if let Some(ref mut physics) = self.physics {
+            physics.set_riding_mode(riding);
+        }
     }
 
     /// 获取物理是否启用

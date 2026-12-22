@@ -2,6 +2,10 @@
 package com.shiroha.mmdskin.player.animation;
 
 import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
+import com.shiroha.mmdskin.config.anim.AnimationPackMode;
+import com.shiroha.mmdskin.config.anim.AnimationSelectionConfig;
+import com.shiroha.mmdskin.config.anim.AnimationSlotRule;
+import com.shiroha.mmdskin.config.anim.AnimationSlotSource;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -18,12 +22,14 @@ public final class PlayerAnimationIntentExtractor {
     static final String HURT_ANIMATION = "hurt";
 
     private static final HurtTriggerTracker HURT_TRACKER = new HurtTriggerTracker();
+    private static final JumpTriggerTracker JUMP_TRACKER = new JumpTriggerTracker();
 
     private PlayerAnimationIntentExtractor() {
     }
 
     public static void clearTrackers() {
         HURT_TRACKER.clear();
+        JUMP_TRACKER.clear();
     }
 
     public static MmdAnimationIntent capture(AbstractClientPlayer player) {
@@ -42,18 +48,45 @@ public final class PlayerAnimationIntentExtractor {
     }
 
     private static EntityAnimState.State resolveBaseState(AbstractClientPlayer player) {
+        boolean airSuppressed = player.getHealth() == 0.0F
+                || player.isFallFlying()
+                || player.isSleeping()
+                || player.isPassenger()
+                || player.isSwimming()
+                || player.onClimbable()
+                || player.isVisuallyCrawling()
+                || player.isInWater();
+        boolean jumping = JUMP_TRACKER.isJumping(
+                player.getUUID(), player.onGround(), player.getY() - player.yo, airSuppressed);
         if (player.getHealth() == 0.0F) return EntityAnimState.State.Die;
         if (player.isFallFlying()) return EntityAnimState.State.ElytraFly;
         if (player.isSleeping()) return EntityAnimState.State.Sleep;
         if (player.isPassenger()) return resolveRidingState(player);
         if (player.isSwimming()) return EntityAnimState.State.Swim;
         if (player.onClimbable()) return resolveClimbingState(player);
+        if (jumping && shouldPlayAirAnimation()) return EntityAnimState.State.Air;
         if (player.isSprinting() && !player.isShiftKeyDown()) return EntityAnimState.State.Sprint;
         if (player.isVisuallyCrawling()) {
             return hasMovement(player) ? EntityAnimState.State.Crawl : EntityAnimState.State.LieDown;
         }
         if (hasMovement(player)) return EntityAnimState.State.Walk;
         return EntityAnimState.State.Idle;
+    }
+
+    /**
+     * 仅在自定义模式明确为 air 槽位选择「新」或指定自定义文件时切入跳跃状态，
+     * 避免在默认「旧」动作下把第 0 层清成空动画（T-pose）。
+     */
+    private static boolean shouldPlayAirAnimation() {
+        AnimationSelectionConfig config = AnimationSelectionConfig.current();
+        if (config == null || config.mode() != AnimationPackMode.CUSTOM) {
+            return false;
+        }
+        AnimationSlotRule rule = config.ruleFor(EntityAnimState.State.Air.propertyName);
+        if (rule.source() == AnimationSlotSource.NEW) {
+            return true;
+        }
+        return rule.source() == AnimationSlotSource.CUSTOM && rule.customFile() != null;
     }
 
     private static EntityAnimState.State resolveRidingState(AbstractClientPlayer player) {

@@ -21,11 +21,23 @@ class AnimationSelectionConfigTest {
         assertEquals(SprintVariant.RUN, cfg.sprintVariant());
         assertTrue(cfg.hurtEnabledInNewMode());
         assertEquals(8, cfg.ragdollDeathPool().size());
-        assertEquals(AnimationSlotSource.DISABLED, cfg.ruleFor("sitDown").source());
-        assertEquals(AnimationSlotSource.DISABLED, cfg.ruleFor("standUp").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("sitDown").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("standUp").source());
         assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("walk").source());
-        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("mine").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("sprint").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("mine").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("place").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("swingLeft").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("swim").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("hurt").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("air").source());
         assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("idle").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("sneak").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("crawl").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("lieDown").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("sleep").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("onClimbable").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("swingRight").source());
     }
 
     @Test

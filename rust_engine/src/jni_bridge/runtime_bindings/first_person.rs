@@ -14,6 +14,19 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetFirstPe
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetRidingMode(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    enabled: jboolean,
+) {
+    with_model_or("SetRidingMode", model, (), |m| {
+        m.set_riding_mode(enabled != 0);
+        Ok(())
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetFirstPersonNeckCut(
     _env: JNIEnv,
     _class: JClass,
@@ -118,6 +131,40 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetHeadCam
             clear_pending_jni_exception(&env);
             BridgeError::InvalidData(format!(
                 "GetHeadCameraPose: set_float_array_region failed: {error}"
+            ))
+        })
+    });
+}
+
+// 获取当前帧坐姿臀部基准点（模型局部空间）
+// out 至少需要 4 个 float：[posX, posY, posZ, valid(1.0/0.0)]
+#[no_mangle]
+#[allow(unused_mut)]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetSeatBonePosition(
+    mut env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out: JFloatArray,
+) {
+    bridge_or("GetSeatBonePosition", (), || {
+        if out.is_null() {
+            return Ok(());
+        }
+        let len = env.get_array_length(&out).map_err(|error| {
+            clear_pending_jni_exception(&env);
+            BridgeError::InvalidData(format!("GetSeatBonePosition: get_array_length failed: {error}"))
+        })?;
+        if len < 4 {
+            return Ok(());
+        }
+        let model_arc = NATIVE_RUNTIME.model(ModelHandle::from_raw(model)?)?;
+        let m = model_arc.lock()?;
+        let (pos, valid) = m.get_seat_bone_position();
+        let buf: [f32; 4] = [pos[0], pos[1], pos[2], if valid { 1.0 } else { 0.0 }];
+        env.set_float_array_region(&out, 0, &buf).map_err(|error| {
+            clear_pending_jni_exception(&env);
+            BridgeError::InvalidData(format!(
+                "GetSeatBonePosition: set_float_array_region failed: {error}"
             ))
         })
     });

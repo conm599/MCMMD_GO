@@ -16,6 +16,7 @@
     "LivingEntityRendererStateCaptureMixin",
     "LivingEntityDeathParticleMixin",
     "compat.VivecraftVRArmHelperMixin",
+    "compat.IrisRenderTargetsMixin",
     "CameraMixin",
     "DeathScreenMixin",
     "KeyMappingAccessor",
@@ -25,6 +26,8 @@
     "KeyboardInputMixin",
     "ScreenEffectRendererMixin",
     "EntityMixin",
+    "AbstractBoatRendererMixin",
+    "BoatRendererMixin",
     "GuiEntityRendererMixin",
     "GameRendererMixin",
     "ClientPacketListenerMixin"
