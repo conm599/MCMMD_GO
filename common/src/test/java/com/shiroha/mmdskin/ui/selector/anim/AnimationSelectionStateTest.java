@@ -121,4 +121,26 @@ class AnimationSelectionStateTest {
         state.setSearchQuery("");
         assertTrue(state.slotsFor(AnimationSelectionState.Category.MOVEMENT).size() > 1);
     }
+
+    @Test
+    void slotsWithoutBuiltinNewNormalizeLegacyNewToOldAndIgnoreNewSelection() {
+        var legacyRules = new java.util.LinkedHashMap<>(AnimationSelectionConfig.defaultSlotRules());
+        legacyRules.put("idle", com.shiroha.mmdskin.config.anim.AnimationSlotRule.of(AnimationSlotSource.NEW));
+        AnimationSelectionConfig cfg = new AnimationSelectionConfig(
+                AnimationPackMode.CUSTOM, SprintVariant.RUN, true, List.of(), legacyRules);
+        AnimationSelectionState state = new AnimationSelectionState(cfg);
+
+        assertEquals(AnimationSlotSource.OLD, state.ruleFor("idle").source());
+        assertFalse(AnimationSelectionState.slotHasBuiltinNew("idle"));
+        assertTrue(AnimationSelectionState.slotHasBuiltinNew("walk"));
+
+        state.setSlotSource("idle", AnimationSlotSource.NEW);
+        assertEquals(AnimationSlotSource.OLD, state.ruleFor("idle").source());
+
+        state.setSlotSource("sneak", AnimationSlotSource.NEW);
+        assertEquals(AnimationSlotSource.OLD, state.ruleFor("sneak").source());
+
+        state.setSlotSource("walk", AnimationSlotSource.NEW);
+        assertEquals(AnimationSlotSource.NEW, state.ruleFor("walk").source());
+    }
 }

@@ -20,6 +20,7 @@ import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
+import com.shiroha.mmdskin.player.runtime.SleepPhysicsController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -81,7 +82,8 @@ public final class LocalPlayerRenderContributor {
         boolean queued = false;
         try {
             double x = state.x - camera.position().x;
-            double y = state.y - camera.position().y;
+            float seatOffsetY = preparedFrame.seatOffsetY();
+            double y = state.y - camera.position().y + seatOffsetY;
             double z = state.z - camera.position().z;
             int packedLight = minecraft.getEntityRenderDispatcher().getPackedLightCoords(minecraft.player, partialTick);
             Matrix4f matrix = new Matrix4f()
@@ -158,9 +160,23 @@ public final class LocalPlayerRenderContributor {
             MmdRenderSnapshot animationSnapshot = prepared.vr()
                     ? extracted.withAnimationIntent(MmdAnimationIntent.none())
                     : extracted;
+            SleepPhysicsController.Decision sleepDecision = SleepPhysicsController.getInstance()
+                    .update(player.getUUID(), player.isSleeping(), System.nanoTime());
+            if (sleepDecision == SleepPhysicsController.Decision.PAUSE_NOW
+                    || sleepDecision == SleepPhysicsController.Decision.SUPPRESS) {
+                model.setPhysicsEnabled(false);
+            } else if (sleepDecision == SleepPhysicsController.Decision.RESUME_NOW) {
+                model.resetPhysics();
+                model.setPhysicsEnabled(true);
+            }
+            boolean isRiding = Float.isFinite(animationSnapshot.ridingSeatAnchorY());
+            model.setRidingMode(isRiding);
             frameUpdater.updateOnce(frameId, model, animationSnapshot, deltaSeconds);
-            session.captureUpdatedEyeAnchor(model, player, partialTick);
-            PreparedFrame result = new PreparedFrame(lease, model, state, animationSnapshot);
+            float seatOffsetY = isRiding
+                    ? model.computeRidingSeatOffsetY(animationSnapshot.ridingSeatAnchorY())
+                    : 0.0F;
+            session.captureUpdatedEyeAnchor(model, player, partialTick, seatOffsetY);
+            PreparedFrame result = new PreparedFrame(lease, model, state, animationSnapshot, seatOffsetY);
             handedOff = true;
             return result;
         } finally {
@@ -171,7 +187,8 @@ public final class LocalPlayerRenderContributor {
     }
 
     private record PreparedFrame(ModelLease lease, MmdModelInstance model,
-                                 LivingEntityRenderState state, MmdRenderSnapshot animationSnapshot) {
+                                 LivingEntityRenderState state, MmdRenderSnapshot animationSnapshot,
+                                 float seatOffsetY) {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

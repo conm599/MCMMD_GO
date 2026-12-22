@@ -53,6 +53,13 @@ public final class MmdSnapshotFactory {
                 (float) state.z,
                 (float) Math.toRadians(effectiveBodyRot),
                 context == MmdRenderSnapshot.Context.WORLD);
+        float ridingSeatAnchorY = Float.NaN;
+        if (entity.isPassenger() && entity.getVehicle() != null) {
+            double attachY = entity.getVehicleAttachmentPoint(entity.getVehicle()).y;
+            if (Double.isFinite(attachY)) {
+                ridingSeatAnchorY = (float) attachY;
+            }
+        }
         return new MmdRenderSnapshot(
                 entity.getUUID(),
                 key,
@@ -64,7 +71,8 @@ public final class MmdSnapshotFactory {
                 state.appearsGlowing(),
                 0,
                 Math.max(0.0D, state.distanceToCameraSq),
-                context);
+                context,
+                ridingSeatAnchorY);
     }
 
     static ModelKey.Usage usageFor(MmdRenderSnapshot.Context context) {

@@ -72,12 +72,20 @@ class AnimationResolverTest {
 
         assertEquals(new File(newDir, "walk.vmd"), resolver.resolveGlobal("walk", cfg, catalog));
         assertEquals(new File(newDir, "run.vmd"), resolver.resolveGlobal("sprint", cfg, catalog));
-        assertEquals(new File(newDir, "jump.vmd"), resolver.resolveGlobal("air", cfg, catalog));
+        assertNull(resolver.resolveGlobal("air", cfg, catalog));
+        assertTrue(AnimationResolver.isSlotExplicitlyDisabled("air", cfg));
         assertEquals(new File(newDir, "mine.vmd"), resolver.resolveGlobal("mine", cfg, catalog));
         assertEquals(new File(newDir, "hurt.vmd"), resolver.resolveGlobal("hurt", cfg, catalog));
         assertEquals(new File(oldDir, "idle.vmd"), resolver.resolveGlobal("idle", cfg, catalog));
-        assertNull(resolver.resolveGlobal("sitDown", cfg, catalog));
-        assertNull(resolver.resolveGlobal("standUp", cfg, catalog));
+        assertEquals(new File(newDir, "sit_down.vmd"), resolver.resolveGlobal("sitDown", cfg, catalog));
+        assertEquals(new File(newDir, "stand_up.vmd"), resolver.resolveGlobal("standUp", cfg, catalog));
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("mine").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("place").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("swingLeft").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("swim").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("sitDown").source());
+        assertEquals(AnimationSlotSource.NEW, cfg.ruleFor("standUp").source());
+        assertEquals(AnimationSlotSource.OLD, cfg.ruleFor("air").source());
     }
 
     @Test
@@ -158,6 +166,25 @@ class AnimationResolverTest {
 
         assertNull(resolver.resolveGlobal("hurt", hurtOffCfg, catalog));
         assertTrue(AnimationResolver.isSlotExplicitlyDisabled("hurt", hurtOffCfg));
+    }
+
+    @Test
+    void airDefaultsToOldAndSupportsSwitchingToNewInCustomMode() {
+        AnimationResolver resolver = new AnimationResolver();
+        AnimationSelectionConfig defaults = AnimationSelectionConfig.defaults();
+        assertEquals(AnimationSlotSource.OLD, defaults.ruleFor("air").source());
+        assertNull(resolver.resolveGlobal("air", defaults, catalog));
+
+        Map<String, AnimationSlotRule> rules = new LinkedHashMap<>(AnimationSelectionConfig.defaultSlotRules());
+        rules.put("air", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        AnimationSelectionConfig customNew = new AnimationSelectionConfig(
+                AnimationPackMode.CUSTOM, SprintVariant.RUN, true, List.of(), rules);
+        assertEquals(new File(newDir, "jump.vmd"), resolver.resolveGlobal("air", customNew, catalog));
+
+        rules.put("air", AnimationSlotRule.of(AnimationSlotSource.OLD));
+        AnimationSelectionConfig customOld = new AnimationSelectionConfig(
+                AnimationPackMode.CUSTOM, SprintVariant.RUN, true, List.of(), rules);
+        assertNull(resolver.resolveGlobal("air", customOld, catalog));
     }
 
     private static void touch(File dir, String name) throws Exception {

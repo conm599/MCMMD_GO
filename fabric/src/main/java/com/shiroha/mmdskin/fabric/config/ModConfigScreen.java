@@ -576,13 +576,36 @@ public final class ModConfigScreen {
                 .setSaveConsumer(value -> data.ragdollRandomPoseEnabled = value)
                 .build());
 
-        category.addEntry(entryBuilder
+        BooleanListEntry randomPhysicsEntry = entryBuilder
                 .startBooleanToggle(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics"),
                         data.ragdollRandomPhysicsEnabled)
                 .setDefaultValue(false)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics.tooltip"))
                 .setSaveConsumer(value -> data.ragdollRandomPhysicsEnabled = value)
+                .build();
+        category.addEntry(randomPhysicsEntry);
+
+        category.addEntry(entryBuilder
+                .startIntSlider(
+                        Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_min"),
+                        Math.round(Math.max(0.0F, Math.min(5.0F, data.ragdollRandomPhysicsMin)) * 20.0F), 0, 100)
+                .setDefaultValue(26)
+                .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_min.tooltip"))
+                .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
+                .setRequirement(Requirement.isTrue(randomPhysicsEntry))
+                .setSaveConsumer(value -> data.ragdollRandomPhysicsMin = value.intValue() / 20.0F)
+                .build());
+
+        category.addEntry(entryBuilder
+                .startIntSlider(
+                        Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_max"),
+                        Math.round(Math.max(0.0F, Math.min(5.0F, data.ragdollRandomPhysicsMax)) * 20.0F), 0, 100)
+                .setDefaultValue(75)
+                .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_max.tooltip"))
+                .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
+                .setRequirement(Requirement.isTrue(randomPhysicsEntry))
+                .setSaveConsumer(value -> data.ragdollRandomPhysicsMax = value.intValue() / 20.0F)
                 .build());
 
         category.addEntry(entryBuilder

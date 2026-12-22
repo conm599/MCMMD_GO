@@ -18,7 +18,24 @@ public record MmdRenderSnapshot(
         boolean glowing,
         int packedLight,
         double cameraDistanceSquared,
-        Context context) {
+        Context context,
+        float ridingSeatAnchorY) {
+
+    public MmdRenderSnapshot(
+            UUID entityId,
+            ModelKey modelKey,
+            MmdEntityPose pose,
+            MmdAnimationIntent animationIntent,
+            MmdModelMotion motion,
+            ModelTransform transform,
+            Visibility visibility,
+            boolean glowing,
+            int packedLight,
+            double cameraDistanceSquared,
+            Context context) {
+        this(entityId, modelKey, pose, animationIntent, motion, transform, visibility,
+                glowing, packedLight, cameraDistanceSquared, context, Float.NaN);
+    }
 
     public MmdRenderSnapshot {
         entityId = Objects.requireNonNull(entityId, "entityId");
@@ -40,17 +57,17 @@ public record MmdRenderSnapshot(
 
     public MmdRenderSnapshot withRenderTransform(ModelTransform renderTransform, int renderLight) {
         return new MmdRenderSnapshot(entityId, modelKey, pose, animationIntent, motion, renderTransform, visibility,
-                glowing, renderLight, cameraDistanceSquared, context);
+                glowing, renderLight, cameraDistanceSquared, context, ridingSeatAnchorY);
     }
 
     public MmdRenderSnapshot withContext(Context renderContext) {
         return new MmdRenderSnapshot(entityId, modelKey, pose, animationIntent, motion, transform, visibility,
-                glowing, packedLight, cameraDistanceSquared, renderContext);
+                glowing, packedLight, cameraDistanceSquared, renderContext, ridingSeatAnchorY);
     }
 
     public MmdRenderSnapshot withAnimationIntent(MmdAnimationIntent intent) {
         return new MmdRenderSnapshot(entityId, modelKey, pose, intent, motion, transform, visibility,
-                glowing, packedLight, cameraDistanceSquared, context);
+                glowing, packedLight, cameraDistanceSquared, context, ridingSeatAnchorY);
     }
 
     public MmdRenderSnapshot withPose(MmdEntityPose updatedPose) {
@@ -58,7 +75,7 @@ public record MmdRenderSnapshot(
             return this;
         }
         return new MmdRenderSnapshot(entityId, modelKey, updatedPose, animationIntent, motion, transform, visibility,
-                glowing, packedLight, cameraDistanceSquared, context);
+                glowing, packedLight, cameraDistanceSquared, context, ridingSeatAnchorY);
     }
 
     public enum Visibility {
