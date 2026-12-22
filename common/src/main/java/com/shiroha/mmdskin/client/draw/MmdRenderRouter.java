@@ -11,9 +11,11 @@ import com.shiroha.mmdskin.client.model.ModelKey;
 import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
+import com.shiroha.mmdskin.player.runtime.SleepPhysicsController;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.world.entity.Pose;
 import org.joml.Matrix4f;
 
 public final class MmdRenderRouter {
@@ -92,8 +94,19 @@ public final class MmdRenderRouter {
             // 按世界相机距离降频会让预览看起来一顿一顿的。
             boolean animationLod = !isInventory
                     && snapshot.context() == MmdRenderSnapshot.Context.WORLD;
+            boolean isRiding = !isInventory && Float.isFinite(snapshot.ridingSeatAnchorY());
+            model.setRidingMode(isRiding);
             runtime.frameUpdater().updateOnce(
                     runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod);
+            // 骑乘/坐下时在骨骼更新完成后，根据本帧臀部骨骼高度动态对齐载具坐点（不写死偏移，兼容高矮模型与任意缩放）
+            float seatOffsetY = 0.0F;
+            if (isRiding) {
+                seatOffsetY = model.computeRidingSeatOffsetY(snapshot.ridingSeatAnchorY());
+                if (seatOffsetY != 0.0F) {
+                    modelMatrix.translateLocal(0.0F, seatOffsetY, 0.0F);
+                    snapshot = snapshot.withRenderTransform(ModelTransform.from(modelMatrix), packedLight);
+                }
+            }
             PipelineVariant pipeline = choosePipeline(snapshot);
             MmdDrawRequest request = new MmdDrawRequest(
                     model, snapshot, pipeline,
@@ -111,8 +124,19 @@ public final class MmdRenderRouter {
             }
             queued = true;
             if (playerState != null && buffers != null) {
-                MmdHeldItemRenderer.render(playerState, model, poseStack, buffers,
-                        packedLight, snapshot.pose().bodyYaw());
+                if (seatOffsetY != 0.0F) {
+                    poseStack.pushPose();
+                    try {
+                        poseStack.translate(0.0F, seatOffsetY, 0.0F);
+                        MmdHeldItemRenderer.render(playerState, model, poseStack, buffers,
+                                packedLight, snapshot.pose().bodyYaw());
+                    } finally {
+                        poseStack.popPose();
+                    }
+                } else {
+                    MmdHeldItemRenderer.render(playerState, model, poseStack, buffers,
+                            packedLight, snapshot.pose().bodyYaw());
+                }
             }
             return Result.QUEUED;
         } finally {
@@ -158,6 +182,17 @@ public final class MmdRenderRouter {
             runtime.physicsBudget().record(model.modelInstanceId(), distanceSquared, isLocalPlayer);
         }
         boolean allowed = withinRange && (isLocalPlayer || runtime.physicsBudget().isAllowed(model.modelInstanceId()));
+        boolean sleeping = snapshot.pose().pose() == Pose.SLEEPING;
+        SleepPhysicsController.Decision sleepDecision = SleepPhysicsController.getInstance()
+                .update(snapshot.entityId(), sleeping, System.nanoTime());
+        if (sleepDecision == SleepPhysicsController.Decision.PAUSE_NOW
+                || sleepDecision == SleepPhysicsController.Decision.SUPPRESS) {
+            model.setPhysicsEnabled(false);
+            return;
+        }
+        if (sleepDecision == SleepPhysicsController.Decision.RESUME_NOW && allowed) {
+            model.resetPhysics();
+        }
         model.setPhysicsEnabled(allowed);
     }
 

@@ -39,6 +39,7 @@ public final class FirstPersonSession implements AutoCloseable {
     private boolean eyeBoneValid;
     private boolean headRotationValid;
     private float modelScale = 1.0F;
+    private float ridingSeatOffsetY;
     private Vec3 vrModelRootOffset = Vec3.ZERO;
     private boolean vrModelRootOffsetValid;
     private long lastPreparedFrameId = Long.MIN_VALUE;
@@ -158,9 +159,14 @@ public final class FirstPersonSession implements AutoCloseable {
     }
 
     public void captureUpdatedEyeAnchor(MmdModelInstance model, Player player, float partialTick) {
+        captureUpdatedEyeAnchor(model, player, partialTick, 0.0F);
+    }
+
+    public void captureUpdatedEyeAnchor(MmdModelInstance model, Player player, float partialTick, float seatOffsetY) {
         if (model == null || model.nativeHandle() != modelHandle) {
             return;
         }
+        ridingSeatOffsetY = Float.isFinite(seatOffsetY) ? seatOffsetY : 0.0F;
         modelPort.getEyeBonePosition(modelHandle, eyeBonePosition);
         eyeBoneValid = isNonZeroFinite(eyeBonePosition);
         modelPort.getHeadCameraPose(modelHandle, headCameraPose);
@@ -208,10 +214,10 @@ public final class FirstPersonSession implements AutoCloseable {
             float scale = 0.09F * modelScale;
             return new Vec3(
                     headCameraPose[0] * scale,
-                    headCameraPose[1] * scale,
+                    headCameraPose[1] * scale + ridingSeatOffsetY,
                     headCameraPose[2] * scale);
         }
-        return Vec3.ZERO;
+        return new Vec3(0.0D, ridingSeatOffsetY, 0.0D);
     }
 
     public long activeModelHandle() {
@@ -222,7 +228,7 @@ public final class FirstPersonSession implements AutoCloseable {
         float scale = 0.09F * modelScale;
         return new Vec3(
                 eyeBonePosition[0] * scale,
-                eyeBonePosition[1] * scale,
+                eyeBonePosition[1] * scale + ridingSeatOffsetY,
                 eyeBonePosition[2] * scale);
     }
 
@@ -356,6 +362,7 @@ public final class FirstPersonSession implements AutoCloseable {
         eyeBoneValid = false;
         java.util.Arrays.fill(headCameraPose, 0.0F);
         headRotationValid = false;
+        ridingSeatOffsetY = 0.0F;
     }
 
     private static boolean isValidHeadCameraPose(float[] pose) {

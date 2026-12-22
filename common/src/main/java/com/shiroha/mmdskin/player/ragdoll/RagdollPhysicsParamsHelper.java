@@ -7,7 +7,11 @@ import java.util.Random;
  */
 final class RagdollPhysicsParamsHelper {
     private static final int MAX_EXACT_FLOAT_SEED = 0x0080_0000;
-    private static final float DEFAULT_JOINT_STRENGTH = 1.40f;
+    static final float DEFAULT_RANDOM_PHYSICS_MIN = 1.30f;
+    static final float DEFAULT_RANDOM_PHYSICS_MAX = 3.75f;
+    private static final float MIN_ALLOWED_RANDOM_VALUE = 0.0f;
+    private static final float MAX_ALLOWED_RANDOM_VALUE = 5.0f;
+    private static final float MIN_EFFECTIVE_JOINT_STRENGTH = 0.05f;
 
     private RagdollPhysicsParamsHelper() {
     }
@@ -21,17 +25,25 @@ final class RagdollPhysicsParamsHelper {
     }
 
     /**
-     * 在安全范围内随机化单次死亡的布娃娃物理参数（直接原地写入 {@code params[6..11]}）：
+     * 使用默认区间（1.30 ~ 3.75）随机化单次死亡的布娃娃物理参数。
+     */
+    static void applyRandomPhysicsParams(float[] params, Random rng) {
+        applyRandomPhysicsParams(params, rng, DEFAULT_RANDOM_PHYSICS_MIN, DEFAULT_RANDOM_PHYSICS_MAX);
+    }
+
+    /**
+     * 在玩家指定区间内随机化单次死亡的布娃娃物理参数（直接原地写入 {@code params[6..11]}）：
      * <ul>
      *   <li>[6] 摩擦：0.50 ~ 0.90（引擎默认 0.70）</li>
      *   <li>[7] 恢复/弹性：0.01 ~ 0.10（引擎默认 0.04）</li>
      *   <li>[8] 线性阻尼：0.12 ~ 0.34（引擎默认 0.22）</li>
      *   <li>[9] 角阻尼：0.38 ~ 0.72（引擎默认 0.55）</li>
      *   <li>[10] 重力 Y：基准值 × 0.90 ~ 1.12</li>
-     *   <li>[11] 关节强度：基准值 × 0.75 ~ 1.30，钳制在 [0.30, 4.00]</li>
+     *   <li>[11] 关节强度：在 {@code [minStrength, maxStrength]}（钳制到 [0.00, 5.00]，反序自动交换）内均匀抽取，
+     *       实际下限保底 0.05 避免 0.0 被原生侧当成“未指定”回退到 1.40</li>
      * </ul>
      */
-    static void applyRandomPhysicsParams(float[] params, Random rng) {
+    static void applyRandomPhysicsParams(float[] params, Random rng, float minStrength, float maxStrength) {
         if (params == null || params.length < 12 || rng == null) {
             return;
         }
@@ -42,11 +54,19 @@ final class RagdollPhysicsParamsHelper {
         if (Float.isFinite(params[10]) && params[10] != 0.0f) {
             params[10] *= randomRange(rng, 0.90f, 1.12f);
         }
-        float baseStrength = Float.isFinite(params[11]) && params[11] > 0.0f
-                ? params[11]
-                : DEFAULT_JOINT_STRENGTH;
-        float randomizedStrength = baseStrength * randomRange(rng, 0.75f, 1.30f);
-        params[11] = Math.max(0.30f, Math.min(4.00f, randomizedStrength));
+        float safeMin = Float.isFinite(minStrength)
+                ? Math.max(MIN_ALLOWED_RANDOM_VALUE, Math.min(MAX_ALLOWED_RANDOM_VALUE, minStrength))
+                : DEFAULT_RANDOM_PHYSICS_MIN;
+        float safeMax = Float.isFinite(maxStrength)
+                ? Math.max(MIN_ALLOWED_RANDOM_VALUE, Math.min(MAX_ALLOWED_RANDOM_VALUE, maxStrength))
+                : DEFAULT_RANDOM_PHYSICS_MAX;
+        if (safeMin > safeMax) {
+            float tmp = safeMin;
+            safeMin = safeMax;
+            safeMax = tmp;
+        }
+        float drawn = (safeMax - safeMin) <= 1e-6f ? safeMin : randomRange(rng, safeMin, safeMax);
+        params[11] = Math.max(MIN_EFFECTIVE_JOINT_STRENGTH, drawn);
     }
 
     /**

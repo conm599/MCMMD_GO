@@ -384,12 +384,16 @@ public final class AnimationSelectionScreen extends Screen {
                 g.text(this.font, trimToWidth(currentInfo, Math.max(60, w - 220)), x + 8, y + 16,
                         rule.source() == AnimationSlotSource.DISABLED ? 0xFFD98A8A : TranslucentTrayChrome.SUBTITLE_TEXT);
 
-                // 右侧四个明确状态按钮：新 / 旧 / 自定义 / 禁用
+                // 右侧状态按钮：仅对存在内置新动作的槽位显示「新」，其余槽位左侧留空以保持列对齐
                 AnimationSlotSource[] sources = AnimationSlotSource.values();
                 int bx = x + w - 188;
                 for (AnimationSlotSource src : sources) {
-                    boolean active = rule.source() == src;
                     int bw = src == AnimationSlotSource.CUSTOM ? 50 : 42;
+                    if (src == AnimationSlotSource.NEW && !row.slot.hasBuiltinNew()) {
+                        bx += bw + 4;
+                        continue;
+                    }
+                    boolean active = rule.source() == src;
                     drawMiniPill(g, bx, y + 5, bw, 18,
                             Component.translatable(src.translationKey()).getString(),
                             active, isHovered(mouseX, mouseY, bx, y + 5, bw, 18),
@@ -491,6 +495,10 @@ public final class AnimationSelectionScreen extends Screen {
                     int bx = x + w - 188;
                     for (AnimationSlotSource src : sources) {
                         int bw = src == AnimationSlotSource.CUSTOM ? 50 : 42;
+                        if (src == AnimationSlotSource.NEW && !row.slot.hasBuiltinNew()) {
+                            bx += bw + 4;
+                            continue;
+                        }
                         if (isHovered(mx, my, bx, y + 5, bw, 18)) {
                             AnimationSlotSource previousSource = state.ruleFor(row.slot.slotKey()).source();
                             state.setSlotSource(row.slot.slotKey(), src);

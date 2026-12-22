@@ -125,11 +125,23 @@ class ConfigDataTest {
         assertEquals(1.40f, defaults.ragdollJointStrength);
         assertFalse(defaults.ragdollRandomPoseEnabled);
         assertFalse(defaults.ragdollRandomPhysicsEnabled);
+        assertEquals(1.30f, defaults.ragdollRandomPhysicsMin);
+        assertEquals(3.75f, defaults.ragdollRandomPhysicsMax);
         assertFalse(defaults.ragdollCloseEyesOnDeath);
 
         defaults.ragdollJointStrength = Float.NaN;
+        defaults.ragdollRandomPhysicsMin = Float.NaN;
+        defaults.ragdollRandomPhysicsMax = 9.0f;
         invokeNormalize(defaults);
         assertEquals(1.40f, defaults.ragdollJointStrength);
+        assertEquals(1.30f, defaults.ragdollRandomPhysicsMin);
+        assertEquals(5.0f, defaults.ragdollRandomPhysicsMax);
+
+        defaults.ragdollRandomPhysicsMin = 4.2f;
+        defaults.ragdollRandomPhysicsMax = 0.8f;
+        invokeNormalize(defaults);
+        assertEquals(0.8f, defaults.ragdollRandomPhysicsMin);
+        assertEquals(4.2f, defaults.ragdollRandomPhysicsMax);
 
         defaults.ragdollJointStrength = 99.0f;
         invokeNormalize(defaults);
@@ -141,12 +153,16 @@ class ConfigDataTest {
 
         defaults.ragdollJointStrength = 1.65f;
         defaults.ragdollRandomPhysicsEnabled = true;
+        defaults.ragdollRandomPhysicsMin = 0.5f;
+        defaults.ragdollRandomPhysicsMax = 4.5f;
         defaults.ragdollCloseEyesOnDeath = true;
         defaults.save(tempDir);
 
         ConfigData loaded = ConfigData.load(tempDir);
         assertEquals(1.65f, loaded.ragdollJointStrength);
         assertTrue(loaded.ragdollRandomPhysicsEnabled);
+        assertEquals(0.5f, loaded.ragdollRandomPhysicsMin);
+        assertEquals(4.5f, loaded.ragdollRandomPhysicsMax);
         assertTrue(loaded.ragdollCloseEyesOnDeath);
     }
 

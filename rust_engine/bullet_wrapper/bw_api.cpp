@@ -108,6 +108,28 @@ struct MMDCollisionFilter : public btOverlapFilterCallback {
         const int raw1 = obj1->getUserIndex();
         const int idx0 = (raw0 >= 0) ? raw0 : 0;
         const int idx1 = (raw1 >= 0) ? raw1 : 0;
+
+        // 必须先处理共享布娃娃：其低 16 位存放自增 slot（1..=65534），
+        // 若先检查代理胶囊位（0x10/0x20/0x40），第 16~127 次死亡起会把尸体误判为 MMD 代理胶囊，
+        // 从而过滤掉与地面、基岩、活体实体以及其他尸体的全部碰撞。
+        const bool r0 = (idx0 & BW_TAG_RAGDOLL_SHARED) != 0;
+        const bool r1 = (idx1 & BW_TAG_RAGDOLL_SHARED) != 0;
+        if (r0 || r1) {
+            const bool groupMatch = (proxy0->m_collisionFilterGroup & proxy1->m_collisionFilterMask) != 0
+                && (proxy1->m_collisionFilterGroup & proxy0->m_collisionFilterMask) != 0;
+            if (!groupMatch) return false;
+            if (r0 && r1) {
+                const int slot0 = idx0 & 0xFFFF;
+                const int slot1 = idx1 & 0xFFFF;
+                if (slot0 == slot1) {
+                    // 同一具尸体内部：仅允许双腿之间碰撞，避免其余段间接触力顶开 6DOF 关节
+                    return ((idx0 & BW_TAG_RAGDOLL_LEG) != 0) && ((idx1 & BW_TAG_RAGDOLL_LEG) != 0);
+                }
+                return true;
+            }
+            return true;
+        }
+
         const int proxy0_bits = idx0 & (BW_TAG_PROXY_HEAD | BW_TAG_PROXY_LEG | BW_TAG_PROXY_TORSO);
         const int proxy1_bits = idx1 & (BW_TAG_PROXY_HEAD | BW_TAG_PROXY_LEG | BW_TAG_PROXY_TORSO);
 
@@ -130,24 +152,6 @@ struct MMDCollisionFilter : public btOverlapFilterCallback {
                 return cloth_leg_collision && (other_tag & BW_TAG_CLOTH) != 0;
             }
             return false;
-        }
-
-        const bool r0 = (idx0 & BW_TAG_RAGDOLL_SHARED) != 0;
-        const bool r1 = (idx1 & BW_TAG_RAGDOLL_SHARED) != 0;
-        if (r0 || r1) {
-            const bool groupMatch = (proxy0->m_collisionFilterGroup & proxy1->m_collisionFilterMask) != 0
-                && (proxy1->m_collisionFilterGroup & proxy0->m_collisionFilterMask) != 0;
-            if (!groupMatch) return false;
-            if (r0 && r1) {
-                const int slot0 = idx0 & 0xFFFF;
-                const int slot1 = idx1 & 0xFFFF;
-                if (slot0 == slot1) {
-                    // 同一具尸体内部：仅允许双腿之间碰撞，避免其余段间接触力顶开 6DOF 关节
-                    return ((idx0 & BW_TAG_RAGDOLL_LEG) != 0) && ((idx1 & BW_TAG_RAGDOLL_LEG) != 0);
-                }
-                return true;
-            }
-            return true;
         }
 
         bool collides = (proxy0->m_collisionFilterGroup & proxy1->m_collisionFilterMask) != 0;
@@ -259,7 +263,10 @@ void bw_world_set_collision_flags(
     for (int i = 0; i < w->world->getNumCollisionObjects(); ++i) {
         btCollisionObject* obj = w->world->getCollisionObjectArray()[i];
         if (!obj) continue;
-        const bool is_proxy = (obj->getUserIndex() & (BW_TAG_PROXY_HEAD | BW_TAG_PROXY_LEG | BW_TAG_PROXY_TORSO)) != 0;
+        const int idx = obj->getUserIndex();
+        const bool is_proxy = idx >= 0
+            && (idx & BW_TAG_RAGDOLL_SHARED) == 0
+            && (idx & (BW_TAG_PROXY_HEAD | BW_TAG_PROXY_LEG | BW_TAG_PROXY_TORSO)) != 0;
         if (kinematic_changed || is_proxy) {
             if (obj->getBroadphaseHandle()) {
                 pair_cache->cleanProxyFromPairs(obj->getBroadphaseHandle(), dispatcher);

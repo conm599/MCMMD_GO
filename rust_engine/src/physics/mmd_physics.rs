@@ -116,6 +116,10 @@ pub struct MMDPhysics {
     last_global_collision_enabled: bool,
     last_cloth_leg_collision_enabled: bool,
     joints_enabled: bool,
+    /// Java 侧实时传入的骑乘状态（entity.isPassenger()）
+    riding_mode: bool,
+    /// 当前是否已将 BW_TAG_PROXY_LEG 代理胶囊挂入 Bullet 世界（仅骑乘且双腿坐平时为 true）
+    riding_proxy_active: bool,
 }
 
 impl MMDPhysics {
@@ -187,6 +191,8 @@ impl MMDPhysics {
             last_global_collision_enabled: config.global_collision_enabled,
             last_cloth_leg_collision_enabled: config.cloth_leg_collision_enabled,
             joints_enabled: config.joints_enabled,
+            riding_mode: false,
+            riding_proxy_active: false,
         })
     }
 
@@ -546,8 +552,69 @@ impl MMDPhysics {
 
     fn sync_proxy_colliders(&self, bone_transforms: &[Mat4]) {
         for proxy in &self.proxy_colliders {
+            if proxy._tag == BW_TAG_PROXY_LEG && !self.riding_proxy_active {
+                continue;
+            }
             if let Some(mat) = compute_proxy_transform(proxy.segment, bone_transforms) {
                 proxy.body.set_transform(mat);
+            }
+        }
+    }
+
+    pub fn set_riding_mode(&mut self, riding: bool) {
+        self.riding_mode = riding;
+    }
+
+    fn count_seated_legs(&self, bone_transforms: &[Mat4]) -> usize {
+        let mut seated = 0usize;
+        for chain in self.leg_chains.iter().flatten() {
+            let (Some(hip_mat), Some(knee_mat)) =
+                (bone_transforms.get(chain.0), bone_transforms.get(chain.1))
+            else {
+                continue;
+            };
+            if !hip_mat.is_finite() || !knee_mat.is_finite() {
+                continue;
+            }
+            let thigh_vec = knee_mat.w_axis.truncate() - hip_mat.w_axis.truncate();
+            let thigh_len = thigh_vec.length();
+            if thigh_len > 1e-4 && thigh_vec.y / thigh_len > -0.60 {
+                seated += 1;
+            }
+        }
+        seated
+    }
+
+    fn sync_riding_proxy_mode(&mut self, bone_transforms: &[Mat4], config: &PhysicsConfig) {
+        let want_proxy_leg = self.riding_mode
+            && config.cloth_leg_collision_enabled
+            && self.count_seated_legs(bone_transforms) >= 2;
+        if want_proxy_leg == self.riding_proxy_active {
+            return;
+        }
+        if want_proxy_leg {
+            for proxy in &self.proxy_colliders {
+                if proxy._tag == BW_TAG_PROXY_LEG {
+                    if let Some(mat) = compute_proxy_transform(proxy.segment, bone_transforms) {
+                        proxy.body.set_transform(mat);
+                    }
+                    self.world.add_rigid_body(&proxy.body, 1, -1);
+                }
+            }
+        } else {
+            for proxy in &self.proxy_colliders {
+                if proxy._tag == BW_TAG_PROXY_LEG {
+                    self.world.remove_rigid_body(&proxy.body);
+                }
+            }
+        }
+        self.riding_proxy_active = want_proxy_leg;
+        self.idle_settled_seconds = 0.0;
+        for rb_data in &self.rigid_bodies {
+            if rb_data.physics_mode != PhysicsMode::FollowBone {
+                if let Some(ref body) = rb_data.bullet_body {
+                    body.force_activation_state(super::bullet_ffi::DISABLE_DEACTIVATION);
+                }
             }
         }
     }
@@ -701,6 +768,7 @@ impl MMDPhysics {
             self.idle_settled_seconds = 0.0;
         }
         self.sync_collision_filter_if_needed(config);
+        self.sync_riding_proxy_mode(bone_transforms, config);
 
         let substeps = compute_substeps_with_hysteresis(dt, safe_fps, safe_max_substeps);
         let sub_dt = dt / (substeps as f32);
@@ -994,6 +1062,9 @@ impl MMDPhysics {
         self.prev_bone_transforms.clear();
         self.prev_bone_transforms.extend_from_slice(bone_transforms);
         for proxy in &self.proxy_colliders {
+            if proxy._tag == BW_TAG_PROXY_LEG && !self.riding_proxy_active {
+                continue;
+            }
             if let Some(mat) = compute_proxy_transform(proxy.segment, bone_transforms) {
                 proxy.body.set_transform(mat);
                 proxy.body.set_linear_velocity(0.0, 0.0, 0.0);
@@ -1177,12 +1248,9 @@ impl MMDPhysics {
         }
     }
 
-    /// 衣物/裙摆防腿穿模：在 Bullet 步进后做拓扑序铰链防穿模投影
-    ///
-    /// - 覆盖 大腿 + 小腿 + 脚掌（含无脚趾骨模型前推算）共 6 条胶囊；
-    /// - 使用静止态间隙标定，静止穿裙绝不膨胀成气球；
-    /// - 对裙片中缝受腿撞击时按骨盆外向引导推出（防止把相邻裙片向两侧掰开漏出膝盖）；
-    /// - 对 `Physics` 与 `PhysicsWithBone` 统一绕父骨骼枢轴 `pivot` 圆弧摆动，不撕扯关节。
+    /// 衣物/裙摆防腿穿模：
+    /// - 骑乘且双腿坐平（`riding_proxy_active == true`）时由 Bullet 原生 `BW_TAG_PROXY_LEG` 联合求解，这里直接跳过避免硬瞬移拉锯抖动；
+    /// - 非骑乘状态完整保留原版拓扑序铰链防穿模投影（覆盖大腿+小腿+脚掌共 6 条胶囊，含外向引导与非弹性消速）。
     fn resolve_leg_cloth_collisions(
         &mut self,
         bone_transforms: &[Mat4],
@@ -1190,7 +1258,7 @@ impl MMDPhysics {
         config: &PhysicsConfig,
     ) {
         self.last_collision_pushed = false;
-        if !config.cloth_leg_collision_enabled {
+        if !config.cloth_leg_collision_enabled || self.riding_proxy_active {
             return;
         }
 
@@ -1794,7 +1862,7 @@ impl MMDPhysics {
             }
         }
 
-        // 2. 头部代理胶囊（腿脚段交由拓扑枢纽铰链防穿模处理，避免圆柱把相邻裙片向两侧掰开漏出膝盖）
+        // 2. 头部代理胶囊
         if let Some(head_idx) = self.torso_bone_indices[4] {
             if let Some(h_lh) = rest_bone_lh(head_idx) {
                 let up_len = 1.25 * body_scale;
@@ -1809,6 +1877,45 @@ impl MMDPhysics {
                     },
                     BW_TAG_PROXY_HEAD,
                 ));
+            }
+        }
+
+        // 3. 腿部（大腿+小腿）Bullet 原生运动学代理胶囊：与 6DOF 关节在同一个求解器内联合收敛，
+        // 彻底避免帧末 set_transform 硬瞬移扯开线性约束导致的坐姿锯齿震荡。
+        for chain in self.leg_chains.iter().flatten() {
+            if let (Some(hip_lh), Some(knee_lh)) = (rest_bone_lh(chain.0), rest_bone_lh(chain.1)) {
+                let thigh_len = (knee_lh - hip_lh).length();
+                if thigh_len >= 0.2 {
+                    let leg_scale = (thigh_len / 4.2).clamp(0.4, 2.0);
+                    specs.push((
+                        hip_lh,
+                        knee_lh,
+                        0.72 * leg_scale,
+                        leg_scale,
+                        ProxySegment::BoneToBone {
+                            bone_a: chain.0,
+                            bone_b: chain.1,
+                        },
+                        BW_TAG_PROXY_LEG,
+                    ));
+                    if let Some(ankle_idx) = chain.2 {
+                        if let Some(ankle_lh) = rest_bone_lh(ankle_idx) {
+                            if (ankle_lh - knee_lh).length_squared() > 0.04 {
+                                specs.push((
+                                    knee_lh,
+                                    ankle_lh,
+                                    0.60 * leg_scale,
+                                    leg_scale,
+                                    ProxySegment::BoneToBone {
+                                        bone_a: chain.1,
+                                        bone_b: ankle_idx,
+                                    },
+                                    BW_TAG_PROXY_LEG,
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1828,7 +1935,7 @@ impl MMDPhysics {
                 mass: 0.0,
                 linear_damping: 0.0,
                 angular_damping: 0.0,
-                friction: 0.08,
+                friction: if tag == BW_TAG_PROXY_LEG { 0.0 } else { 0.08 },
                 restitution: 0.0,
                 additional_damping: false,
                 is_kinematic: true,
@@ -1840,7 +1947,10 @@ impl MMDPhysics {
                 continue;
             };
             body.set_user_index(tag);
-            self.world.add_rigid_body(&body, 1, -1);
+            // 腿部代理胶囊仅在骑乘且双腿坐平时动态挂入 Bullet 世界，非骑乘状态不参与任何碰撞计算
+            if tag != BW_TAG_PROXY_LEG {
+                self.world.add_rigid_body(&body, 1, -1);
+            }
             self.proxy_colliders.push(ProxyCollider {
                 body,
                 _shape: shape,
@@ -1932,7 +2042,9 @@ impl Drop for MMDPhysics {
             }
         }
         for proxy in &self.proxy_colliders {
-            self.world.remove_rigid_body(&proxy.body);
+            if proxy._tag != BW_TAG_PROXY_LEG || self.riding_proxy_active {
+                self.world.remove_rigid_body(&proxy.body);
+            }
         }
         // 之后 Rust 自动 drop 各字段（约束/刚体/代理/世界），此时世界已为空，安全释放
 
@@ -2355,8 +2467,9 @@ mod tests {
         physics.build_physics(&rbs, &joints, &bone_transforms);
         physics.init_proxy_colliders(&bones, &bone_transforms);
         physics.initialize(&bone_transforms);
-        // 1 torso + 1 head inside Bullet (腿脚走拓扑铰链防穿模，不劈开裙片)
-        assert_eq!(physics.proxy_colliders.len(), 2);
+        // 1 torso + 1 head + 1 thigh + 1 shin 预建在 proxy_colliders（腿部仅骑乘且双腿坐平时动态挂入 Bullet 世界）
+        assert_eq!(physics.proxy_colliders.len(), 4);
+        assert!(!physics.riding_proxy_active);
 
         // 让左大腿连续平滑地向前抬起 45° 顶起裙摆前片，验证枢轴铰链防腿穿模能把裙片自然顶向前方
         let hip_pos = Vec3::new(1.0, 9.5, 0.0);
@@ -2899,6 +3012,67 @@ mod tests {
             max_frame_jitter < 0.005,
             "120 FPS 下静止后裙摆帧间位移抖动应收敛到极小值，实测={max_frame_jitter}"
         );
+
+        crate::physics::config::set_config(saved_cfg);
+    }
+
+    #[test]
+    fn riding_mode_toggles_proxy_leg_colliders_cleanly() {
+        let _guard = TEST_CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved_cfg = crate::physics::config::get_config();
+        let mut cfg = saved_cfg.clone();
+        cfg.enabled = true;
+        cfg.cloth_leg_collision_enabled = true;
+        cfg.global_collision_enabled = true;
+        cfg.idle_stabilize_enabled = true;
+        crate::physics::config::set_config(cfg.clone());
+
+        let mut bm = BoneManager::new();
+        let specs = [
+            ("下半身", -1, Vec3::new(0.0, 10.0, 0.0)),
+            ("左足", 0, Vec3::new(0.8, 9.5, 0.0)),
+            ("左ひざ", 1, Vec3::new(0.8, 5.2, 0.0)),
+            ("右足", 0, Vec3::new(-0.8, 9.5, 0.0)),
+            ("右ひざ", 3, Vec3::new(-0.8, 5.2, 0.0)),
+        ];
+        let mut bt = Vec::with_capacity(specs.len());
+        for (name, p_idx, pos) in specs {
+            let mut b = BoneLink::new(name.to_string());
+            b.parent_index = p_idx;
+            b.initial_position = pos;
+            bm.add_link(b);
+            bt.push(Mat4::from_translation(pos));
+        }
+        bm.build_hierarchy();
+        bm.update_transforms(false);
+
+        let mut ph = MMDPhysics::new().expect("create riding gate physics");
+        ph.init_proxy_colliders(&bm, &bt);
+        assert_eq!(ph.proxy_colliders.len(), 2); // 1 左大腿 + 1 右大腿（无 torso/head）
+        assert!(!ph.riding_proxy_active);
+
+        // 1. 站姿 + 骑乘标记为 true：大腿未抬平，仍不启用代理胶囊
+        ph.set_riding_mode(true);
+        ph.step_physics_with_bones(&bt, &bm, 1.0 / 60.0, Mat4::IDENTITY, &cfg);
+        assert!(!ph.riding_proxy_active);
+
+        // 2. 双腿抬平 + 骑乘标记为 true：挂入腿部代理胶囊
+        let mut sit_bt = bt.clone();
+        sit_bt[2] = Mat4::from_translation(Vec3::new(0.8, 9.3, 4.3));
+        sit_bt[4] = Mat4::from_translation(Vec3::new(-0.8, 9.3, 4.3));
+        ph.step_physics_with_bones(&sit_bt, &bm, 1.0 / 60.0, Mat4::IDENTITY, &cfg);
+        assert!(ph.riding_proxy_active);
+
+        // 3. 即使双腿仍水平，只要退出骑乘标记（下船）立刻移除腿部代理胶囊
+        ph.set_riding_mode(false);
+        ph.step_physics_with_bones(&sit_bt, &bm, 1.0 / 60.0, Mat4::IDENTITY, &cfg);
+        assert!(!ph.riding_proxy_active);
+
+        // 4. 再次开启骑乘后直接 drop，验证释放无双删/泄漏
+        ph.set_riding_mode(true);
+        ph.step_physics_with_bones(&sit_bt, &bm, 1.0 / 60.0, Mat4::IDENTITY, &cfg);
+        assert!(ph.riding_proxy_active);
+        drop(ph);
 
         crate::physics::config::set_config(saved_cfg);
     }
