@@ -316,7 +316,7 @@ public final class ConfigManager {
     }
 
     public static float getRagdollRandomPhysicsMax() {
-        return provider != null ? provider.getRagdollRandomPhysicsMax() : 3.75f;
+        return provider != null ? provider.getRagdollRandomPhysicsMax() : 2.20f;
     }
 
     public static boolean isRagdollCloseEyesOnDeath() {

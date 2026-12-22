@@ -126,7 +126,7 @@ class ConfigDataTest {
         assertFalse(defaults.ragdollRandomPoseEnabled);
         assertFalse(defaults.ragdollRandomPhysicsEnabled);
         assertEquals(1.30f, defaults.ragdollRandomPhysicsMin);
-        assertEquals(3.75f, defaults.ragdollRandomPhysicsMax);
+        assertEquals(2.20f, defaults.ragdollRandomPhysicsMax);
         assertFalse(defaults.ragdollCloseEyesOnDeath);
 
         defaults.ragdollJointStrength = Float.NaN;
