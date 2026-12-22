@@ -117,8 +117,8 @@ public class ConfigData {
     public boolean ragdollRandomPhysicsEnabled = false;
     /** 死亡物理随机最小值（默认 1.30，范围 0.00 ~ 5.00）。 */
     public float ragdollRandomPhysicsMin = 1.30f;
-    /** 死亡物理随机最大值（默认 3.75，范围 0.00 ~ 5.00）。 */
-    public float ragdollRandomPhysicsMax = 3.75f;
+    /** 死亡物理随机最大值（默认 2.20，范围 0.00 ~ 5.00）。 */
+    public float ragdollRandomPhysicsMax = 2.20f;
     /** 死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
     public boolean ragdollCloseEyesOnDeath = false;
     /** 尸体静止后提前自动冻结物理，并启用布娃娃后的动画降频 LOD（默认关闭：省性能但可能影响细节表现）。 */
@@ -267,7 +267,7 @@ public class ConfigData {
                 : 1.30f;
         ragdollRandomPhysicsMax = Float.isFinite(ragdollRandomPhysicsMax)
                 ? clamp(ragdollRandomPhysicsMax, 0.0f, 5.0f)
-                : 3.75f;
+                : 2.20f;
         if (ragdollRandomPhysicsMin > ragdollRandomPhysicsMax) {
             float tmp = ragdollRandomPhysicsMin;
             ragdollRandomPhysicsMin = ragdollRandomPhysicsMax;
