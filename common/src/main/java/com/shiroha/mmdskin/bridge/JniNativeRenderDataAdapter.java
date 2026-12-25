@@ -14,6 +14,7 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
             ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(MESH_DESCRIPTOR_BYTES).order(ByteOrder.LITTLE_ENDIAN));
     private static final ThreadLocal<ByteBuffer> TEXTURE_DESCRIPTOR_BUF =
             ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(TEXTURE_DESCRIPTOR_BYTES).order(ByteOrder.LITTLE_ENDIAN));
+    private static volatile boolean irisQuadsUnavailable;
 
     @Override
     public MeshDescription describeMesh(long modelHandle) {
@@ -72,6 +73,34 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
     public int copyBonePaletteMatrices(long modelHandle, ByteBuffer target) {
         requireDirect(target);
         return requireSuccess("copyBonePaletteMatrices", NativeBindings.copyBonePaletteMatrices(modelHandle, target));
+    }
+
+    @Override
+    public int copyIrisQuads(
+            long modelHandle,
+            int firstIndex,
+            int indexCount,
+            int packedLight,
+            int overlay,
+            int packedMatColor,
+            float alpha,
+            float minAreaSq,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer target) {
+        if (irisQuadsUnavailable || modelHandle <= 0L) {
+            return -1;
+        }
+        requireDirect(target);
+        try {
+            int written = NativeBindings.copyIrisQuads(
+                    modelHandle, firstIndex, indexCount, packedLight, overlay,
+                    packedMatColor, alpha, minAreaSq, vertexStride, dstQuadOffset, target);
+            return written >= 0 ? written : -1;
+        } catch (UnsatisfiedLinkError error) {
+            irisQuadsUnavailable = true;
+            return -1;
+        }
     }
 
     @Override

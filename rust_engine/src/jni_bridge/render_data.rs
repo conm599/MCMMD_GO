@@ -5,6 +5,7 @@ use crate::model::{
     MAX_PALETTE_BONES,
 };
 use crate::texture::Texture;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 use super::{BridgeError, BridgeResult};
@@ -268,6 +269,254 @@ pub fn copy_gpu_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> Brid
     }
 
     Ok(byte_count)
+}
+
+/// 将 CPU 蒙皮后的 MMD 三角形并行展开为 Iris 实体管线所需的退化四边形（支持 36B / 56B+）。
+/// 返回实际写入的四边形数量（微面剔除启用时可能小于 `index_count / 3`）。
+#[allow(clippy::too_many_arguments)]
+pub fn copy_iris_quads(
+    model: &MmdModel,
+    first_index: usize,
+    index_count: usize,
+    packed_light: i32,
+    overlay: i32,
+    packed_mat_color: i32,
+    alpha: f32,
+    min_area_sq: f32,
+    vertex_stride: usize,
+    dst_quad_offset: usize,
+    destination: &mut [u8],
+) -> BridgeResult<usize> {
+    if vertex_stride < 36 || !alpha.is_finite() {
+        return Err(BridgeError::InvalidData("invalid iris quad parameters".to_owned()));
+    }
+    let tri_count = index_count / 3;
+    if tri_count == 0 {
+        return Ok(0);
+    }
+    let indices = match model.cpu_head_filter() {
+        Some(filter) => filter.indices.as_slice(),
+        None => model.indices.as_slice(),
+    };
+    let end_index = first_index
+        .checked_add(tri_count * 3)
+        .ok_or(BridgeError::SizeOverflow)?;
+    if end_index > indices.len() {
+        return Err(BridgeError::InvalidData("iris quad index range out of bounds".to_owned()));
+    }
+    let quad_bytes = checked_size(4, vertex_stride)?;
+    let start_byte = checked_size(dst_quad_offset, quad_bytes)?;
+    if start_byte > destination.len() {
+        return Err(BridgeError::BufferTooSmall {
+            required: start_byte,
+            actual: destination.len(),
+        });
+    }
+    let available = &mut destination[start_byte..];
+    let max_vertex = model.vertices.len();
+    let mat_r = (packed_mat_color & 0xFF) as f32 / 255.0;
+    let mat_g = ((packed_mat_color >> 8) & 0xFF) as f32 / 255.0;
+    let mat_b = ((packed_mat_color >> 16) & 0xFF) as f32 / 255.0;
+    let a_clamped = alpha.clamp(0.0, 1.0);
+    let r_u8 = (mat_r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g_u8 = (mat_g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b_u8 = (mat_b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a_u8 = (a_clamped * 255.0).round() as u8;
+    let block_light = (packed_light & 0xFFFF) as u16;
+    let sky_light = ((packed_light as u32 >> 16) & 0xFFFF) as u16;
+    let write_iris_ext = vertex_stride >= 56;
+    let use_cull = min_area_sq.is_finite() && min_area_sq > 0.0;
+
+    let base_vertices = model.vertices.as_slice();
+    let update_positions = model.update_positions.as_slice();
+    let update_normals = model.update_normals.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+
+    let read_pos = |vi: usize| -> glam::Vec3 {
+        update_positions
+            .get(vi)
+            .copied()
+            .unwrap_or(base_vertices[vi].position)
+    };
+    let read_norm = |vi: usize| -> glam::Vec3 {
+        update_normals
+            .get(vi)
+            .copied()
+            .unwrap_or(base_vertices[vi].normal)
+    };
+    let read_uv = |vi: usize| -> glam::Vec2 {
+        update_uvs
+            .get(vi)
+            .copied()
+            .unwrap_or(base_vertices[vi].uv)
+    };
+
+    let encode_quad = |out_quad: &mut [u8], i0: usize, i1: usize, i2: usize| {
+        let p0 = read_pos(i0);
+        let p1 = read_pos(i1);
+        let p2 = read_pos(i2);
+        let uv0 = read_uv(i0);
+        let uv1 = read_uv(i1);
+        let uv2 = read_uv(i2);
+        let n0 = read_norm(i0);
+        let n1 = read_norm(i1);
+        let n2 = read_norm(i2);
+
+        let (mid_u, mid_v, tan_x, tan_y, tan_z) = if write_iris_ext {
+            let mu = (uv0.x + uv1.x + uv2.x) * (1.0 / 3.0);
+            let mv = (uv0.y + uv1.y + uv2.y) * (1.0 / 3.0);
+            let e1 = p1 - p0;
+            let e2 = p2 - p0;
+            let du1 = uv1.x - uv0.x;
+            let dv1 = uv1.y - uv0.y;
+            let du2 = uv2.x - uv0.x;
+            let dv2 = uv2.y - uv0.y;
+            let det = du1 * dv2 - du2 * dv1;
+            let mut tx_b: i8 = 127;
+            let mut ty_b: i8 = 0;
+            let mut tz_b: i8 = 0;
+            if det.abs() > 1e-8 {
+                let inv_det = 1.0 / det;
+                let tx = (dv2 * e1.x - dv1 * e2.x) * inv_det;
+                let ty = (dv2 * e1.y - dv1 * e2.y) * inv_det;
+                let tz = (dv2 * e1.z - dv1 * e2.z) * inv_det;
+                let t_len_sq = tx * tx + ty * ty + tz * tz;
+                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+                    let inv_len = 1.0 / t_len_sq.sqrt();
+                    tx_b = quantize_normal(tx * inv_len);
+                    ty_b = quantize_normal(ty * inv_len);
+                    tz_b = quantize_normal(tz * inv_len);
+                }
+            } else {
+                let qnx = quantize_normal(n0.x) as f32 / 127.0;
+                let qny = quantize_normal(n0.y) as f32 / 127.0;
+                let qnz = quantize_normal(n0.z) as f32 / 127.0;
+                let (ax, ay) = if qnx.abs() < 0.9 { (1.0, 0.0) } else { (0.0, 1.0) };
+                let tx = ay * qnz;
+                let ty = -ax * qnz;
+                let tz = ax * qny - ay * qnx;
+                let t_len_sq = tx * tx + ty * ty + tz * tz;
+                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+                    let inv_len = 1.0 / t_len_sq.sqrt();
+                    tx_b = quantize_normal(tx * inv_len);
+                    ty_b = quantize_normal(ty * inv_len);
+                    tz_b = quantize_normal(tz * inv_len);
+                }
+            }
+            (mu, mv, tx_b as u8, ty_b as u8, tz_b as u8)
+        } else {
+            (0.0, 0.0, 127, 0, 0)
+        };
+
+        let verts = [(p0, uv0, n0), (p1, uv1, n1), (p2, uv2, n2), (p2, uv2, n2)];
+        for (slot, (p, uv, n)) in verts.iter().enumerate() {
+            let off = slot * vertex_stride;
+            put_f32(out_quad, off, p.x);
+            put_f32(out_quad, off + 4, p.y);
+            put_f32(out_quad, off + 8, p.z);
+            out_quad[off + 12] = r_u8;
+            out_quad[off + 13] = g_u8;
+            out_quad[off + 14] = b_u8;
+            out_quad[off + 15] = a_u8;
+            put_f32(out_quad, off + 16, uv.x);
+            put_f32(out_quad, off + 20, uv.y);
+            put_i32(out_quad, off + 24, overlay);
+            put_u16(out_quad, off + 28, block_light);
+            put_u16(out_quad, off + 30, sky_light);
+            out_quad[off + 32] = quantize_normal(n.x) as u8;
+            out_quad[off + 33] = quantize_normal(n.y) as u8;
+            out_quad[off + 34] = quantize_normal(n.z) as u8;
+            out_quad[off + 35] = 0;
+            if write_iris_ext {
+                put_u64(out_quad, off + 36, 0);
+                put_f32(out_quad, off + 44, mid_u);
+                put_f32(out_quad, off + 48, mid_v);
+                out_quad[off + 52] = tan_x;
+                out_quad[off + 53] = tan_y;
+                out_quad[off + 54] = tan_z;
+                out_quad[off + 55] = 127;
+            }
+        }
+    };
+
+    let kept_tris: Vec<(usize, usize, usize)> = if !use_cull {
+        Vec::new()
+    } else {
+        (0..tri_count)
+            .into_par_iter()
+            .filter_map(|t| {
+                let base = first_index + t * 3;
+                let i0 = indices[base] as usize;
+                let i1 = indices[base + 1] as usize;
+                let i2 = indices[base + 2] as usize;
+                if i0 >= max_vertex || i1 >= max_vertex || i2 >= max_vertex {
+                    return None;
+                }
+                let p0 = read_pos(i0);
+                let e1 = read_pos(i1) - p0;
+                let e2 = read_pos(i2) - p0;
+                let cross = e1.cross(e2);
+                if cross.length_squared() < min_area_sq {
+                    return None;
+                }
+                Some((i0, i1, i2))
+            })
+            .collect()
+    };
+
+    let out_count = if use_cull { kept_tris.len() } else { tri_count };
+    let required_bytes = checked_size(out_count, quad_bytes)?;
+    if required_bytes > available.len() {
+        return Err(BridgeError::BufferTooSmall {
+            required: start_byte.saturating_add(required_bytes),
+            actual: destination.len(),
+        });
+    }
+    let slice = &mut available[..required_bytes];
+    const PARALLEL_TRI_THRESHOLD: usize = 256;
+    if use_cull {
+        if out_count >= PARALLEL_TRI_THRESHOLD {
+            slice
+                .par_chunks_exact_mut(quad_bytes)
+                .zip(kept_tris.par_iter())
+                .for_each(|(out_quad, &(i0, i1, i2))| encode_quad(out_quad, i0, i1, i2));
+        } else {
+            for (out_quad, &(i0, i1, i2)) in slice.chunks_exact_mut(quad_bytes).zip(&kept_tris) {
+                encode_quad(out_quad, i0, i1, i2);
+            }
+        }
+        return Ok(out_count);
+    }
+
+    if out_count >= PARALLEL_TRI_THRESHOLD {
+        slice
+            .par_chunks_exact_mut(quad_bytes)
+            .enumerate()
+            .for_each(|(t, out_quad)| {
+                let base = first_index + t * 3;
+                let i0 = indices[base] as usize;
+                let i1 = indices[base + 1] as usize;
+                let i2 = indices[base + 2] as usize;
+                if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
+                    encode_quad(out_quad, i0, i1, i2);
+                } else {
+                    out_quad.fill(0);
+                }
+            });
+    } else {
+        for (t, out_quad) in slice.chunks_exact_mut(quad_bytes).enumerate() {
+            let base = first_index + t * 3;
+            let i0 = indices[base] as usize;
+            let i1 = indices[base + 1] as usize;
+            let i2 = indices[base + 2] as usize;
+            if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
+                encode_quad(out_quad, i0, i1, i2);
+            } else {
+                out_quad.fill(0);
+            }
+        }
+    }
+    Ok(out_count)
 }
 
 pub fn copy_bone_palette_matrices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<usize> {
@@ -930,5 +1179,79 @@ mod tests {
 
     fn read_u32(source: &[u8], offset: usize) -> u32 {
         u32::from_le_bytes(source[offset..offset + 4].try_into().expect("four bytes"))
+    }
+
+    #[test]
+    fn iris_quads_should_match_56_byte_layout_and_degenerate_fourth_vertex() {
+        let mut model = model_with_vertices(3);
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        model.update_uvs = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        model.update_normals = vec![Vec3::Z, Vec3::Z, Vec3::Z];
+        model.indices = vec![0, 1, 2];
+
+        let mut buf = vec![0_u8; 4 * 56];
+        let written = copy_iris_quads(&model, 0, 3, 0x00F0_0040, 0x000A_0000, 0x0080_FF40_u32 as i32, 0.5, 0.0, 56, 0, &mut buf)
+            .expect("iris quads should encode");
+        assert_eq!(written, 1);
+        // 第 4 顶点 = 第 3 顶点（退化四边形）
+        assert_eq!(&buf[2 * 56..3 * 56], &buf[3 * 56..4 * 56]);
+        // 材质色 r=0x40, g=0xFF, b=0x80, alpha=0.5 -> 128
+        assert_eq!(&buf[12..16], &[0x40, 0xFF, 0x80, 128]);
+        assert_eq!(read_f32(&buf, 44), 1.0 / 3.0);
+        assert_eq!(read_f32(&buf, 48), 1.0 / 3.0);
+        // 切线沿 +X， handedness=127
+        assert_eq!(buf[52] as i8, 127);
+        assert_eq!(buf[55] as i8, 127);
+    }
+
+    #[test]
+    fn iris_quads_should_cull_tiny_triangles_and_return_exact_count() {
+        let mut model = model_with_vertices(6);
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0001, 0.0, 0.0),
+            Vec3::new(0.0, 0.0001, 0.0),
+        ];
+        model.indices = vec![0, 1, 2, 3, 4, 5];
+
+        let mut buf = vec![0_u8; 2 * 4 * 56];
+        let written = copy_iris_quads(&model, 0, 6, 0x00F0_00F0, 0, -1, 1.0, 1e-4, 56, 0, &mut buf)
+            .expect("culled iris quads should encode");
+        assert_eq!(written, 1);
+        // 仅保留第一个大三角形
+        assert_eq!(read_f32(&buf, 56), 1.0);
+    }
+
+    #[test]
+    fn iris_quads_should_handle_degenerate_uv_and_stride_36() {
+        let mut model = model_with_vertices(3);
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        model.update_uvs = vec![Vec2::ZERO, Vec2::ZERO, Vec2::ZERO];
+        model.update_normals = vec![Vec3::Z, Vec3::Z, Vec3::Z];
+        model.indices = vec![0, 1, 2];
+
+        let mut buf56 = vec![0_u8; 4 * 56];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, -1, 1.0, 0.0, 56, 0, &mut buf56).unwrap(), 1);
+        let (tx, ty, tz) = (buf56[52] as i8, buf56[53] as i8, buf56[54] as i8);
+        assert!(tx != 0 || ty != 0 || tz != 0, "退化 UV 也应生成有效正交切线");
+
+        let mut buf36 = vec![0_u8; 4 * 36];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, -1, 1.0, 0.0, 36, 0, &mut buf36).unwrap(), 1);
+        assert_eq!(&buf36[2 * 36..3 * 36], &buf36[3 * 36..4 * 36]);
     }
 }
