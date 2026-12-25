@@ -2388,6 +2388,17 @@ impl MmdModel {
 
     /// 初始化物理系统（Bullet3）
     fn tick_animation_internal(&mut self, elapsed: f32) {
+        // 冻结尸体彻底短路：未唤醒时不跑动画层、表情、物理与蒙皮，沿用上一帧骨骼矩阵与顶点。
+        if self.ragdoll_frozen {
+            if let Some(ref mut ragdoll) = self.ragdoll {
+                if ragdoll.is_shared_woken() {
+                    self.ragdoll_frozen = false;
+                    ragdoll.set_frozen(false);
+                } else {
+                    return;
+                }
+            }
+        }
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.apply_inputs(model);
         });

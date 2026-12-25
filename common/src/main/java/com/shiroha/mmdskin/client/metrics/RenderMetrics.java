@@ -26,7 +26,11 @@ public final class RenderMetrics {
                 textures.estimatedResidentBytes(),
                 modelGpu.estimatedModelGpuBytes(),
                 modelGpu.uploadedVertexBytes(),
-                modelGpu.uploadCount());
+                modelGpu.uploadCount(),
+                modelGpu.lastFrameGpuSkinningDraws(),
+                modelGpu.lastFrameCpuSkinningDraws(),
+                modelGpu.lastFrameIrisRustDraws(),
+                modelGpu.lastFrameIrisJavaDraws());
     }
 
     public record Snapshot(
@@ -37,6 +41,10 @@ public final class RenderMetrics {
             long textureBytes,
             long modelGpuBytes,
             long uploadedVertexBytes,
-            long uploadCount) {
+            long uploadCount,
+            int gpuSkinningDraws,
+            int cpuSkinningDraws,
+            int irisRustDraws,
+            int irisJavaDraws) {
     }
 }
