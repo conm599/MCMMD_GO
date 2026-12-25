@@ -418,6 +418,10 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             pass.setPipeline(compiled);
             if (state != null) {
                 state.lastPipeline = compiled;
+                state.lastTransform = null;
+                state.lastSampler0 = null;
+                state.lastOverlay = null;
+                state.lastLightmap = null;
             }
         }
         if (state == null || state.lastTransform != transform) {
@@ -450,10 +454,12 @@ final class MmdIrisCompatBatch implements AutoCloseable {
                 state.lastVertexBuffer = vertexBuffer;
             }
         }
-        if (state == null || state.lastIndexBuffer != indexBuf) {
-            pass.setIndexBuffer(indexBuf, quadIndices.type());
+        com.mojang.renderpearl.api.pipeline.IndexType indexType = quadIndices.type();
+        if (state == null || state.lastIndexBuffer != indexBuf || state.lastIndexType != indexType) {
+            pass.setIndexBuffer(indexBuf, indexType);
             if (state != null) {
                 state.lastIndexBuffer = indexBuf;
+                state.lastIndexType = indexType;
             }
         }
         pass.drawIndexed(indexCount, 1, startQuad * 6, 0, 0);
