@@ -172,7 +172,7 @@ impl IkSolver {
 
             // 通用 3 轴求解
             let target_pos = bones[target_idx].local_to_world.col(3).truncate();
-            let inv_link = bones[link_idx].local_to_world.inverse();
+            let inv_link = super::bone_set::inverse_rigid(bones[link_idx].local_to_world);
 
             let local_ik_pos = inv_link.transform_point3(ik_pos);
             let local_target_pos = inv_link.transform_point3(target_pos);
@@ -202,7 +202,7 @@ impl IkSolver {
 
             let p = bones[link_idx].parent_rest_rotation;
             let chain_rot = bones[link_idx].ik_rotate
-                * p.inverse()
+                * p.conjugate()
                 * bones[link_idx].animation_rotate
                 * p
                 * bones[link_idx].rest_rotation
@@ -233,9 +233,9 @@ impl IkSolver {
             };
 
             bones[link_idx].ik_rotate = chain_rot
-                * bones[link_idx].rest_rotation.inverse()
-                * p.inverse()
-                * bones[link_idx].animation_rotate.inverse()
+                * bones[link_idx].rest_rotation.conjugate()
+                * p.conjugate()
+                * bones[link_idx].animation_rotate.conjugate()
                 * p;
             bones[link_idx].compute_local_transform();
             Self::update_global_transform_recursive(bones, children_cache, link_idx);
@@ -273,7 +273,7 @@ impl IkSolver {
         let ik_pos = bones[self.bone_index].local_to_world.col(3).truncate();
         let target_pos = bones[target_idx].local_to_world.col(3).truncate();
 
-        let inv_link = bones[link_idx].local_to_world.inverse();
+        let inv_link = super::bone_set::inverse_rigid(bones[link_idx].local_to_world);
         let local_ik_pos = inv_link.transform_point3(ik_pos);
         let local_target_pos = inv_link.transform_point3(target_pos);
 
@@ -334,9 +334,9 @@ impl IkSolver {
 
         let p = bones[link_idx].parent_rest_rotation;
         bones[link_idx].ik_rotate = Quat::from_axis_angle(rotate_axis, new_angle)
-            * bones[link_idx].rest_rotation.inverse()
-            * p.inverse()
-            * bones[link_idx].animation_rotate.inverse()
+            * bones[link_idx].rest_rotation.conjugate()
+            * p.conjugate()
+            * bones[link_idx].animation_rotate.conjugate()
             * p;
         bones[link_idx].compute_local_transform();
         Self::update_global_transform_recursive(bones, children_cache, link_idx);
