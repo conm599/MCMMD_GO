@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.bridge.render.NativeRenderDataPort;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,7 +63,54 @@ class MmdIrisCompatBatchTest {
         }
     }
 
-    private record StubPort(int result) implements NativeRenderDataPort {
+    @Test
+    void appendModelBatchNativePacksMetaAndPrefixSums() {
+        NativeDrawCommand c1 = new NativeDrawCommand(
+                0, 0, 6, 1.0F, 0, NativeDrawCommand.FLAG_VISIBLE, 0, 0, 0, 0xFF112233);
+        NativeDrawCommand c2 = new NativeDrawCommand(
+                1, 6, 9, 0.5F, 0, NativeDrawCommand.FLAG_VISIBLE, 0, 0, 0, 0);
+        List<NativeDrawCommand> cmds = List.of(c1, c2);
+        int[] starts = new int[2];
+        int[] counts = new int[2];
+
+        NativeRenderDataPort batchOk = new StubPort(5) {
+            @Override
+            public int copyIrisQuadsBatch(long h, ByteBuffer cmdMeta, int cmdCount, int light, int ov, int stride, int dst, ByteBuffer target) {
+                assertEquals(2, cmdCount);
+                assertEquals(0, cmdMeta.getInt(0));
+                assertEquals(6, cmdMeta.getInt(4));
+                assertEquals(0xFF112233, cmdMeta.getInt(8));
+                assertEquals(1.0F, cmdMeta.getFloat(12));
+                assertEquals(6, cmdMeta.getInt(16));
+                assertEquals(9, cmdMeta.getInt(20));
+                assertEquals(0, cmdMeta.getInt(24));
+                assertEquals(0.5F, cmdMeta.getFloat(28));
+                return 5;
+            }
+        };
+        NativeRenderDataPort batchUnsupported = new StubPort(-1);
+        NativeRenderDataPort batchMismatch = new StubPort(4);
+
+        try (MmdIrisCompatBatch batch = new MmdIrisCompatBatch()) {
+            batch.beginFrame(0.0F);
+            assertEquals(-1, batch.appendModelBatchNative(batchUnsupported, 10L, cmds, 0xF000F0, starts, counts));
+            assertEquals(-1, batch.appendModelBatchNative(batchMismatch, 10L, cmds, 0xF000F0, starts, counts));
+            assertFalse(batch.hasQueuedQuads());
+
+            int start = batch.appendModelBatchNative(batchOk, 10L, cmds, 0xF000F0, starts, counts);
+            assertEquals(0, start);
+            assertEquals(0, starts[0]);
+            assertEquals(2, counts[0]);
+            assertEquals(2, starts[1]);
+            assertEquals(3, counts[1]);
+            assertEquals(5, batch.writtenQuadCountFrom(start));
+            assertTrue(batch.hasQueuedQuads());
+        }
+    }
+
+    private static class StubPort implements NativeRenderDataPort {
+        private final int result;
+        StubPort(int result) { this.result = result; }
         @Override public MeshDescription describeMesh(long h) { throw new UnsupportedOperationException(); }
         @Override public int copyIndices(long h, ByteBuffer t) { throw new UnsupportedOperationException(); }
         @Override public int copyFrameVertices(long h, ByteBuffer t) { throw new UnsupportedOperationException(); }
@@ -73,6 +121,11 @@ class MmdIrisCompatBatchTest {
 
         @Override
         public int copyIrisQuads(long h, int fi, int ic, int light, int ov, int col, float a, float minArea, int stride, int dst, ByteBuffer target) {
+            return result;
+        }
+
+        @Override
+        public int copyIrisQuadsBatch(long h, ByteBuffer cmdMeta, int cmdCount, int light, int ov, int stride, int dst, ByteBuffer target) {
             return result;
         }
     }
