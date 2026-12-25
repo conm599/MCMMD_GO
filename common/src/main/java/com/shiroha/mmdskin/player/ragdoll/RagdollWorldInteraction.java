@@ -51,6 +51,12 @@ public final class RagdollWorldInteraction {
         private float[] terrainOut = new float[1024 * 6];
         private final double[][] probeResults = new double[16][];
         private final float[] impulseOut = new float[64];
+        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        private final BlockPos.MutableBlockPos neighborProbe = new BlockPos.MutableBlockPos();
+        private long[] solidKeys = new long[4096];
+        private int[] solidStamps = new int[4096];
+        private byte[] solidValues = new byte[4096];
+        private int solidStamp = 1;
 
         void resetVisited() {
             int next = visitStamp + 1;
@@ -60,6 +66,76 @@ public final class RagdollWorldInteraction {
             } else {
                 visitStamp = next;
             }
+            int nextSolid = solidStamp + 1;
+            if (nextSolid <= 0) {
+                Arrays.fill(solidStamps, 0);
+                solidStamp = 1;
+            } else {
+                solidStamp = nextSolid;
+            }
+        }
+
+        /** 查询缓存的实心整块判定：-1 未知，0 非整块/空气，1 实心整块。 */
+        int getCachedFullBlock(long key) {
+            int mask = solidKeys.length - 1;
+            int idx = mix64(key) & mask;
+            int probe = 0;
+            while (solidStamps[idx] == solidStamp) {
+                if (solidKeys[idx] == key) {
+                    return solidValues[idx];
+                }
+                if (++probe >= solidKeys.length / 2) {
+                    break;
+                }
+                idx = (idx + 1) & mask;
+            }
+            return -1;
+        }
+
+        void putCachedFullBlock(long key, boolean full) {
+            int cap = solidKeys.length;
+            int mask = cap - 1;
+            int idx = mix64(key) & mask;
+            int probe = 0;
+            while (solidStamps[idx] == solidStamp && solidKeys[idx] != key) {
+                if (++probe >= cap / 2) {
+                    rehashSolid();
+                    cap = solidKeys.length;
+                    mask = cap - 1;
+                    idx = mix64(key) & mask;
+                    probe = 0;
+                    continue;
+                }
+                idx = (idx + 1) & mask;
+            }
+            solidStamps[idx] = solidStamp;
+            solidKeys[idx] = key;
+            solidValues[idx] = full ? (byte) 1 : (byte) 0;
+        }
+
+        private void rehashSolid() {
+            int oldCap = solidKeys.length;
+            int newCap = oldCap << 1;
+            long[] newKeys = new long[newCap];
+            int[] newStamps = new int[newCap];
+            byte[] newValues = new byte[newCap];
+            int newMask = newCap - 1;
+            for (int i = 0; i < oldCap; i++) {
+                if (solidStamps[i] != solidStamp) {
+                    continue;
+                }
+                long k = solidKeys[i];
+                int idx = mix64(k) & newMask;
+                while (newStamps[idx] == solidStamp) {
+                    idx = (idx + 1) & newMask;
+                }
+                newStamps[idx] = solidStamp;
+                newKeys[idx] = k;
+                newValues[idx] = solidValues[i];
+            }
+            solidKeys = newKeys;
+            solidStamps = newStamps;
+            solidValues = newValues;
         }
 
         boolean markVisited(long key) {
@@ -193,8 +269,10 @@ public final class RagdollWorldInteraction {
         int maxFloats = spec.maxTerrainBoxes() * 6;
         buf.ensureTerrainCapacity(Math.min(maxFloats, 1024));
         int outLen = 0;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        BlockPos.MutableBlockPos neighborProbe = new BlockPos.MutableBlockPos();
+        final int[] outLenHolder = {0};
+        final boolean[] overflow = {false};
+        BlockPos.MutableBlockPos cursor = buf.cursor;
+        BlockPos.MutableBlockPos neighborProbe = buf.neighborProbe;
         int r = spec.terrainXzRadius();
         int maxShell = Math.max(r, Math.max(Math.abs(spec.terrainMinDy()), spec.terrainMaxDy()));
 
@@ -230,14 +308,17 @@ public final class RagdollWorldInteraction {
                             cursor.set(x, y, z);
                             BlockState state = level.getBlockState(cursor);
                             if (state.isAir()) {
+                                buf.putCachedFullBlock(key, false);
                                 continue;
                             }
                             VoxelShape shape = state.getCollisionShape(level, cursor);
                             if (shape.isEmpty()) {
+                                buf.putCachedFullBlock(key, false);
                                 continue;
                             }
                             if (Block.isShapeFullBlock(shape)) {
-                                if (!isFullBlockExposed(level, x, y, z, neighborProbe)) {
+                                buf.putCachedFullBlock(key, true);
+                                if (!isFullBlockExposed(level, buf, x, y, z, neighborProbe)) {
                                     continue;
                                 }
                                 if (outLen + 6 > maxFloats) {
@@ -252,18 +333,34 @@ public final class RagdollWorldInteraction {
                                 arr[outLen++] = (float) (y + 1 - anchorY);
                                 arr[outLen++] = (float) (z + 1 - anchorZ);
                             } else {
-                                for (AABB box : shape.toAabbs()) {
-                                    if (outLen + 6 > maxFloats) {
-                                        return outLen == 0 ? EMPTY_FLOATS : Arrays.copyOf(buf.terrainOut, outLen);
+                                buf.putCachedFullBlock(key, false);
+                                outLenHolder[0] = outLen;
+                                overflow[0] = false;
+                                final int fx = x;
+                                final int fy = y;
+                                final int fz = z;
+                                shape.forAllBoxes((minX, minY, minZ, maxX, maxY, maxZ) -> {
+                                    if (overflow[0]) {
+                                        return;
                                     }
-                                    buf.ensureTerrainCapacity(outLen + 6);
+                                    int len = outLenHolder[0];
+                                    if (len + 6 > maxFloats) {
+                                        overflow[0] = true;
+                                        return;
+                                    }
+                                    buf.ensureTerrainCapacity(len + 6);
                                     float[] arr = buf.terrainOut;
-                                    arr[outLen++] = (float) (x + box.minX - anchorX);
-                                    arr[outLen++] = (float) (y + box.minY - anchorY);
-                                    arr[outLen++] = (float) (z + box.minZ - anchorZ);
-                                    arr[outLen++] = (float) (x + box.maxX - anchorX);
-                                    arr[outLen++] = (float) (y + box.maxY - anchorY);
-                                    arr[outLen++] = (float) (z + box.maxZ - anchorZ);
+                                    arr[len++] = (float) (fx + minX - anchorX);
+                                    arr[len++] = (float) (fy + minY - anchorY);
+                                    arr[len++] = (float) (fz + minZ - anchorZ);
+                                    arr[len++] = (float) (fx + maxX - anchorX);
+                                    arr[len++] = (float) (fy + maxY - anchorY);
+                                    arr[len++] = (float) (fz + maxZ - anchorZ);
+                                    outLenHolder[0] = len;
+                                });
+                                outLen = outLenHolder[0];
+                                if (overflow[0]) {
+                                    return outLen == 0 ? EMPTY_FLOATS : Arrays.copyOf(buf.terrainOut, outLen);
                                 }
                             }
                         }
@@ -274,28 +371,41 @@ public final class RagdollWorldInteraction {
         return outLen == 0 ? EMPTY_FLOATS : Arrays.copyOf(buf.terrainOut, outLen);
     }
 
-    /** 检测实心整块是否有至少一面暴露（优先查顶面 y+1，地表块一次邻接查询即返回）。 */
+    /** 检测实心整块是否有至少一面暴露（带同 tick 实心块缓存，消除邻面 6x 重复查世界）。 */
     private static boolean isFullBlockExposed(
             Level level,
+            WorldScratch scratch,
             int x,
             int y,
             int z,
             BlockPos.MutableBlockPos probe
     ) {
-        return !isFullNeighbor(level, probe.set(x, y + 1, z))
-                || !isFullNeighbor(level, probe.set(x + 1, y, z))
-                || !isFullNeighbor(level, probe.set(x - 1, y, z))
-                || !isFullNeighbor(level, probe.set(x, y, z + 1))
-                || !isFullNeighbor(level, probe.set(x, y, z - 1))
-                || !isFullNeighbor(level, probe.set(x, y - 1, z));
+        return !isFullNeighbor(level, scratch, x, y + 1, z, probe)
+                || !isFullNeighbor(level, scratch, x + 1, y, z, probe)
+                || !isFullNeighbor(level, scratch, x - 1, y, z, probe)
+                || !isFullNeighbor(level, scratch, x, y, z + 1, probe)
+                || !isFullNeighbor(level, scratch, x, y, z - 1, probe)
+                || !isFullNeighbor(level, scratch, x, y - 1, z, probe);
     }
 
-    private static boolean isFullNeighbor(Level level, BlockPos pos) {
-        BlockState neighbor = level.getBlockState(pos);
-        if (neighbor.isAir()) {
-            return false;
+    private static boolean isFullNeighbor(
+            Level level,
+            WorldScratch scratch,
+            int x,
+            int y,
+            int z,
+            BlockPos.MutableBlockPos probe
+    ) {
+        long key = BlockPos.asLong(x, y, z);
+        int cached = scratch.getCachedFullBlock(key);
+        if (cached >= 0) {
+            return cached == 1;
         }
-        return Block.isShapeFullBlock(neighbor.getCollisionShape(level, pos));
+        probe.set(x, y, z);
+        BlockState neighbor = level.getBlockState(probe);
+        boolean full = !neighbor.isAir() && Block.isShapeFullBlock(neighbor.getCollisionShape(level, probe));
+        scratch.putCachedFullBlock(key, full);
+        return full;
     }
 
     /**
