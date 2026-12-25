@@ -173,15 +173,36 @@ public final class SettingsPresets {
         }
     }
 
+    private static final java.util.EnumMap<QualityPreset, ConfigData> QUALITY_PROBES = buildQualityProbes();
+    private static final java.util.EnumMap<LodPreset, ConfigData> LOD_PROBES = buildLodProbes();
+
+    private static java.util.EnumMap<QualityPreset, ConfigData> buildQualityProbes() {
+        var map = new java.util.EnumMap<QualityPreset, ConfigData>(QualityPreset.class);
+        for (QualityPreset preset : QualityPreset.selectable()) {
+            ConfigData probe = new ConfigData();
+            applyQualityPreset(probe, preset);
+            map.put(preset, probe);
+        }
+        return map;
+    }
+
+    private static java.util.EnumMap<LodPreset, ConfigData> buildLodProbes() {
+        var map = new java.util.EnumMap<LodPreset, ConfigData>(LodPreset.class);
+        for (LodPreset preset : LodPreset.selectable()) {
+            ConfigData probe = new ConfigData();
+            applyLodPreset(probe, preset);
+            map.put(preset, probe);
+        }
+        return map;
+    }
+
     /** 检查当前配置是否仍精确匹配某个全局质量预设，否则返回 CUSTOM。 */
     public static QualityPreset detectQualityPreset(ConfigData data) {
         if (data == null) {
             return QualityPreset.MEDIUM;
         }
         for (QualityPreset preset : QualityPreset.selectable()) {
-            ConfigData probe = new ConfigData();
-            applyQualityPreset(probe, preset);
-            if (matchesQualityFields(data, probe)) {
+            if (matchesQualityFields(data, QUALITY_PROBES.get(preset))) {
                 return preset;
             }
         }
@@ -230,9 +251,7 @@ public final class SettingsPresets {
             return LodPreset.BALANCED;
         }
         for (LodPreset preset : LodPreset.selectable()) {
-            ConfigData probe = new ConfigData();
-            applyLodPreset(probe, preset);
-            if (matchesLodFields(data, probe)) {
+            if (matchesLodFields(data, LOD_PROBES.get(preset))) {
                 return preset;
             }
         }

@@ -226,7 +226,7 @@ public class ConfigData {
         }
     }
 
-    private void normalize() {
+    public void normalize() {
         schemaVersion = CURRENT_SCHEMA_VERSION;
         if (mobModelReplacements == null) {
             mobModelReplacements = new LinkedHashMap<>();
