@@ -47,6 +47,14 @@ public class ConfigData {
     public float animationLodFarDistance = 48.0f;
     public int animationLodMediumUpdateInterval = 2;
     public int animationLodFarUpdateInterval = 4;
+    /** [实验] 同屏高精度模型上限开关（默认开启；超过上限按距离递增降频，不直接消失）。 */
+    public boolean highPrecisionModelLimitEnabled = true;
+    /** [实验] 同屏高精度模型上限数值（默认 16，范围 1..64）。 */
+    public int highPrecisionModelLimit = 16;
+    /** [实验] 远距 LOD 预设：OFF / BALANCED（默认）/ AGGRESSIVE / CUSTOM。 */
+    public String lodPreset = "BALANCED";
+    /** [实验] 视锥体剔除开关（默认开启；跳过视野外非豁免模型的更新）。 */
+    public boolean frustumCullingEnabled = true;
 
     public boolean toonRenderingEnabled = false;
     public int toonLevels = 4;
@@ -235,6 +243,8 @@ public class ConfigData {
         animationLodFarDistance = Math.max(animationLodMediumDistance, animationLodFarDistance);
         animationLodMediumUpdateInterval = Math.max(1, animationLodMediumUpdateInterval);
         animationLodFarUpdateInterval = Math.max(animationLodMediumUpdateInterval, animationLodFarUpdateInterval);
+        highPrecisionModelLimit = Math.max(1, Math.min(64, highPrecisionModelLimit));
+        lodPreset = com.shiroha.mmdskin.ui.settings.SettingsPresets.LodPreset.fromId(lodPreset).id();
         toonLevels = Math.max(2, Math.min(5, toonLevels));
         toonRimPower = clamp(toonRimPower, 0.1f, 10.0f);
         toonRimIntensity = clamp(toonRimIntensity, 0.0f, 1.0f);
@@ -360,6 +370,22 @@ public class ConfigData {
         }
         if (!root.has("ragdollAutoFreezeAndLodEnabled")) {
             root.addProperty("ragdollAutoFreezeAndLodEnabled", false);
+            changed = true;
+        }
+        if (!root.has("highPrecisionModelLimitEnabled")) {
+            root.addProperty("highPrecisionModelLimitEnabled", true);
+            changed = true;
+        }
+        if (!root.has("highPrecisionModelLimit")) {
+            root.addProperty("highPrecisionModelLimit", 16);
+            changed = true;
+        }
+        if (!root.has("lodPreset")) {
+            root.addProperty("lodPreset", "BALANCED");
+            changed = true;
+        }
+        if (!root.has("frustumCullingEnabled")) {
+            root.addProperty("frustumCullingEnabled", true);
             changed = true;
         }
         if (previousVersion < 4 && (!root.has("ragdollPhysicsKeepSeconds")

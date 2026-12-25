@@ -109,6 +109,10 @@ public final class SettingsPresets {
                 data.ragdollAutoFreezeAndLodEnabled = true;
                 data.ragdollWorldInteractionTier = "LOW";
                 data.irisSamplingLod = 3;
+                data.highPrecisionModelLimitEnabled = true;
+                data.highPrecisionModelLimit = 8;
+                data.frustumCullingEnabled = true;
+                applyLodPreset(data, LodPreset.AGGRESSIVE);
             }
             case MEDIUM -> {
                 data.gpuSkinningEnabled = true;
@@ -123,6 +127,10 @@ public final class SettingsPresets {
                 data.ragdollAutoFreezeAndLodEnabled = false;
                 data.ragdollWorldInteractionTier = "MEDIUM";
                 data.irisSamplingLod = 2;
+                data.highPrecisionModelLimitEnabled = true;
+                data.highPrecisionModelLimit = 16;
+                data.frustumCullingEnabled = true;
+                applyLodPreset(data, LodPreset.BALANCED);
             }
             case HIGH -> {
                 data.gpuSkinningEnabled = true;
@@ -137,6 +145,10 @@ public final class SettingsPresets {
                 data.ragdollAutoFreezeAndLodEnabled = false;
                 data.ragdollWorldInteractionTier = "MEDIUM";
                 data.irisSamplingLod = 1;
+                data.highPrecisionModelLimitEnabled = true;
+                data.highPrecisionModelLimit = 24;
+                data.frustumCullingEnabled = true;
+                data.lodPreset = LodPreset.CUSTOM.id();
             }
             case ULTRA -> {
                 data.gpuSkinningEnabled = true;
@@ -151,6 +163,10 @@ public final class SettingsPresets {
                 data.ragdollAutoFreezeAndLodEnabled = false;
                 data.ragdollWorldInteractionTier = "HIGH";
                 data.irisSamplingLod = 0;
+                data.highPrecisionModelLimitEnabled = false;
+                data.highPrecisionModelLimit = 64;
+                data.frustumCullingEnabled = false;
+                applyLodPreset(data, LodPreset.OFF);
             }
             case CUSTOM -> {
             }
@@ -172,10 +188,73 @@ public final class SettingsPresets {
         return QualityPreset.CUSTOM;
     }
 
+    /** 应用远距 LOD 预设，联动更新动画降频、物理距离与加载距离闸门。 */
+    public static void applyLodPreset(ConfigData data, LodPreset preset) {
+        if (data == null || preset == null || preset == LodPreset.CUSTOM) {
+            return;
+        }
+        data.lodPreset = preset.id();
+        switch (preset) {
+            case OFF -> {
+                data.animationLodMediumDistance = 64.0f;
+                data.animationLodFarDistance = 128.0f;
+                data.animationLodMediumUpdateInterval = 1;
+                data.animationLodFarUpdateInterval = 1;
+                data.physicsLodMaxDistance = 64.0f;
+                data.modelLoadMaxDistance = 128.0f;
+            }
+            case BALANCED -> {
+                data.animationLodMediumDistance = 24.0f;
+                data.animationLodFarDistance = 48.0f;
+                data.animationLodMediumUpdateInterval = 2;
+                data.animationLodFarUpdateInterval = 4;
+                data.physicsLodMaxDistance = 24.0f;
+                data.modelLoadMaxDistance = 64.0f;
+            }
+            case AGGRESSIVE -> {
+                data.animationLodMediumDistance = 12.0f;
+                data.animationLodFarDistance = 24.0f;
+                data.animationLodMediumUpdateInterval = 2;
+                data.animationLodFarUpdateInterval = 6;
+                data.physicsLodMaxDistance = 12.0f;
+                data.modelLoadMaxDistance = 36.0f;
+            }
+            case CUSTOM -> {
+            }
+        }
+    }
+
+    /** 检查当前 LOD 参数是否仍精确匹配某个预设，否则返回 CUSTOM。 */
+    public static LodPreset detectLodPreset(ConfigData data) {
+        if (data == null) {
+            return LodPreset.BALANCED;
+        }
+        for (LodPreset preset : LodPreset.selectable()) {
+            ConfigData probe = new ConfigData();
+            applyLodPreset(probe, preset);
+            if (matchesLodFields(data, probe)) {
+                return preset;
+            }
+        }
+        return LodPreset.CUSTOM;
+    }
+
+    private static boolean matchesLodFields(ConfigData a, ConfigData b) {
+        return nearlyEqual(a.animationLodMediumDistance, b.animationLodMediumDistance)
+                && nearlyEqual(a.animationLodFarDistance, b.animationLodFarDistance)
+                && a.animationLodMediumUpdateInterval == b.animationLodMediumUpdateInterval
+                && a.animationLodFarUpdateInterval == b.animationLodFarUpdateInterval
+                && nearlyEqual(a.physicsLodMaxDistance, b.physicsLodMaxDistance)
+                && nearlyEqual(a.modelLoadMaxDistance, b.modelLoadMaxDistance);
+    }
+
     private static boolean matchesQualityFields(ConfigData a, ConfigData b) {
         return a.gpuSkinningEnabled == b.gpuSkinningEnabled
                 && a.maxVisibleModelsPerFrame == b.maxVisibleModelsPerFrame
                 && a.maxPhysicsModelsPerFrame == b.maxPhysicsModelsPerFrame
+                && a.highPrecisionModelLimitEnabled == b.highPrecisionModelLimitEnabled
+                && a.highPrecisionModelLimit == b.highPrecisionModelLimit
+                && a.frustumCullingEnabled == b.frustumCullingEnabled
                 && nearlyEqual(a.physicsLodMaxDistance, b.physicsLodMaxDistance)
                 && nearlyEqual(a.modelLoadMaxDistance, b.modelLoadMaxDistance)
                 && nearlyEqual(a.animationLodMediumDistance, b.animationLodMediumDistance)
