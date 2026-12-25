@@ -15,6 +15,7 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
     private static final ThreadLocal<ByteBuffer> TEXTURE_DESCRIPTOR_BUF =
             ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(TEXTURE_DESCRIPTOR_BYTES).order(ByteOrder.LITTLE_ENDIAN));
     private static volatile boolean irisQuadsUnavailable;
+    private static volatile boolean irisQuadsBatchUnavailable;
 
     @Override
     public MeshDescription describeMesh(long modelHandle) {
@@ -99,6 +100,32 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
             return written >= 0 ? written : -1;
         } catch (UnsatisfiedLinkError error) {
             irisQuadsUnavailable = true;
+            return -1;
+        }
+    }
+
+    @Override
+    public int copyIrisQuadsBatch(
+            long modelHandle,
+            ByteBuffer cmdMeta,
+            int cmdCount,
+            int packedLight,
+            int overlay,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer target) {
+        if (irisQuadsUnavailable || irisQuadsBatchUnavailable || modelHandle <= 0L || cmdCount <= 0) {
+            return -1;
+        }
+        requireDirect(cmdMeta);
+        requireDirect(target);
+        try {
+            int written = NativeBindings.copyIrisQuadsBatch(
+                    modelHandle, cmdMeta, cmdCount, packedLight, overlay,
+                    vertexStride, dstQuadOffset, target);
+            return written >= 0 ? written : -1;
+        } catch (UnsatisfiedLinkError error) {
+            irisQuadsBatchUnavailable = true;
             return -1;
         }
     }

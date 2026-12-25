@@ -370,7 +370,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         GpuSampler boundSampler = sampler();
         FrameUniforms uniforms = FrameUniforms.capture();
         purgeTextureViews();
-        List<PreparedDraw> draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride);
+        boolean irisMode = !isTargetOverride
+                && IrisCompatibility.isShaderPackActive()
+                && ConfigManager.isIrisShaderEntityCompatEnabled();
+        List<PreparedDraw> draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
         if (draws.isEmpty()) {
             encoder.submit();
             return null;
@@ -393,20 +396,15 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         int staticIrisJavaDraws = 0;
         int activeIrisRustDraws = 0;
         int activeIrisJavaDraws = 0;
-        boolean irisMode = !isTargetOverride
-                && IrisCompatibility.isShaderPackActive()
-                && ConfigManager.isIrisShaderEntityCompatEnabled();
         List<PreparedDraw> irisDraws = draws;
         List<PreparedDraw> bypassDraws = List.of();
         if (irisMode) {
             int lod = ConfigManager.getIrisSamplingLod();
             boolean staticSkip = ConfigManager.isIrisStaticSkipEnabled();
             int interval = lod <= 0 ? (staticSkip ? 2 : 1) : (lod + 1);
-            float minAreaSq = switch (lod) {
-                case 2 -> 1.0e-6F;
-                case 3 -> 4.0e-6F;
-                default -> 0.0F;
-            };
+            // 不再做微面剔除（避免五官/薄饰品破洞），仅保留按 interval 的局部空间帧复用，
+            // 且配合按模型批量 copyIrisQuadsBatch 实现零锁零破洞。
+            float minAreaSq = 0.0F;
             // 物理已静止冻结的布娃娃尸体各自持有一份静态 56B Iris VBO（只在冻结/光照/LOD 变更时构建一次），
             // 之后每帧零 CPU 顶点转换/切线计算/上传，仍保留完整 3D 光影昼夜明暗与阴影。
             ArrayList<PreparedDraw> activeIris = new ArrayList<>(draws.size());
@@ -447,7 +445,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     int packedLight = sample.request().snapshot().packedLight();
                     StaticIrisCorpse entry = staticIrisCorpses.get(modelId);
                     if (entry == null
-                            || entry.vertexRevision != mesh.uploadedRevision
+                            || entry.vertexRevision != mesh.latestVertexRevision
                             || entry.commandRevision != mesh.commandRevision
                             || entry.indexCount != mesh.indexCount
                             || entry.lod != lod
@@ -457,43 +455,63 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                             staticIrisCorpses.put(modelId, entry);
                         }
                         int maxCmdIndex = 0;
+                        ArrayList<NativeDrawCommand> batchCmds = new ArrayList<>(indices.size());
                         for (int idx : indices) {
-                            maxCmdIndex = Math.max(maxCmdIndex, draws.get(idx).commandIndex());
+                            PreparedDraw d = draws.get(idx);
+                            maxCmdIndex = Math.max(maxCmdIndex, d.commandIndex());
+                            batchCmds.add(d.command());
                         }
                         int[] starts = new int[maxCmdIndex + 1];
                         int[] counts = new int[maxCmdIndex + 1];
                         java.util.Arrays.fill(starts, -1);
+                        int[] batchStarts = new int[batchCmds.size()];
+                        int[] batchCounts = new int[batchCmds.size()];
                         entry.batch.beginFrame(minAreaSq);
-                        for (int idx : indices) {
-                            PreparedDraw d = draws.get(idx);
-                            int startQuad = entry.batch.appendCommandNative(
-                                    nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
-                            if (startQuad >= 0) {
-                                staticIrisRustDraws++;
-                            } else if (startQuad == -1) {
-                                materialColor(d.command().materialColor(), matColor);
-                                startQuad = entry.batch.appendCommand(
-                                        d.mesh().vertexStaging,
-                                        d.mesh().indexStaging,
-                                        d.mesh().nativeIndexType,
-                                        d.command(),
-                                        d.modelMatrix(),
-                                        packedLight,
-                                        matColor);
-                                if (startQuad >= 0) {
-                                    staticIrisJavaDraws++;
+                        int batchStart = entry.batch.appendModelBatchNative(
+                                nativeData, sample.request().model().nativeHandle(),
+                                batchCmds, packedLight, batchStarts, batchCounts);
+                        if (batchStart >= 0) {
+                            for (int k = 0; k < indices.size(); k++) {
+                                PreparedDraw d = draws.get(indices.get(k));
+                                if (batchStarts[k] >= 0 && batchCounts[k] > 0) {
+                                    starts[d.commandIndex()] = batchStarts[k];
+                                    counts[d.commandIndex()] = batchCounts[k];
+                                    staticIrisRustDraws++;
                                 }
                             }
-                            if (startQuad >= 0) {
-                                starts[d.commandIndex()] = startQuad;
-                                counts[d.commandIndex()] = entry.batch.writtenQuadCountFrom(startQuad);
+                        } else if (batchStart == -1) {
+                            for (int idx : indices) {
+                                PreparedDraw d = draws.get(idx);
+                                int startQuad = entry.batch.appendCommandNative(
+                                        nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
+                                if (startQuad >= 0) {
+                                    staticIrisRustDraws++;
+                                } else if (startQuad == -1) {
+                                    d.mesh().ensureCpuVerticesUploaded(nativeData, encoder);
+                                    materialColor(d.command().materialColor(), matColor);
+                                    startQuad = entry.batch.appendCommand(
+                                            d.mesh().vertexStaging,
+                                            d.mesh().indexStaging,
+                                            d.mesh().nativeIndexType,
+                                            d.command(),
+                                            d.modelMatrix(),
+                                            packedLight,
+                                            matColor);
+                                    if (startQuad >= 0) {
+                                        staticIrisJavaDraws++;
+                                    }
+                                }
+                                if (startQuad >= 0) {
+                                    starts[d.commandIndex()] = startQuad;
+                                    counts[d.commandIndex()] = entry.batch.writtenQuadCountFrom(startQuad);
+                                }
                             }
                         }
                         if (entry.batch.hasQueuedQuads()) {
                             entry.batch.upload(encoder, viewMatrix);
-                            entry.batch.storeCache(mesh.uploadedRevision, starts, counts);
+                            entry.batch.storeCache(mesh.latestVertexRevision, starts, counts);
                             entry.batch.trimCpuCaches();
-                            entry.vertexRevision = mesh.uploadedRevision;
+                            entry.vertexRevision = mesh.latestVertexRevision;
                             entry.commandRevision = mesh.commandRevision;
                             entry.indexCount = mesh.indexCount;
                             entry.lod = lod;
@@ -540,37 +558,69 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     int[] counts = new int[activeIris.size()];
                     java.util.Arrays.fill(starts, -1);
                     float[] matColor = new float[4];
+                    HashMap<Long, ArrayList<Integer>> activeGroups = new HashMap<>();
                     for (int index = 0; index < activeIris.size(); index++) {
                         PreparedDraw draw = activeIris.get(index);
                         if (draw.guiContext() || draw.outline() || draw.mesh().gpuSkinning) {
                             continue;
                         }
-                        int startQuad = irisBatch.appendCommandNative(
-                                nativeData,
-                                draw.request().model().nativeHandle(),
-                                draw.command(),
-                                draw.request().snapshot().packedLight());
-                        if (startQuad >= 0) {
-                            activeIrisRustDraws++;
-                        } else if (startQuad == -1) {
-                            materialColor(draw.command().materialColor(), matColor);
-                            startQuad = irisBatch.appendCommand(
-                                    draw.mesh().vertexStaging,
-                                    draw.mesh().indexStaging,
-                                    draw.mesh().nativeIndexType,
-                                    draw.command(),
-                                    draw.modelMatrix(),
-                                    draw.request().snapshot().packedLight(),
-                                    matColor);
-                            if (startQuad >= 0) {
-                                activeIrisJavaDraws++;
-                            }
+                        long modelId = draw.request().model().modelInstanceId();
+                        activeGroups.computeIfAbsent(modelId, ignored -> new ArrayList<>()).add(index);
+                    }
+                    for (ArrayList<Integer> group : activeGroups.values()) {
+                        PreparedDraw sample = activeIris.get(group.get(0));
+                        long nativeHandle = sample.request().model().nativeHandle();
+                        int packedLight = sample.request().snapshot().packedLight();
+                        ArrayList<NativeDrawCommand> batchCmds = new ArrayList<>(group.size());
+                        for (int idx : group) {
+                            batchCmds.add(activeIris.get(idx).command());
                         }
-                        if (startQuad >= 0) {
-                            int count = irisBatch.writtenQuadCountFrom(startQuad);
-                            starts[index] = startQuad;
-                            counts[index] = count;
-                            activeIris.set(index, draw.withIrisRange(startQuad, count));
+                        int[] batchStarts = new int[group.size()];
+                        int[] batchCounts = new int[group.size()];
+                        int batchStart = irisBatch.appendModelBatchNative(
+                                nativeData, nativeHandle, batchCmds, packedLight, batchStarts, batchCounts);
+                        if (batchStart >= 0) {
+                            for (int k = 0; k < group.size(); k++) {
+                                int idx = group.get(k);
+                                if (batchStarts[k] >= 0 && batchCounts[k] > 0) {
+                                    starts[idx] = batchStarts[k];
+                                    counts[idx] = batchCounts[k];
+                                    activeIris.set(idx, activeIris.get(idx).withIrisRange(batchStarts[k], batchCounts[k]));
+                                    activeIrisRustDraws++;
+                                }
+                            }
+                        } else if (batchStart == -1) {
+                            for (int idx : group) {
+                                PreparedDraw draw = activeIris.get(idx);
+                                int startQuad = irisBatch.appendCommandNative(
+                                        nativeData,
+                                        nativeHandle,
+                                        draw.command(),
+                                        draw.request().snapshot().packedLight());
+                                if (startQuad >= 0) {
+                                    activeIrisRustDraws++;
+                                } else if (startQuad == -1) {
+                                    draw.mesh().ensureCpuVerticesUploaded(nativeData, encoder);
+                                    materialColor(draw.command().materialColor(), matColor);
+                                    startQuad = irisBatch.appendCommand(
+                                            draw.mesh().vertexStaging,
+                                            draw.mesh().indexStaging,
+                                            draw.mesh().nativeIndexType,
+                                            draw.command(),
+                                            draw.modelMatrix(),
+                                            draw.request().snapshot().packedLight(),
+                                            matColor);
+                                    if (startQuad >= 0) {
+                                        activeIrisJavaDraws++;
+                                    }
+                                }
+                                if (startQuad >= 0) {
+                                    int count = irisBatch.writtenQuadCountFrom(startQuad);
+                                    starts[idx] = startQuad;
+                                    counts[idx] = count;
+                                    activeIris.set(idx, draw.withIrisRange(startQuad, count));
+                                }
+                            }
                         }
                     }
                     if (irisBatch.hasQueuedQuads()) {
@@ -608,6 +658,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 irisMode = false;
             }
             if (!bypassDraws.isEmpty()) {
+                for (int i = 0; i < bypassDraws.size(); i++) {
+                    GpuMesh bypassMesh = bypassDraws.get(i).mesh();
+                    if (!bypassMesh.gpuSkinning) {
+                        bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
+                    }
+                }
                 writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
             }
         } else {
@@ -656,7 +712,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     }
 
     private List<PreparedDraw> prepare(List<MmdDrawRequest> requests, CommandEncoder encoder,
-                                       GpuTexture fallback, FrameUniforms uniforms, boolean isTargetOverride) {
+                                       GpuTexture fallback, FrameUniforms uniforms,
+                                       boolean isTargetOverride, boolean irisMode) {
         ArrayList<PreparedDraw> draws = new ArrayList<>();
         long sequence = 0L;
         for (MmdDrawRequest request : requests) {
@@ -666,12 +723,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 if (description.indexCount() == 0 || description.vertexCount() == 0) {
                     continue;
                 }
-                GpuMesh mesh = meshes.computeIfAbsent(request.model().modelInstanceId(), ignored -> new GpuMesh());
-                mesh.prepare(nativeData, textures, encoder, request, description);
-                Matrix4f modelMatrix = request.snapshot().transform().toMatrix()
-                        .scale(request.model().renderScale());
                 boolean guiContext = isTargetOverride
                         || request.snapshot().context() == MmdRenderSnapshot.Context.INVENTORY;
+                boolean deferCpuVertices = irisMode && !guiContext && !description.gpuSkinningActive();
+                GpuMesh mesh = meshes.computeIfAbsent(request.model().modelInstanceId(), ignored -> new GpuMesh());
+                mesh.prepare(nativeData, textures, encoder, request, description, deferCpuVertices);
+                Matrix4f modelMatrix = request.snapshot().transform().toMatrix()
+                        .scale(request.model().renderScale());
                 List<NativeDrawCommand> commands = mesh.commands;
                 for (int commandIndex = 0; commandIndex < commands.size(); commandIndex++) {
                     NativeDrawCommand command = commands.get(commandIndex);
@@ -1148,6 +1206,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         private int indexCount;
         private int drawCount;
         private long uploadedRevision = -1L;
+        private long latestVertexRevision = -1L;
+        private int latestVertexBytes = 0;
+        private long latestModelHandle = -1L;
         private long commandRevision = -1L;
         private long paletteRevision = -1L;
         private boolean gpuSkinning;
@@ -1156,24 +1217,16 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
 
         private void prepare(NativeRenderDataPort nativeData, TextureRepository textures,
                              CommandEncoder encoder, MmdDrawRequest request,
-                             NativeRenderDataPort.MeshDescription description) {
+                             NativeRenderDataPort.MeshDescription description,
+                             boolean deferCpuVertices) {
             if (!matches(description)) {
                 rebuildTopology(nativeData, encoder, request.model().nativeHandle(), description);
             }
-            if (uploadedRevision != description.vertexRevision()) {
-                int vertexBytes = description.vertexBufferBytes();
-                vertexStaging.clear().limit(vertexBytes);
-                requireWritten("copyFrameVertices",
-                        nativeData.copyFrameVertices(request.model().nativeHandle(), vertexStaging),
-                        vertexBytes);
-                // 26.3 的 writeToBuffer 提交的是 ByteBuffer.remaining() 字节，不是目标 slice 的长度。
-                // native 写完之后 position 停在数据末尾（remaining=0），
-                // 不拨回 0 就等于"什么都没传" → 顶点缓冲全是 0 → 所有顶点塌在原点 → 模型不可见。
-                vertexStaging.position(0);
-                vertexStaging.limit(vertexBytes);
-                encoder.writeToBuffer(vertexBuffer.slice(), vertexStaging);
-                recordVertexUpload(vertexBytes);
-                uploadedRevision = description.vertexRevision();
+            latestVertexRevision = description.vertexRevision();
+            latestVertexBytes = description.vertexBufferBytes();
+            latestModelHandle = request.model().nativeHandle();
+            if (!deferCpuVertices) {
+                ensureCpuVerticesUploaded(nativeData, encoder);
             }
             if (commandRevision != description.materialRevision()
                     || commands.size() != description.drawCommandCount()) {
@@ -1208,6 +1261,22 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 paletteRevision = description.poseRevision();
                 uploadBonePalette(encoder, paletteBytes);
             }
+        }
+
+        private void ensureCpuVerticesUploaded(NativeRenderDataPort nativeData, CommandEncoder encoder) {
+            if (latestModelHandle <= 0L || uploadedRevision == latestVertexRevision) {
+                return;
+            }
+            int bytes = latestVertexBytes;
+            vertexStaging.clear().limit(bytes);
+            requireWritten("copyFrameVertices",
+                    nativeData.copyFrameVertices(latestModelHandle, vertexStaging),
+                    bytes);
+            vertexStaging.position(0);
+            vertexStaging.limit(bytes);
+            encoder.writeToBuffer(vertexBuffer.slice(), vertexStaging);
+            recordVertexUpload(bytes);
+            uploadedRevision = latestVertexRevision;
         }
 
         /**
@@ -1289,6 +1358,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         Math.multiplyExact((long) Math.max(drawCount, 1), BONE_SLOT_BYTES));
             }
             uploadedRevision = -1L;
+            latestVertexRevision = -1L;
             commandRevision = -1L;
             paletteRevision = -1L;
             commands = List.of();
