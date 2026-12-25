@@ -122,19 +122,19 @@ class ConfigDataTest {
     @Test
     void shouldDefaultAndNormalizeRagdollJointStrengthAndNewToggles(@TempDir Path tempDir) throws Exception {
         ConfigData defaults = new ConfigData();
-        assertEquals(1.40f, defaults.ragdollJointStrength);
+        assertEquals(1.20f, defaults.ragdollJointStrength);
         assertFalse(defaults.ragdollRandomPoseEnabled);
-        assertFalse(defaults.ragdollRandomPhysicsEnabled);
-        assertEquals(1.30f, defaults.ragdollRandomPhysicsMin);
-        assertEquals(2.20f, defaults.ragdollRandomPhysicsMax);
+        assertTrue(defaults.ragdollRandomPhysicsEnabled);
+        assertEquals(0.20f, defaults.ragdollRandomPhysicsMin);
+        assertEquals(1.70f, defaults.ragdollRandomPhysicsMax);
         assertFalse(defaults.ragdollCloseEyesOnDeath);
 
         defaults.ragdollJointStrength = Float.NaN;
         defaults.ragdollRandomPhysicsMin = Float.NaN;
         defaults.ragdollRandomPhysicsMax = 9.0f;
         invokeNormalize(defaults);
-        assertEquals(1.40f, defaults.ragdollJointStrength);
-        assertEquals(1.30f, defaults.ragdollRandomPhysicsMin);
+        assertEquals(1.20f, defaults.ragdollJointStrength);
+        assertEquals(0.20f, defaults.ragdollRandomPhysicsMin);
         assertEquals(5.0f, defaults.ragdollRandomPhysicsMax);
 
         defaults.ragdollRandomPhysicsMin = 4.2f;

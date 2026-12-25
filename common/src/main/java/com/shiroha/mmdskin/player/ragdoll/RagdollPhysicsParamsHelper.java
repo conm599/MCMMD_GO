@@ -7,8 +7,8 @@ import java.util.Random;
  */
 final class RagdollPhysicsParamsHelper {
     private static final int MAX_EXACT_FLOAT_SEED = 0x0080_0000;
-    static final float DEFAULT_RANDOM_PHYSICS_MIN = 1.30f;
-    static final float DEFAULT_RANDOM_PHYSICS_MAX = 2.20f;
+    static final float DEFAULT_RANDOM_PHYSICS_MIN = 0.20f;
+    static final float DEFAULT_RANDOM_PHYSICS_MAX = 1.70f;
     private static final float MIN_ALLOWED_RANDOM_VALUE = 0.0f;
     private static final float MAX_ALLOWED_RANDOM_VALUE = 5.0f;
     private static final float MIN_EFFECTIVE_JOINT_STRENGTH = 0.05f;
@@ -25,7 +25,7 @@ final class RagdollPhysicsParamsHelper {
     }
 
     /**
-     * 使用默认区间（1.30 ~ 2.20）随机化单次死亡的布娃娃物理参数。
+     * 使用默认区间（0.20 ~ 1.70）随机化单次死亡的布娃娃物理参数。
      */
     static void applyRandomPhysicsParams(float[] params, Random rng) {
         applyRandomPhysicsParams(params, rng, DEFAULT_RANDOM_PHYSICS_MIN, DEFAULT_RANDOM_PHYSICS_MAX);
