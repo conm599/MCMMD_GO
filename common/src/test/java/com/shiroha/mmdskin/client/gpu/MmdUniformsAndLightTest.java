@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.client.gpu;
 
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.shiroha.mmdskin.bridge.render.NativeDrawCommand;
+import com.shiroha.mmdskin.client.draw.PipelineVariant;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
@@ -94,5 +95,17 @@ class MmdUniformsAndLightTest {
         assertEquals(2.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, false, 1.0F), 1e-6F);
         assertEquals(3.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, true, 0.0F), 1e-6F);
         assertEquals(4.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, true, 1.0F), 1e-6F);
+    }
+
+    @Test
+    void irisModeDisablesToonPipelineForWorldDraws() {
+        assertEquals(PipelineVariant.OPAQUE,
+                MmdGpuDrawDevice.resolveEffectivePipeline(PipelineVariant.TOON, true, false));
+        assertEquals(PipelineVariant.TOON,
+                MmdGpuDrawDevice.resolveEffectivePipeline(PipelineVariant.TOON, false, false));
+        assertEquals(PipelineVariant.TOON,
+                MmdGpuDrawDevice.resolveEffectivePipeline(PipelineVariant.TOON, true, true));
+        assertEquals(PipelineVariant.GLOWING,
+                MmdGpuDrawDevice.resolveEffectivePipeline(PipelineVariant.GLOWING, true, false));
     }
 }

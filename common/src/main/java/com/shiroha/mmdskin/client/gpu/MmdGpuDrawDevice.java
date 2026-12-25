@@ -743,9 +743,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     GpuTextureView resolvedView = textureView(texture);
                     boolean transparent = requiresTransparentPipeline(request.transparent(), command);
                     double distanceSquared = commandDistanceSquared(modelMatrix, command);
-                    boolean toon = isToon(request.pipeline());
+                    // 开启光影并走 Iris 实体管线时自动停用卡通渲染与描边，避免与光影冲突
+                    PipelineVariant effectivePipeline = resolveEffectivePipeline(request.pipeline(), irisMode, guiContext);
+                    boolean toon = isToon(effectivePipeline);
                     draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                            selectMainPipeline(request.pipeline(), command, transparent),
+                            selectMainPipeline(effectivePipeline, command, transparent),
                             resolvedView, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
                     if (!guiContext && toon && uniforms.outlineEnabled()
                             && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
@@ -1089,6 +1091,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         float cy = modelMatrix.m01() * lx + modelMatrix.m11() * ly + modelMatrix.m21() * lz + modelMatrix.m31();
         float cz = modelMatrix.m02() * lx + modelMatrix.m12() * ly + modelMatrix.m22() * lz + modelMatrix.m32();
         return (double) cx * cx + (double) cy * cy + (double) cz * cz;
+    }
+
+    static PipelineVariant resolveEffectivePipeline(PipelineVariant requested, boolean irisMode, boolean guiContext) {
+        if (irisMode && !guiContext && isToon(requested)) {
+            return PipelineVariant.OPAQUE;
+        }
+        return requested;
     }
 
     static PipelineVariant selectMainPipeline(PipelineVariant requested,

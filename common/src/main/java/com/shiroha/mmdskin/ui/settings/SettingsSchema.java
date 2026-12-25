@@ -204,7 +204,7 @@ public final class SettingsSchema {
                         SettingItem.bool("gpuSkinningEnabled", "GPU 蒙皮", "将骨骼蒙皮计算交由显卡完成，显著提升帧率。", null,
                                 true, false, true, true, null, null,
                                 d -> d.gpuSkinningEnabled, (d, v) -> d.gpuSkinningEnabled = v),
-                        SettingItem.floatNum("modelEmission", "模型自发光 / 夜间补光", "抬高暗处与夜间的角色亮度，保留 3渲2 立体层次（原版、3渲2 与 Iris 光影均生效）。",
+                        SettingItem.floatNum("modelEmission", "模型自发光 / 夜间补光", "抬高暗处与夜间的角色亮度，保留 3渲2 立体层次（建议开启光影时调整为 0）。",
                                 true, false, false, 0.0f, 0.0f, 1.0f, 0.05f, 2, "",
                                 null, null,
                                 d -> d.modelEmission, (d, v) -> d.modelEmission = v)
@@ -524,7 +524,8 @@ public final class SettingsSchema {
                                 d -> d.ragdollPhysicsKeepSeconds, (d, v) -> d.ragdollPhysicsKeepSeconds = v)
                 )),
                 new SettingGroup("世界交互与表现", List.of(
-                        SettingItem.bool("ragdollWorldInteractionEnabled", "布娃娃世界物理交互", "允许尸体互相堆叠并与方块、水流、爆炸和生物交互。", null,
+                        SettingItem.bool("ragdollWorldInteractionEnabled", "布娃娃世界物理交互", "允许尸体互相堆叠并与方块、水流、爆炸和生物交互。",
+                                "性能开销极高，请按配置量力开启。",
                                 false, false, false, false, d -> d.ragdollEnabled, "未生效",
                                 d -> d.ragdollWorldInteractionEnabled, (d, v) -> d.ragdollWorldInteractionEnabled = v),
                         SettingItem.enumChoice("ragdollWorldInteractionTier", "世界物理交互档位", "决定地形精度与求解器迭代次数。",
@@ -553,7 +554,7 @@ public final class SettingsSchema {
         tabs.add(new SettingTab("shader", "光影兼容（测试/实验性）", false, List.of(
                 new SettingGroup("Iris 实体管线 [测试 / 实验性]", List.of(
                         SettingItem.bool("irisShaderEntityCompatEnabled", "光影时走 Iris 实体管线",
-                                "目前支持 Fabric 端；开启后角色吃光影光照与泛光。",
+                                "目前支持 Fabric 端；开启后角色吃光影光照与泛光，并自动停用卡通渲染与描边。",
                                 "部分光影包（如 MakeUp）可能出现表面噪点或性能下降，出现问题请关闭。",
                                 true, true, false, false, null, null,
                                 d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v),
