@@ -593,7 +593,7 @@ public final class ModConfigScreen {
                 .startBooleanToggle(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics"),
                         data.ragdollRandomPhysicsEnabled)
-                .setDefaultValue(false)
+                .setDefaultValue(true)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics.tooltip"))
                 .setSaveConsumer(value -> data.ragdollRandomPhysicsEnabled = value)
                 .build();
@@ -603,7 +603,7 @@ public final class ModConfigScreen {
                 .startIntSlider(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_min"),
                         Math.round(Math.max(0.0F, Math.min(5.0F, data.ragdollRandomPhysicsMin)) * 20.0F), 0, 100)
-                .setDefaultValue(26)
+                .setDefaultValue(4)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_min.tooltip"))
                 .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
                 .setRequirement(Requirement.isTrue(randomPhysicsEntry))
@@ -614,7 +614,7 @@ public final class ModConfigScreen {
                 .startIntSlider(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_max"),
                         Math.round(Math.max(0.0F, Math.min(5.0F, data.ragdollRandomPhysicsMax)) * 20.0F), 0, 100)
-                .setDefaultValue(75)
+                .setDefaultValue(34)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_random_physics_max.tooltip"))
                 .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
                 .setRequirement(Requirement.isTrue(randomPhysicsEntry))
@@ -730,7 +730,7 @@ public final class ModConfigScreen {
                 .startIntSlider(
                         Component.translatable("gui.mmdskin.mod_settings.ragdoll_joint_strength"),
                         Math.round(data.ragdollJointStrength * 20.0F), 6, 80)
-                .setDefaultValue(28)
+                .setDefaultValue(24)
                 .setTooltip(Component.translatable("gui.mmdskin.mod_settings.ragdoll_joint_strength.tooltip"))
                 .setTextGetter(value -> Component.literal(String.format("%.2f", value.intValue() / 20.0F)))
                 .setSaveConsumer(value -> data.ragdollJointStrength = value.intValue() / 20.0F)
