@@ -444,7 +444,8 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     void submit(RenderPass pass, PipelineVariant variant, boolean transparent,
                 int drawIndex, int startQuad, int quadCount,
-                GpuTextureView albedoView, GpuSampler sampler) {
+                GpuTextureView albedoView, GpuSampler sampler,
+                MmdGpuDrawDevice.SubmitState state) {
         if (quadCount <= 0 || !hasGeometry()) {
             return;
         }
@@ -463,9 +464,13 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             }
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
-        GpuTextureView overlayView = mc.gameRenderer.overlayTexture().getTextureView();
-        GpuTextureView lightmapView = mc.gameRenderer.lightmap();
+        GpuTextureView overlayView = state != null ? state.cachedOverlayView : null;
+        GpuTextureView lightmapView = state != null ? state.cachedLightmapView : null;
+        if (overlayView == null || lightmapView == null) {
+            Minecraft mc = Minecraft.getInstance();
+            overlayView = mc.gameRenderer.overlayTexture().getTextureView();
+            lightmapView = mc.gameRenderer.lightmap();
+        }
         if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
             return;
         }
@@ -474,15 +479,54 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         int indexCount = quadCount * 6;
         GpuBuffer indexBuf = quadIndices.getBuffer(Math.max((startQuad + quadCount) * 6, 6));
 
-        pass.setPipeline(targetPipeline);
-        pass.setUniform("DynamicTransforms", transform);
-        if (albedoView != null && !albedoView.isClosed()) {
-            pass.bindTexture("Sampler0", albedoView, sampler);
+        if (state == null || state.lastPipeline != targetPipeline) {
+            pass.setPipeline(targetPipeline);
+            if (state != null) {
+                state.lastPipeline = targetPipeline;
+                state.lastTransform = null;
+                state.lastSampler0 = null;
+                state.lastOverlay = null;
+                state.lastLightmap = null;
+            }
         }
-        pass.bindTexture("Sampler1", overlayView, sampler);
-        pass.bindTexture("Sampler2", lightmapView, sampler);
-        pass.setVertexBuffer(0, vertexBuffer.slice());
-        pass.setIndexBuffer(indexBuf, quadIndices.type());
+        if (state == null || state.lastTransform != transform) {
+            pass.setUniform("DynamicTransforms", transform);
+            if (state != null) {
+                state.lastTransform = transform;
+            }
+        }
+        if (albedoView != null && !albedoView.isClosed() && (state == null || state.lastSampler0 != albedoView)) {
+            pass.bindTexture("Sampler0", albedoView, sampler);
+            if (state != null) {
+                state.lastSampler0 = albedoView;
+            }
+        }
+        if (state == null || state.lastOverlay != overlayView) {
+            pass.bindTexture("Sampler1", overlayView, sampler);
+            if (state != null) {
+                state.lastOverlay = overlayView;
+            }
+        }
+        if (state == null || state.lastLightmap != lightmapView) {
+            pass.bindTexture("Sampler2", lightmapView, sampler);
+            if (state != null) {
+                state.lastLightmap = lightmapView;
+            }
+        }
+        if (state == null || state.lastVertexBuffer != vertexBuffer) {
+            pass.setVertexBuffer(0, vertexBuffer.slice());
+            if (state != null) {
+                state.lastVertexBuffer = vertexBuffer;
+            }
+        }
+        com.mojang.blaze3d.IndexType indexType = quadIndices.type();
+        if (state == null || state.lastIndexBuffer != indexBuf || state.lastIndexType != indexType) {
+            pass.setIndexBuffer(indexBuf, indexType);
+            if (state != null) {
+                state.lastIndexBuffer = indexBuf;
+                state.lastIndexType = indexType;
+            }
+        }
         pass.drawIndexed(indexCount, 1, startQuad * 6, 0, 0);
     }
 

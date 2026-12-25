@@ -84,6 +84,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private final Map<GpuTexture, GpuTextureView> textureViews = new IdentityHashMap<>();
     private final MmdIrisCompatBatch irisBatch = new MmdIrisCompatBatch();
     private final Map<Long, StaticIrisCorpse> staticIrisCorpses = new HashMap<>();
+    private final SubmitState submitState = new SubmitState();
     private GpuTexture whiteTexture;
     private GpuSampler sampler;
     private GpuBuffer uniformBuffer;
@@ -94,6 +95,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private int preTranslucentDepthWidth;
     private int preTranslucentDepthHeight;
     private boolean preTranslucentDepthValid;
+    private volatile boolean lastWorldFrameHadBypassDraws;
     private long uploadedVertexBytes;
     private long uploadCount;
     private volatile int lastFrameGpuSkinningDraws;
@@ -452,6 +454,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             lastFrameIrisRustDraws = activeIrisRustDraws + staticIrisRustDraws;
             lastFrameIrisJavaDraws = activeIrisJavaDraws + staticIrisJavaDraws;
         }
+        if (!isTargetOverride) {
+            lastWorldFrameHadBypassDraws = !bypassDraws.isEmpty();
+        }
 
         // 与 vanilla 主 pass 完全一致地用 6 参重载建 pass：
         //   createRenderPass(label, colorView, Optional.empty(), depthView, OptionalDouble.empty())
@@ -461,20 +466,23 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         // 在 Iris 光影激活且推迟到 renderLevel RETURN 绘制时，优先使用画水前快照的纯固体深度缓冲，
         // 既保留固体方块遮挡，又避免水面深度把水下角色身体裁掉。
         GpuTextureView passDepth = resolveWorldPassDepth(depth, isTargetOverride);
+        GpuTextureView fallbackView = textureView(fallback);
+        GpuSampler boundSampler = sampler();
         try (RenderPass pass = encoder.createRenderPass(
                 () -> isTargetOverride ? "MMD inventory PiP pass" : "MMD entity pass",
                 color,
                 java.util.Optional.empty(),
                 passDepth,
                 java.util.OptionalDouble.empty())) {
+            submitState.reset();
             RenderSystem.bindDefaultUniforms(pass);
             if (irisMode) {
                 for (int index = 0; index < irisDraws.size(); index++) {
-                    submit(pass, irisDraws.get(index), index, fallback, true);
+                    submit(pass, irisDraws.get(index), index, fallbackView, boundSampler, true);
                 }
             }
             for (int index = 0; index < bypassDraws.size(); index++) {
-                submit(pass, bypassDraws.get(index), index, fallback, false);
+                submit(pass, bypassDraws.get(index), index, fallbackView, boundSampler, false);
             }
         } finally {
             // 26.3 的 CommandEncoder 是"记录式"的：不调用 submit()，这一帧录进去的
@@ -496,6 +504,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     public void snapshotPreTranslucentDepth() {
         RenderSystem.assertOnRenderThread();
         if (closed || !IrisCompatibility.isShaderPackActive() || IrisCompatibility.isShadowPass()) {
+            preTranslucentDepthValid = false;
+            return;
+        }
+        // 开启 Iris 实体兼容且上一世界帧不存在绕过绘制时，模型在画水前已直接提交进主缓冲，
+        // 无需每帧额外执行一次全屏深度拷贝与独立 CommandEncoder.submit()。
+        if (ConfigManager.isIrisShaderEntityCompatEnabled() && !lastWorldFrameHadBypassDraws) {
             preTranslucentDepthValid = false;
             return;
         }
@@ -618,18 +632,19 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     }
                     TextureLease textureLease = acquireTexture(mesh, commandIndex, command);
                     GpuTexture texture = texture(textureLease, fallback);
+                    GpuTextureView resolvedView = textureView(texture);
                     boolean transparent = requiresTransparentPipeline(request.transparent(), command);
                     double distanceSquared = commandDistanceSquared(modelMatrix, command);
                     boolean toon = isToon(request.pipeline());
                     draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                             selectMainPipeline(request.pipeline(), command, transparent),
-                            texture, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
+                            resolvedView, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
                     if (!guiContext && toon && uniforms.outlineEnabled()
                             && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
                             && mesh.outlineIndexBuffer != null) {
                         draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                                 PipelineVariant.TOON_OUTLINE,
-                                texture, null, transparent, distanceSquared, sequence++, true, false, -1, 0));
+                                resolvedView, null, transparent, distanceSquared, sequence++, true, false, -1, 0));
                     }
                 }
             } catch (RuntimeException exception) {
@@ -789,25 +804,58 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return sig;
     }
 
-    private void submit(RenderPass pass, PreparedDraw draw, int slot, GpuTexture fallback, boolean irisMode) {
+    static final class SubmitState {
+        RenderPipeline lastPipeline;
+        GpuTextureView lastSampler0;
+        GpuTextureView lastOverlay;
+        GpuTextureView lastLightmap;
+        GpuBuffer lastVertexBuffer;
+        GpuBuffer lastIndexBuffer;
+        IndexType lastIndexType;
+        com.mojang.blaze3d.buffers.GpuBufferSlice lastTransform;
+        GpuTextureView cachedOverlayView;
+        GpuTextureView cachedLightmapView;
+
+        void reset() {
+            lastPipeline = null;
+            lastSampler0 = null;
+            lastOverlay = null;
+            lastLightmap = null;
+            lastVertexBuffer = null;
+            lastIndexBuffer = null;
+            lastIndexType = null;
+            lastTransform = null;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.gameRenderer != null) {
+                cachedOverlayView = mc.gameRenderer.overlayTexture().getTextureView();
+                cachedLightmapView = mc.gameRenderer.lightmap();
+            } else {
+                cachedOverlayView = null;
+                cachedLightmapView = null;
+            }
+        }
+    }
+
+    private void submit(RenderPass pass, PreparedDraw draw, int slot,
+                        GpuTextureView fallbackView, GpuSampler boundSampler, boolean irisMode) {
         NativeDrawCommand command = draw.command();
         GpuMesh mesh = draw.mesh();
         if (irisMode) {
             if (draw.irisQuadCount() <= 0) {
                 return;
             }
-            GpuTexture texture = draw.texture() == null ? fallback : draw.texture();
-            GpuTextureView view = textureView(texture);
+            GpuTextureView view = draw.textureView() == null || draw.textureView().isClosed()
+                    ? fallbackView : draw.textureView();
             if (draw.request().bypassIris()) {
                 StaticIrisCorpse entry = staticIrisCorpses.get(draw.request().model().modelInstanceId());
                 if (entry != null) {
                     entry.batch.submit(pass, draw.pipeline(), draw.transparent(),
-                            0, draw.irisStartQuad(), draw.irisQuadCount(), view, sampler());
+                            0, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler, submitState);
                 }
                 return;
             }
             irisBatch.submit(pass, draw.pipeline(), draw.transparent(),
-                    slot, draw.irisStartQuad(), draw.irisQuadCount(), view, sampler());
+                    slot, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler, submitState);
             return;
         }
         RenderPipeline pipeline = MmdRenderPipelines.compiledPipeline(draw.pipeline(), mesh.gpuSkinning);
@@ -816,7 +864,14 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             MmdRenderPipelines.logMissingPipeline(draw.pipeline(), mesh.gpuSkinning);
             return;
         }
-        pass.setPipeline(pipeline);
+        if (submitState.lastPipeline != pipeline) {
+            pass.setPipeline(pipeline);
+            submitState.lastPipeline = pipeline;
+            submitState.lastTransform = null;
+            submitState.lastSampler0 = null;
+            submitState.lastOverlay = null;
+            submitState.lastLightmap = null;
+        }
         int stride = uniformStride();
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK,
                 uniformBuffer.slice((long) slot * stride, stride));
@@ -824,13 +879,22 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             pass.setUniform(MmdRenderPipelines.MMD_BONES_BLOCK,
                     mesh.boneBuffer.slice((long) draw.commandIndex() * BONE_SLOT_BYTES, BONE_SLOT_BYTES));
         }
-        GpuTexture texture = draw.texture() == null ? fallback : draw.texture();
-        GpuTextureView view = textureView(texture);
-        if (view != null) {
-            pass.bindTexture("Sampler0", view, sampler());
+        GpuTextureView view = draw.textureView() == null || draw.textureView().isClosed()
+                ? fallbackView : draw.textureView();
+        if (view != null && !view.isClosed() && submitState.lastSampler0 != view) {
+            pass.bindTexture("Sampler0", view, boundSampler);
+            submitState.lastSampler0 = view;
         }
-        pass.setVertexBuffer(0, mesh.vertexBuffer.slice());
-        pass.setIndexBuffer(draw.outline() ? mesh.outlineIndexBuffer : mesh.indexBuffer, mesh.indexType);
+        if (submitState.lastVertexBuffer != mesh.vertexBuffer) {
+            pass.setVertexBuffer(0, mesh.vertexBuffer.slice());
+            submitState.lastVertexBuffer = mesh.vertexBuffer;
+        }
+        GpuBuffer targetIdx = draw.outline() ? mesh.outlineIndexBuffer : mesh.indexBuffer;
+        if (submitState.lastIndexBuffer != targetIdx || submitState.lastIndexType != mesh.indexType) {
+            pass.setIndexBuffer(targetIdx, mesh.indexType);
+            submitState.lastIndexBuffer = targetIdx;
+            submitState.lastIndexType = mesh.indexType;
+        }
         pass.drawIndexed(command.indexCount(), 1, command.firstIndex(), 0, 0);
     }
 
@@ -1292,7 +1356,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             NativeDrawCommand command,
             int commandIndex,
             PipelineVariant pipeline,
-            GpuTexture texture,
+            GpuTextureView textureView,
             TextureLease textureLease,
             boolean transparent,
             double distanceSquared,
@@ -1303,7 +1367,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             int irisQuadCount) {
         PreparedDraw withIrisRange(int startQuad, int quadCount) {
             return new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                    pipeline, texture, textureLease, transparent, distanceSquared,
+                    pipeline, textureView, textureLease, transparent, distanceSquared,
                     sequence, outline, guiContext, startQuad, quadCount);
         }
     }
