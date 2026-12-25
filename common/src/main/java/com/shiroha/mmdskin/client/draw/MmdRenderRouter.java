@@ -102,7 +102,6 @@ public final class MmdRenderRouter {
                                 look.x, look.y, look.z, snapshot.cameraDistanceSquared())) {
                             model.setPhysicsEnabled(false);
                             runtime.frameUpdater().markCulled(model);
-                            lease.close();
                             return Result.SUPPRESSED;
                         }
                     }
