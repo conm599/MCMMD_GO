@@ -24,7 +24,7 @@ allprojects {
 	apply plugin: 'java'
 
 	group = maven_group
-	version = '1.0.25-26.4'
+	version = '1.1.0-26.4'
 
 	repositories {
 		maven { url = 'https://maven.fabricmc.net/' }
@@ -86,7 +86,7 @@ allprojects {
 
 subprojects {
 	base {
-		archivesName = "mmdskin-${project.name}"
+		archivesName = "MMD-GO-${project.name}"
 	}
 }
 

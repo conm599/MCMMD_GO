@@ -1,6 +1,6 @@
 {
-  "key.categories.mmdskin": "MMD Skin",
-  "key.category.mmdskin.main": "MMD Skin",
+  "key.categories.mmdskin": "MMD GO",
+  "key.category.mmdskin.main": "MMD GO",
   "key.mmdskin.config_wheel": "Config Wheel",
   "gui.mmdskin.config_wheel": "Config Wheel",
   "gui.mmdskin.config.model_switch": "Model",
@@ -10,7 +10,7 @@
   "gui.mmdskin.config.scene_mode": "Scene Place",
   "gui.mmdskin.config.stage_mode": "Stage Mode",
   "gui.mmdskin.config.mod_settings": "Config",
-  "gui.mmdskin.mod_settings.title": "MMD Skin - Settings",
+  "gui.mmdskin.mod_settings.title": "MMD GO - Settings",
   "gui.mmdskin.mod_settings.category.render": "Render Settings",
   "gui.mmdskin.mod_settings.category.performance": "Performance Settings",
   "gui.mmdskin.mod_settings.category.mob_replacement": "Mob Replacement",
