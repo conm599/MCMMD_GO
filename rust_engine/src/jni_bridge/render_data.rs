@@ -544,20 +544,6 @@ fn encode_draw_command(
 }
 
 fn should_outline(model: &MmdModel, material_index: usize) -> bool {
-    const FACE_TOKENS: [&str; 12] = [
-        "eye",
-        "eyes",
-        "eyebrow",
-        "mouth",
-        "pupil",
-        "iris",
-        "眼",
-        "目",
-        "眉",
-        "口",
-        "瞳",
-        "まつげ",
-    ];
     let Some(material) = model.materials.get(material_index) else {
         return false;
     };
@@ -565,11 +551,24 @@ fn should_outline(model: &MmdModel, material_index: usize) -> bool {
         .ok()
         .and_then(|index| model.texture_paths.get(index))
         .map_or("", String::as_str);
-    let name = material.name.to_lowercase();
-    let texture = texture.to_lowercase();
-    !FACE_TOKENS
-        .iter()
-        .any(|token| name.contains(token) || texture.contains(token))
+    !contains_face_token(&material.name) && !contains_face_token(texture)
+}
+
+fn contains_face_token(s: &str) -> bool {
+    const ASCII_TOKENS: [&[u8]; 6] = [b"eye", b"eyes", b"eyebrow", b"mouth", b"pupil", b"iris"];
+    const CJK_TOKENS: [&str; 6] = ["眼", "目", "眉", "口", "瞳", "まつげ"];
+    if CJK_TOKENS.iter().any(|token| s.contains(token)) {
+        return true;
+    }
+    let bytes = s.as_bytes();
+    for token in ASCII_TOKENS {
+        if bytes.len() >= token.len()
+            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// 计算一段索引所引用顶点的中心（用于透明排序的距离估算）

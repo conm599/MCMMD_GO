@@ -43,6 +43,12 @@ public final class MmdFrameUpdater {
     public boolean updateOnce(long frameId, FrameUpdateTarget target,
                               MmdRenderSnapshot snapshot, float deltaSeconds,
                               boolean animationLodEnabled) {
+        return updateOnce(frameId, target, snapshot, deltaSeconds, animationLodEnabled, 1);
+    }
+
+    public boolean updateOnce(long frameId, FrameUpdateTarget target,
+                              MmdRenderSnapshot snapshot, float deltaSeconds,
+                              boolean animationLodEnabled, int extraInterval) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(snapshot, "snapshot");
         if (!Float.isFinite(deltaSeconds) || deltaSeconds < 0.0F) {
@@ -52,12 +58,36 @@ public final class MmdFrameUpdater {
         if (updatedTargets.put(target, Boolean.TRUE) != null) {
             return false;
         }
-        if (!animationLodEnabled) {
+        if (!animationLodEnabled && extraInterval <= 1) {
             preparation.prepare(target, snapshot);
             target.update(snapshot, deltaSeconds);
             return true;
         }
-        return advanceWithLod(target, snapshot, deltaSeconds);
+        return advanceWithLod(target, snapshot, deltaSeconds, Math.max(1, extraInterval));
+    }
+
+    /**
+     * 按距离 LOD 与同屏高精度上限排名计算本帧更新间隔（取更省的一档）。
+     */
+    public static int computeEffectiveInterval(int distanceInterval, int budgetRank,
+                                               boolean highPrecisionEnabled, int highPrecisionLimit) {
+        int base = Math.max(1, distanceInterval);
+        if (!highPrecisionEnabled || highPrecisionLimit <= 0 || budgetRank < highPrecisionLimit) {
+            return base;
+        }
+        int overflow = budgetRank - highPrecisionLimit;
+        int limitInterval = overflow < 8 ? 2 : (overflow < 16 ? 3 : 4);
+        return Math.max(base, limitInterval);
+    }
+
+    /**
+     * 视锥体剔除恢复进入视野时的累计时间钳制，防止发丝/裙摆瞬间弹飞。
+     */
+    public static float clampResumedDelta(float accumulatedDelta) {
+        if (!Float.isFinite(accumulatedDelta) || accumulatedDelta <= 0.0F) {
+            return 0.0F;
+        }
+        return Math.min(accumulatedDelta, 0.10F);
     }
 
     /**
@@ -66,8 +96,9 @@ public final class MmdFrameUpdater {
      * <p>必须攒 delta：直接把跳过的帧丢掉的话，动画会"变慢"而不是"降频"
      * （远处的模型动作会明显滞后），这是这类降频实现最容易做错的地方。
      */
-    private boolean advanceWithLod(FrameUpdateTarget target, MmdRenderSnapshot snapshot, float deltaSeconds) {
-        int interval = animationLodInterval(snapshot.cameraDistanceSquared());
+    private boolean advanceWithLod(FrameUpdateTarget target, MmdRenderSnapshot snapshot,
+                                   float deltaSeconds, int extraInterval) {
+        int interval = Math.max(animationLodInterval(snapshot.cameraDistanceSquared()), extraInterval);
         AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
         state.pendingFrames++;
         state.pendingDelta += deltaSeconds;
@@ -79,7 +110,7 @@ public final class MmdFrameUpdater {
         state.pendingFrames = 0;
         state.pendingDelta = 0.0F;
         preparation.prepare(target, snapshot);
-        target.update(snapshot, accumulatedDelta);
+        target.update(snapshot, clampResumedDelta(accumulatedDelta));
         return true;
     }
 

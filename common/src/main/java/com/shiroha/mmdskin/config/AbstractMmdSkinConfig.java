@@ -23,6 +23,10 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public float getAnimationLodFarDistance() { return data.animationLodFarDistance; }
     @Override public int getAnimationLodMediumUpdateInterval() { return data.animationLodMediumUpdateInterval; }
     @Override public int getAnimationLodFarUpdateInterval() { return data.animationLodFarUpdateInterval; }
+    @Override public boolean isHighPrecisionModelLimitEnabled() { return data.highPrecisionModelLimitEnabled; }
+    @Override public int getHighPrecisionModelLimit() { return data.highPrecisionModelLimit; }
+    @Override public String getLodPreset() { return data.lodPreset; }
+    @Override public boolean isFrustumCullingEnabled() { return data.frustumCullingEnabled; }
 
     @Override public boolean isToonRenderingEnabled() { return data.toonRenderingEnabled; }
     @Override public int getToonLevels() { return data.toonLevels; }
