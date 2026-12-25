@@ -182,7 +182,7 @@ cd ..
 
 本项目衍生自以下开源项目，依法完整保留原作者信息与上游 MIT 原始版权及许可声明（详见 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE) 与 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)）：
 
-- **上游原作**：[MC-MMD-rust](https://github.com/shiroha-233/MC-MMD-rust) — `Copyright (c) 2026 shiroha`（原 MIT 许可证，完整文本保留于 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）
+- **上游原作**：[MC-MMD-rust](https://github.com/shiroha-233/MC-MMD-rust) — `Copyright (c) 2026 shiroha`（上游最高至 **MC 1.21.5**，已停更；原 MIT 许可证完整文本保留于 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）
 - **社区前身**：[KAIMyEntity-C](https://github.com/Gengorou-C/KAIMyEntity-C)（`Gengorou-C`，MIT 许可证）
 - **原始模组**：[KAIMyEntity](https://github.com/kjkjkAIStudio/KAIMyEntity)（`kjkjkAIStudio`、`tarsin`，MIT 许可证）
 
@@ -192,8 +192,8 @@ cd ..
 
 ### 贡献者名单
 
-1. **`conm599`** — 本仓库当前维护与二次开发（26.2 / 26.3 / 26.4 适配改进、自研双模式设置 UI、Iris 兼容与 Rust 并行批量优化、第一人称视野与头部追踪校准、本地指定玩家模型、生物替换、场景与舞台联机、物理防穿模与 120 FPS 稳态修复、布娃娃世界物理交互与灵魂出窍相机）
-2. **`shiroha233`** — `MC-MMD-rust` 上游原作者（Rust 引擎与 26.x 核心架构）
+1. **`conm599`** — 本仓库维护与开发（独立完成 **Minecraft 26.2 / 26.3 / 26.4** 全版本移植与后续核心架构重构，含 RenderPearl / Blaze3D 渲染管线适配、自研双模式设置 UI、二次元赛璐珞 3渲2 与自发光、Iris 兼容与 Rust 并行批量优化、第一人称视野与头部追踪校准、本地指定玩家模型、生物替换、场景与舞台联机、物理防穿模与 120 FPS 稳态修复、布娃娃世界物理交互与灵魂出窍相机）
+2. **`shiroha233`** — `MC-MMD-rust` 上游原作者（最高至 **MC 1.21.5** 的早期版本与基础 Rust 引擎，上游已停更）
 3. **`kjkjkAIStudio`** — `KAIMyEntity` 原作者
 4. **`asuka-mio`** — 上游早期贡献者
 5. **`Gengorou-C`** — `KAIMyEntity-C` 作者
