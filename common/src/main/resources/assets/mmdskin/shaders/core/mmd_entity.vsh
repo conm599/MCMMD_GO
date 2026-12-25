@@ -2,7 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 // 文件职责：把 CPU 或 palette GPU 蒙皮后的 MMD 顶点转换到实体渲染空间。
-// MC 26.2 规范：uniform 全部改为 std140 uniform block，include 语法为 #moj_import <minecraft:xxx.glsl>。
+// MC 26.2 规范：uniform 全部改为 std140 uniform block，include 语法为 #moj_import <minecraft:xxx.glsl>.
 
 #moj_import <minecraft:light.glsl>
 #moj_import <minecraft:fog.glsl>
@@ -25,7 +25,7 @@ layout(location = 3) in vec3 Normal;
 #endif
 
 // MMD 自有 uniform 块：成员顺序必须与 MmdGpuDrawDevice 的 Std140Builder 写入顺序逐项一致，
-// std140 自然对齐后各成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224，块大小 240 字节。
+// std140 自然对齐后各成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224/240，块大小 256 字节。
 // 视图矩阵（原 vanilla DynamicTransforms 的 ModelViewMat）放在这里，
 // 这样 MMD 就完全不再占用 vanilla 动态变换槽位（那会撑爆 per-frame 槽位并触发原生崩溃）。
 layout(std140) uniform MmdUniforms {
@@ -46,6 +46,7 @@ layout(std140) uniform MmdUniforms {
     float MmdMinAlpha;
     vec3 MmdOutlineColor;
     vec3 MmdToonShadowColor;
+    vec4 MmdToonLightDir; // xyz=世界太阳/月亮方向（已钳制 Y）；w: 0=经典, 1..2=二次元普通+sunStrength, 3..4=二次元脸部+sunStrength
 };
 
 #ifdef MMD_GPU_SKINNING
@@ -90,31 +91,59 @@ void main() {
     skinNormal = safeNormalize(mat3(skinMatrix) * Normal);
     lightColor = vec4(1.0);
 #endif
+    bool isAnime = MmdToonLightDir.w >= 0.5;
+    bool isFace = MmdToonLightDir.w >= 2.5;
     vec3 transformedNormal = safeNormalize(mat3(MmdModelMat) * skinNormal);
     vec4 modelPosition = MmdModelMat * vec4(skinPosition, 1.0);
     vec4 baseViewPosition = MmdViewMat * modelPosition;
     float viewDepth = length(baseViewPosition.xyz);
     outlineFade = 1.0 - smoothstep(25.0, 40.0, viewDepth);
 #ifdef MMD_OUTLINE
-    float distanceWidth = mix(0.8, 1.2, smoothstep(0.0, 25.0, viewDepth));
+    float distanceWidth;
+    if (isAnime) {
+        distanceWidth = mix(0.65, 1.35, smoothstep(0.0, 20.0, viewDepth))
+            * clamp(viewDepth * 0.25, 0.75, 1.6);
+        if (isFace) {
+            distanceWidth *= 0.45;
+        }
+    } else {
+        distanceWidth = mix(0.8, 1.2, smoothstep(0.0, 25.0, viewDepth));
+    }
     modelPosition.xyz += transformedNormal * MmdOutlineWidth * distanceWidth;
 #endif
     vec4 viewPos = MmdViewMat * modelPosition;
     gl_Position = ProjMat * viewPos;
 
-    // 雾拆成球面/柱面两个距离；沿用 1.21.5 的视空间位置，保证与旧版视觉一致。
+    // 26.3 的雾拆成球面/柱面两个距离；沿用 1.21.5 的视空间位置，保证与旧版视觉一致。
     sphericalVertexDistance = fog_spherical_distance(viewPos.xyz);
     cylindricalVertexDistance = fog_cylindrical_distance(viewPos.xyz);
 
+#ifdef MMD_TOON
+    if (isAnime) {
+        // 二次元模式跳过原版双重方向光，避免与赛璐珞色阶叠加发灰。
+        vertexColor = lightColor;
+    } else {
+        vertexColor = minecraft_mix_light(
+            Light0_Direction,
+            Light1_Direction,
+            transformedNormal,
+            lightColor
+        );
+    }
+#else
     vertexColor = minecraft_mix_light(
         Light0_Direction,
         Light1_Direction,
         transformedNormal,
         lightColor
     );
+#endif
     texCoord0 = UV0;
     viewNormal = safeNormalize(mat3(MmdViewMat) * transformedNormal);
     bool isGui = MmdFogFactor < 0.5;
     viewPosition = isGui ? vec3(0.0, 0.0, -1.0) : viewPos.xyz;
-    viewLightDirection = safeNormalize(mat3(MmdViewMat) * (isGui ? Light0_Direction : vec3(1.0, 0.75, 0.0)));
+    vec3 worldLightDir = isGui
+        ? Light0_Direction
+        : (isAnime ? safeNormalize(MmdToonLightDir.xyz) : vec3(1.0, 0.75, 0.0));
+    viewLightDirection = safeNormalize(mat3(MmdViewMat) * worldLightDir);
 }
