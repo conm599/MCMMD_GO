@@ -195,6 +195,19 @@ impl MorphManager {
 
     /// 应用所有 Morph（遵循 MMD 规范，Group/Flip 递归展开）
     pub fn apply_morphs(&mut self, bone_manager: &mut BoneManager, positions: &mut [Vec3]) {
+        self.apply_morphs_internal(Some(bone_manager), positions);
+    }
+
+    /// 仅应用非骨骼 Morph（顶点/材质/UV），供切换蒙皮后端时重建顶点基线而不重复叠加骨骼偏移。
+    pub fn apply_morphs_without_bones(&mut self, positions: &mut [Vec3]) {
+        self.apply_morphs_internal(None, positions);
+    }
+
+    fn apply_morphs_internal(
+        &mut self,
+        mut bone_manager: Option<&mut BoneManager>,
+        positions: &mut [Vec3],
+    ) {
         for result in &mut self.material_morph_results {
             result.reset();
         }
@@ -213,7 +226,7 @@ impl MorphManager {
                 &mut self.uv_morph_deltas,
                 morph_idx,
                 weight,
-                bone_manager,
+                bone_manager.as_deref_mut(),
                 positions,
                 0,
             );
@@ -314,7 +327,7 @@ fn apply_single_morph(
     uv_morph_deltas: &mut [Vec2],
     morph_idx: usize,
     effective_weight: f32,
-    bone_manager: &mut BoneManager,
+    mut bone_manager: Option<&mut BoneManager>,
     positions: &mut [Vec3],
     depth: u32,
 ) {
@@ -335,7 +348,9 @@ fn apply_single_morph(
             apply_vertex_morph(&morph.vertex_offsets, effective_weight, positions);
         }
         MorphType::Bone => {
-            apply_bone_morph(&morph.bone_offsets, effective_weight, bone_manager);
+            if let Some(bm) = bone_manager.as_deref_mut() {
+                apply_bone_morph(&morph.bone_offsets, effective_weight, bm);
+            }
         }
         MorphType::Group => {
             for sub in &morph.group_offsets {
@@ -347,7 +362,7 @@ fn apply_single_morph(
                         uv_morph_deltas,
                         sub_idx,
                         effective_weight * sub.influence,
-                        bone_manager,
+                        bone_manager.as_deref_mut(),
                         positions,
                         depth + 1,
                     );
@@ -369,7 +384,7 @@ fn apply_single_morph(
                         uv_morph_deltas,
                         sub_idx,
                         sub_influence,
-                        bone_manager,
+                        bone_manager.as_deref_mut(),
                         positions,
                         depth + 1,
                     );

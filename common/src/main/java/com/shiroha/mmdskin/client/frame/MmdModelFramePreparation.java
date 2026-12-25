@@ -23,13 +23,7 @@ public final class MmdModelFramePreparation implements FrameUpdatePreparation {
         if (!(target instanceof MmdModelInstance model)) {
             return;
         }
-        // 仅在玩家开启“光影时走 Iris 实体管线”且 Iris 光影激活时切到 CPU 蒙皮。
-        boolean useIrisEntityPath = IrisCompatibility.isShaderPackActive()
-                && ConfigManager.isIrisShaderEntityCompatEnabled();
-        model.setGpuSkinningEnabled(
-                ConfigManager.isGpuSkinningEnabled()
-                        && MmdRenderPipelines.isGpuReady()
-                        && !useIrisEntityPath);
+        model.setGpuSkinningEnabled(shouldUseGpuSkinning());
         animations.apply(model, snapshot.animationIntent());
         MmdModelMotion motion = snapshot.motion();
         if (motion.synchronizeNative()) {
@@ -39,5 +33,17 @@ public final class MmdModelFramePreparation implements FrameUpdatePreparation {
                     motion.z() * NATIVE_WORLD_SCALE,
                     motion.yawRadians());
         }
+    }
+
+    /**
+     * 统一判定当前渲染环境下模型应使用的蒙皮后端。
+     * 仅在玩家开启“光影时走 Iris 实体管线”且 Iris 光影激活时切到 CPU 蒙皮。
+     */
+    public static boolean shouldUseGpuSkinning() {
+        boolean useIrisEntityPath = IrisCompatibility.isShaderPackActive()
+                && ConfigManager.isIrisShaderEntityCompatEnabled();
+        return ConfigManager.isGpuSkinningEnabled()
+                && MmdRenderPipelines.isGpuReady()
+                && !useIrisEntityPath;
     }
 }
