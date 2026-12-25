@@ -108,4 +108,13 @@ class MmdUniformsAndLightTest {
         assertEquals(PipelineVariant.GLOWING,
                 MmdGpuDrawDevice.resolveEffectivePipeline(PipelineVariant.GLOWING, true, false));
     }
+
+    @Test
+    void toonReliefStrengthPreservesTorchShadingWhileSuppressingUnlitCave() {
+        assertEquals(0.0F, MmdGpuDrawDevice.computeToonReliefStrength(0.0F, 0.0F), 1e-6F);
+        assertEquals(0.65F, MmdGpuDrawDevice.computeToonReliefStrength(0.0F, 1.0F), 1e-6F);
+        assertEquals(0.325F, MmdGpuDrawDevice.computeToonReliefStrength(0.0F, 0.5F), 1e-6F);
+        assertEquals(1.0F, MmdGpuDrawDevice.computeToonReliefStrength(1.0F, 0.0F), 1e-6F);
+        assertEquals(1.0F, MmdGpuDrawDevice.computeToonReliefStrength(1.0F, 1.0F), 1e-6F);
+    }
 }

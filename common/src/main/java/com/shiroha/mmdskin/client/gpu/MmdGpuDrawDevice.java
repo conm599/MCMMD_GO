@@ -840,9 +840,21 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(guiContext ? 0.0F : 1.0F)
                     .putFloat(guiContext && !draw.transparent() ? 1.0F : 0.0F)
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
-                    .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB())
-                    .putVec4(uniforms.sunDirX(), uniforms.sunDirY(), uniforms.sunDirZ(),
-                            computeToonStyleFlag(draw, uniforms.toonStyle(), uniforms.dayFactor(), guiContext));
+                    .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB());
+            int packedLight = draw.request().snapshot().packedLight();
+            float sunStrength = guiContext
+                    ? 1.0F
+                    : uniforms.dayFactor() * Math.clamp(((packedLight >>> 16) & 0xFFFF) / 240.0F, 0.0F, 1.0F);
+            float blockStrength = guiContext
+                    ? 0.0F
+                    : Math.clamp((packedLight & 0xFFFF) / 240.0F, 0.0F, 1.0F);
+            float reliefStrength = computeToonReliefStrength(sunStrength, blockStrength);
+            boolean useLocalBlockDir = !guiContext && sunStrength < blockStrength * 0.5F && blockStrength > 0.05F;
+            float dirX = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_X : uniforms.sunDirX();
+            float dirY = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_Y : uniforms.sunDirY();
+            float dirZ = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_Z : uniforms.sunDirZ();
+            builder.putVec4(dirX, dirY, dirZ,
+                    computeToonStyleFlag(draw, uniforms.toonStyle(), reliefStrength));
         }
         uniformStaging.position(0);
         uniformStaging.limit(totalBytes);
@@ -850,7 +862,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     }
 
     /**
-     * UBO 槽位步长：内容 240 字节，偏移按设备对齐值向上取整。
+     * UBO 槽位步长：内容 256 字节，偏移按设备对齐值向上取整。
      */
     private int uniformStride() {
         int stride = uniformStride;
@@ -1054,15 +1066,28 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return (face ? 3.0F : 1.0F) + clamped;
     }
 
-    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle, float dayFactor, boolean guiContext) {
+    private static final float LOCAL_BLOCK_LIGHT_DIR_X = 0.36F / 1.00F;
+    private static final float LOCAL_BLOCK_LIGHT_DIR_Y = 0.84F / 1.00F;
+    private static final float LOCAL_BLOCK_LIGHT_DIR_Z = 0.40F / 1.00F;
+
+    /**
+     * 计算二次元 3渲2 的有效立体明暗强度：
+     * - 晒不到太阳且无火把（sun=0, block=0）：返回 0.0（完全沉暗、对太阳零反应）；
+     * - 室内/矿洞/夜晚有火把等方块光源（block>0）：保留柔和立体感（最高 0.65），不发平；
+     * - 白天露天：完整 1.0 赛璐珞对比。
+     */
+    static float computeToonReliefStrength(float sunStrength, float blockStrength) {
+        float sun = Math.clamp(Float.isFinite(sunStrength) ? sunStrength : 0.0F, 0.0F, 1.0F);
+        float block = Math.clamp(Float.isFinite(blockStrength) ? blockStrength : 0.0F, 0.0F, 1.0F);
+        return Math.max(sun, block * 0.65F);
+    }
+
+    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle, float reliefStrength) {
         if (toonStyle != 1 || (!isToon(draw.pipeline()) && !draw.outline())) {
             return 0.0F;
         }
-        float sunStrength = guiContext
-                ? 1.0F
-                : dayFactor * Math.clamp(((draw.request().snapshot().packedLight() >>> 16) & 0xFFFF) / 240.0F, 0.0F, 1.0F);
         boolean face = (draw.command().flags() & NativeDrawCommand.FLAG_FACE) != 0;
-        return encodeToonStyleFlag(true, face, sunStrength);
+        return encodeToonStyleFlag(true, face, reliefStrength);
     }
 
     static int boostPackedLight(int packedLight, float emission) {
