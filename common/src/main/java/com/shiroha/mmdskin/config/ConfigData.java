@@ -140,6 +140,11 @@ public class ConfigData {
     public boolean vrEnabled = false;
     public float vrArmIKStrength = 1.0f;
 
+    /** 设置界面是否展开高级选项（false=普通界面，true=高级选项全量页签）。 */
+    public boolean settingsAdvancedMode = false;
+    /** 全局质量（性能权衡）预设：LOW / MEDIUM / HIGH / ULTRA / CUSTOM。 */
+    public String globalQualityPreset = "MEDIUM";
+
     public Map<String, String> mobModelReplacements = new LinkedHashMap<>();
 
     public static ConfigData load(Path configPath) {
@@ -282,6 +287,8 @@ public class ConfigData {
                 ? 0.0f
                 : clamp(firstPersonNeckCutOffset, -4.0f, 4.0f);
         vrArmIKStrength = !Float.isFinite(vrArmIKStrength) ? 1.0f : clamp(vrArmIKStrength, 0.0f, 1.0f);
+        globalQualityPreset = com.shiroha.mmdskin.ui.settings.SettingsPresets.QualityPreset
+                .fromId(globalQualityPreset).id();
     }
 
     /** 尸体保留模式只接受三种取值，未知值回退到 NEARBY。 */
