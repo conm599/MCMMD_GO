@@ -23,6 +23,7 @@ const DRAW_VISIBLE: u32 = 1 << 0;
 const DRAW_DOUBLE_SIDED: u32 = 1 << 1;
 const DRAW_TRANSPARENT: u32 = 1 << 2;
 const DRAW_OUTLINE: u32 = 1 << 3;
+const DRAW_FACE: u32 = 1 << 4;
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -862,6 +863,7 @@ pub(crate) struct StaticRenderCache {
     material_count: usize,
     indices_valid: bool,
     should_outline: Vec<bool>,
+    is_face: Vec<bool>,
     submesh_centers: Vec<[f32; 3]>,
 }
 
@@ -893,6 +895,9 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
     let should_outline: Vec<bool> = (0..model.materials.len())
         .map(|i| compute_should_outline(model, i))
         .collect();
+    let is_face: Vec<bool> = (0..model.materials.len())
+        .map(|i| compute_is_face(model, i))
+        .collect();
     let submesh_centers: Vec<[f32; 3]> = model
         .submeshes
         .iter()
@@ -911,6 +916,7 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
         material_count: key.3,
         indices_valid,
         should_outline,
+        is_face,
         submesh_centers,
     });
     let mut guard = model
@@ -1117,6 +1123,9 @@ fn encode_draw_command(
     if should_outline(cache, material_index) {
         flags |= DRAW_OUTLINE;
     }
+    if is_face(cache, material_index) {
+        flags |= DRAW_FACE;
+    }
     let center = source.center();
     let (palette_offset, palette_count) = source.palette_range();
 
@@ -1142,6 +1151,49 @@ fn encode_draw_command(
 
 fn should_outline(cache: &StaticRenderCache, material_index: usize) -> bool {
     cache.should_outline.get(material_index).copied().unwrap_or(false)
+}
+
+fn is_face(cache: &StaticRenderCache, material_index: usize) -> bool {
+    cache.is_face.get(material_index).copied().unwrap_or(false)
+}
+
+fn compute_is_face(model: &MmdModel, material_index: usize) -> bool {
+    let Some(material) = model.materials.get(material_index) else {
+        return false;
+    };
+    is_face_material_name(&material.name)
+}
+
+/// 轻量脸部材质识别（仅加载建缓存时运行一次），用于二次元 3渲2 柔和阴影与细描边。
+fn is_face_material_name(name: &str) -> bool {
+    const EXCLUDE_CJK: [&str; 12] = ["髮", "髪", "发", "眼", "目", "眉", "睫", "まつげ", "瞳", "口", "齿", "歯"];
+    const EXCLUDE_ASCII: [&[u8]; 10] = [
+        b"hair", b"eye", b"brow", b"lash", b"pupil", b"iris", b"mouth", b"tooth", b"teeth", b"lip",
+    ];
+    if EXCLUDE_CJK.iter().any(|t| name.contains(t)) {
+        return false;
+    }
+    let bytes = name.as_bytes();
+    for token in EXCLUDE_ASCII {
+        if bytes.len() >= token.len()
+            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
+        {
+            return false;
+        }
+    }
+    const FACE_CJK: [&str; 6] = ["脸", "顔", "颜", "頬", "ほほ", "鼻"];
+    const FACE_ASCII: [&[u8]; 4] = [b"skin_face", b"face", b"head", b"cheek"];
+    if FACE_CJK.iter().any(|t| name.contains(t)) {
+        return true;
+    }
+    for token in FACE_ASCII {
+        if bytes.len() >= token.len()
+            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn compute_should_outline(model: &MmdModel, material_index: usize) -> bool {
@@ -1678,5 +1730,18 @@ mod tests {
         .unwrap();
         assert_eq!(batch_q, 3);
         assert_eq!(batch_buf, single_buf);
+    }
+
+    #[test]
+    fn face_material_detection_should_match_faces_and_exclude_hair_eyes_mouth() {
+        for matched in ["脸", "顔", "颜", "face", "Face_Skin", "skin_face", "head", "cheek"] {
+            assert!(is_face_material_name(matched), "expected face match for {matched}");
+        }
+        for excluded in [
+            "hair", "face_hair", "eye", "eyebrow", "eyelash", "mouth", "lip",
+            "前髮", "髪", "眼", "目", "眉", "睫", "口", "歯", "body", "skirt",
+        ] {
+            assert!(!is_face_material_name(excluded), "expected exclusion for {excluded}");
+        }
     }
 }

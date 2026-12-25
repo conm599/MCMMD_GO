@@ -22,6 +22,7 @@ public record NativeDrawCommand(
     public static final int FLAG_DOUBLE_SIDED = 1 << 1;
     public static final int FLAG_TRANSPARENT = 1 << 2;
     public static final int FLAG_OUTLINE = 1 << 3;
+    public static final int FLAG_FACE = 1 << 4;
 
     public NativeDrawCommand {
         if (materialId < 0 || firstIndex < 0 || indexCount < 0 || textureIndex < -1
