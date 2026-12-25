@@ -140,9 +140,13 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         this.cachedQuadCounts = new int[0];
     }
 
+    /** 原生路径成功执行但微面剔除后无剩余三角形，调用方无需再回退 Java 重算。 */
+    static final int NATIVE_RESULT_EMPTY = -2;
+
     /**
      * 优先使用 Rust rayon 并行展开 56B 退化四边形顶点直写 staging DirectByteBuffer；
-     * 若当前原生库暂未支持或返回错误，则返回 -1 由调用方回退 Java 路径。
+     * 若当前原生库暂未支持或返回错误，则返回 -1 由调用方回退 Java 路径；
+     * 若成功执行但所有三角形均被剔除，则返回 {@link #NATIVE_RESULT_EMPTY}（-2）。
      */
     int appendCommandNative(
             NativeRenderDataPort nativeData,
@@ -154,7 +158,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         }
         int triCount = command.indexCount() / 3;
         if (triCount <= 0) {
-            return -1;
+            return NATIVE_RESULT_EMPTY;
         }
         int startQuad = totalQuads;
         int neededBytes = Math.multiplyExact(totalQuads + triCount, 4 * vertexStride);
@@ -176,7 +180,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             return -1;
         }
         totalQuads += writtenQuads;
-        return writtenQuads > 0 ? startQuad : -1;
+        return writtenQuads > 0 ? startQuad : NATIVE_RESULT_EMPTY;
     }
 
     /**
