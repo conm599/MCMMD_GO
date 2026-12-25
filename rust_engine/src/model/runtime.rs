@@ -1159,6 +1159,9 @@ impl MmdModel {
 
         // GPU 拓扑缓存必须整体作废：索引缓冲内容变了，必须重建。
         *self.gpu_skinning_topology_cache() = None;
+        // 即使头身共用同一材质导致 material_visible 未变，也必须推进 material_revision，
+        // 保证 Java 侧 commandRevision 与 StaticIrisCorpse 能感知到头部掩码切换。
+        self.material_revision = self.material_revision.wrapping_add(1);
     }
 
     /// 三角形级头部隐藏当前是否真正生效（开关打开 + 掩码已经算出来）

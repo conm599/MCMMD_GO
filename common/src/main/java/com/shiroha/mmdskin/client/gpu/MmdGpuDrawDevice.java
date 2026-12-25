@@ -423,6 +423,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     StaticIrisCorpse entry = staticIrisCorpses.get(modelId);
                     if (entry == null
                             || entry.vertexRevision != mesh.uploadedRevision
+                            || entry.commandRevision != mesh.commandRevision
+                            || entry.indexCount != mesh.indexCount
                             || entry.lod != lod
                             || entry.packedLight != packedLight) {
                         if (entry == null) {
@@ -467,6 +469,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                             entry.batch.storeCache(mesh.uploadedRevision, starts, counts);
                             entry.batch.trimCpuCaches();
                             entry.vertexRevision = mesh.uploadedRevision;
+                            entry.commandRevision = mesh.commandRevision;
+                            entry.indexCount = mesh.indexCount;
                             entry.lod = lod;
                             entry.packedLight = packedLight;
                         } else {
@@ -1362,6 +1366,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private static final class StaticIrisCorpse implements AutoCloseable {
         final MmdIrisCompatBatch batch = new MmdIrisCompatBatch();
         long vertexRevision = Long.MIN_VALUE;
+        long commandRevision = Long.MIN_VALUE;
+        int indexCount = -1;
         int lod = -1;
         int packedLight = -1;
 
