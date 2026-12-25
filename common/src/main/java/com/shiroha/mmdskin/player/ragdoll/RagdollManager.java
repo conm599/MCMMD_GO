@@ -959,6 +959,9 @@ public final class RagdollManager {
             double cdz = corpse.centerZ - cameraZ;
             double distanceSquared = cdx * cdx + cdy * cdy + cdz * cdz;
             boolean visible = distanceSquared <= RENDER_CULL_DISTANCE_SQ;
+            if (!visible && corpse.physicsFrozen) {
+                continue;
+            }
 
             Matrix4f transform = new Matrix4f()
                     .translation((float) dx, (float) dy, (float) dz)
