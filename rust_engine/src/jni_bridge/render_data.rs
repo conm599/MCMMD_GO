@@ -86,7 +86,10 @@ pub fn describe_mesh(model: &MmdModel) -> BridgeResult<MeshDescription> {
                 topology.palette_bones.len(),
             )
         } else {
-            validate_indices(model)?;
+            let cache = static_render_cache(model);
+            if !cache.indices_valid {
+                validate_indices(model)?;
+            }
             (
                 model.vertices.len(),
                 // 头部掩码生效时索引缓冲被过滤过，上传长度必须跟着变，
@@ -563,27 +566,96 @@ pub fn copy_draw_commands(model: &MmdModel, destination: &mut [u8]) -> BridgeRes
     let destination = require_direct_destination(Some(destination), byte_count)?;
     if model.gpu_skinning_enabled() {
         let topology = require_gpu_topology(model)?;
+        let cache = static_render_cache(model);
         for (chunk, draw) in destination[..byte_count]
             .chunks_exact_mut(DRAW_COMMAND_STRIDE)
             .zip(&topology.draws)
         {
-            encode_draw_command(model, chunk, DrawSource::Gpu(draw))?;
+            encode_draw_command(model, chunk, DrawSource::Gpu(draw), &cache)?;
         }
     } else {
         // CPU 路径：头部掩码生效时索引缓冲被过滤过，
         // draw command 的 firstIndex/indexCount 必须指向过滤后的区间，
         // 语义与 GPU 路径保持一致（都是相对各自索引缓冲的偏移）。
         let filter = model.cpu_head_filter();
+        let cache = static_render_cache(model);
         for (chunk, (submesh_index, submesh)) in destination[..byte_count]
             .chunks_exact_mut(DRAW_COMMAND_STRIDE)
             .zip(model.submeshes.iter().enumerate())
         {
-            let source = cpu_draw_source(model, filter, submesh_index, submesh)?;
-            encode_draw_command(model, chunk, source)?;
+            let source = cpu_draw_source(model, filter, submesh_index, submesh, &cache)?;
+            encode_draw_command(model, chunk, source, &cache)?;
         }
     }
 
     Ok(byte_count)
+}
+
+/// 随静态模型几何与材质绑定的只读缓存，避免每帧重复扫索引校验、算质心和匹配轮廓材质。
+pub(crate) struct StaticRenderCache {
+    vertex_count: usize,
+    index_count: usize,
+    submesh_count: usize,
+    material_count: usize,
+    indices_valid: bool,
+    should_outline: Vec<bool>,
+    submesh_centers: Vec<[f32; 3]>,
+}
+
+fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
+    let key = (
+        model.vertices.len(),
+        model.indices.len(),
+        model.submeshes.len(),
+        model.materials.len(),
+    );
+    {
+        let guard = model
+            .render_data_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(ref cached) = *guard {
+            if (
+                cached.vertex_count,
+                cached.index_count,
+                cached.submesh_count,
+                cached.material_count,
+            ) == key
+            {
+                return std::sync::Arc::clone(cached);
+            }
+        }
+    }
+    let indices_valid = validate_indices(model).is_ok();
+    let should_outline: Vec<bool> = (0..model.materials.len())
+        .map(|i| compute_should_outline(model, i))
+        .collect();
+    let submesh_centers: Vec<[f32; 3]> = model
+        .submeshes
+        .iter()
+        .map(|sm| {
+            let begin = (sm.begin_index as usize).min(model.indices.len());
+            let end = begin
+                .saturating_add(sm.index_count as usize)
+                .min(model.indices.len());
+            static_center(model, &model.indices[begin..end])
+        })
+        .collect();
+    let built = std::sync::Arc::new(StaticRenderCache {
+        vertex_count: key.0,
+        index_count: key.1,
+        submesh_count: key.2,
+        material_count: key.3,
+        indices_valid,
+        should_outline,
+        submesh_centers,
+    });
+    let mut guard = model
+        .render_data_cache
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    *guard = Some(std::sync::Arc::clone(&built));
+    built
 }
 
 /// CPU 路径的 draw 来源：子网格 + 它在（可能已过滤的）索引缓冲里的实际区间。
@@ -592,14 +664,13 @@ fn cpu_draw_source(
     filter: Option<&CpuHeadFilter>,
     submesh_index: usize,
     submesh: &SubMesh,
+    cache: &StaticRenderCache,
 ) -> BridgeResult<DrawSource<'static>> {
     let (first_index, index_count, center) = match filter {
         Some(filter) => {
             let (first_index, index_count) =
                 filter.ranges.get(submesh_index).copied().unwrap_or((0, 0));
-            let begin = first_index as usize;
-            let end = begin + index_count as usize;
-            let center = static_center(model, &filter.indices[begin..end]);
+            let center = filter.centers.get(submesh_index).copied().unwrap_or([0.0; 3]);
             (first_index, index_count, center)
         }
         None => {
@@ -613,7 +684,11 @@ fn cpu_draw_source(
                     model.indices.len()
                 )));
             }
-            let center = static_center(model, &model.indices[begin..end]);
+            let center = cache
+                .submesh_centers
+                .get(submesh_index)
+                .copied()
+                .unwrap_or([0.0; 3]);
             (submesh.begin_index, submesh.index_count, center)
         }
     };
@@ -750,6 +825,7 @@ fn encode_draw_command(
     model: &MmdModel,
     destination: &mut [u8],
     source: DrawSource<'_>,
+    cache: &StaticRenderCache,
 ) -> BridgeResult<()> {
     let material_id = source.material_id();
     let material_index = usize::try_from(material_id)
@@ -775,7 +851,7 @@ fn encode_draw_command(
     if alpha < 1.0 - f32::EPSILON {
         flags |= DRAW_TRANSPARENT;
     }
-    if should_outline(model, material_index) {
+    if should_outline(cache, material_index) {
         flags |= DRAW_OUTLINE;
     }
     let center = source.center();
@@ -801,7 +877,11 @@ fn encode_draw_command(
     Ok(())
 }
 
-fn should_outline(model: &MmdModel, material_index: usize) -> bool {
+fn should_outline(cache: &StaticRenderCache, material_index: usize) -> bool {
+    cache.should_outline.get(material_index).copied().unwrap_or(false)
+}
+
+fn compute_should_outline(model: &MmdModel, material_index: usize) -> bool {
     let Some(material) = model.materials.get(material_index) else {
         return false;
     };
