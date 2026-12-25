@@ -50,6 +50,8 @@ public final class RagdollWorldInteraction {
         private int visitStamp = 1;
         private float[] terrainOut = new float[1024 * 6];
         private final double[][] probeResults = new double[16][];
+        private final double[][] probeStorage = new double[16][4];
+        private int probeStorageCursor = 0;
         private final float[] impulseOut = new float[64];
         private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         private final BlockPos.MutableBlockPos neighborProbe = new BlockPos.MutableBlockPos();
@@ -218,6 +220,19 @@ public final class RagdollWorldInteraction {
 
         void clearProbes() {
             Arrays.fill(probeResults, null);
+            probeStorageCursor = 0;
+        }
+
+        double[] copyProbe(double[] src) {
+            if (src == null || src.length < 4 || probeStorageCursor >= probeStorage.length) {
+                return src;
+            }
+            double[] dst = probeStorage[probeStorageCursor++];
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = src[3];
+            return dst;
         }
     }
 
@@ -568,9 +583,10 @@ public final class RagdollWorldInteraction {
                 maxZ + 1.5));
     }
 
-    /** Level 标准流体采样适配器。 */
+    /** Level 标准流体采样适配器（复用单份 double[4]，由 computeWaterImpulses 拷入 WorldScratch 池）。 */
     public static FluidSampler levelFluidSampler(Level level) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        double[] sampleOut = new double[4];
         return (wx, wy, wz) -> {
             pos.set(Math.floor(wx), Math.floor(wy), Math.floor(wz));
             FluidState fluid = level.getFluidState(pos);
@@ -581,9 +597,12 @@ public final class RagdollWorldInteraction {
             if (!Float.isFinite(h) || h <= 0.0f) {
                 return null;
             }
-            double surfaceY = pos.getY() + h;
             Vec3 flow = fluid.getFlow(level, pos);
-            return new double[]{surfaceY, flow.x, flow.y, flow.z};
+            sampleOut[0] = pos.getY() + h;
+            sampleOut[1] = flow.x;
+            sampleOut[2] = flow.y;
+            sampleOut[3] = flow.z;
+            return sampleOut;
         };
     }
 
@@ -648,8 +667,9 @@ public final class RagdollWorldInteraction {
                 singleSample = sampler.sampleFluid(anchorX + rx, anchorY + ry - 0.12, anchorZ + rz);
             }
             if (singleSample != null) {
+                double[] copied = buf.copyProbe(singleSample);
                 for (int i = 0; i < 16; i++) {
-                    probeResults[i] = singleSample;
+                    probeResults[i] = copied;
                 }
             }
         } else if (spec.waterProbeCount() <= 5) {
@@ -667,7 +687,7 @@ public final class RagdollWorldInteraction {
                     hit = sampler.sampleFluid(wx, wy - 0.12, wz);
                 }
                 if (hit != null) {
-                    assignMediumClusterFluid(probeResults, targetPart, hit);
+                    assignMediumClusterFluid(probeResults, targetPart, buf.copyProbe(hit));
                 }
             }
         } else {
@@ -684,7 +704,7 @@ public final class RagdollWorldInteraction {
                 if (hit == null) {
                     hit = sampler.sampleFluid(wx, wy - 0.12, wz);
                 }
-                probeResults[partIdx] = hit;
+                probeResults[partIdx] = hit == null ? null : buf.copyProbe(hit);
             }
         }
 
