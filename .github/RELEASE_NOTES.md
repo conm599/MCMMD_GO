@@ -1,41 +1,38 @@
-# MMD GO 1.1.0（Minecraft 26.3）
+# MMD GO 1.1.02（Minecraft 26.3）
 
-> 正式更名为 **MMD GO**（兼容说明：内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容，无需迁移）。
+> 三端统一版本更新（内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容）。
 
-## 重点更新
+## 本次更新内容
 
-### 1. 品牌与产物统一更名为 MMD GO
-- Fabric 与 NeoForge 模组显示名统一更新为 **MMD GO**（修复 NeoForge 遗留的旧显示名 `3D Skin Layers`）。
-- 构建产物统一为 `MMD-GO-fabric-1.1.0-26.3.jar`、`MMD-GO-neoforge-1.1.0-26.3.jar` 及对应 `-universal.jar`。
-- 设置界面标题与键位分类（`zh_cn` / `en_us` / `ja_jp`）统一为 **MMD GO**。
-- 重构 `README.md`，前置项目简介、开源目的与功能说明，将贡献者与致谢移至文末。
+### 1. 全新「二次元（赛璐珞）」3渲2 风格（保留「经典」档）
+- 在卡通渲染设置中新增 **渲染风格** 切换（`经典` / `二次元`），「经典」档 100% 保留原有算法，零回退。
+- `MmdUniforms` 扩展为 **256 字节**（仍在单次 256B UBO 对齐槽内），新增 `vec4 MmdToonLightDir` 传递世界真实太阳/月亮方向与材质风格标记（零额外显存开销）。
+- 二次元分支特性：
+  - 跳过原版 `minecraft_mix_light` 双重方向光叠加，杜绝发灰；
+  - 2 阶干净赛璐珞色块 + 暖/冷暗部色相偏移（`warmShift = (0.76, 0.62, 0.68)`，`coolShift = (0.62, 0.66, 0.82)`）与饱和度补偿；
+  - 交界过渡带采用**乘法暖润染色**，避免浅色皮肤与白衣过曝；
+  - 去掉高光硬切与强制保底、收轻边缘光（直接按滑块强度控制，归 `0` 可关闭），消除大腿/短裤油腻反光条；
+  - 描边支持贴图同色系加深描边与近距屏幕空间补偿。
+- 「色阶数量」滑动条改为仅在「经典」风格下激活（`仅经典生效`），避免在固定 2 阶的二次元模式下误导调节。
+- 描边线（`toonOutlineEnabled`）默认值调整为**关闭**。
 
-### 2. 全新自定义设置界面（`MmdSettingsScreen`）
-- 新增 **普通 / 高级** 双模式切换与实时搜索过滤。
-- 新增全局质量预设（低 / 中 / 高 / 最高）与远距 LOD 预设，支持自定义微调徽章。
-- 滑块右侧数值框支持**点击直接键盘输入精确小数**（整数项自动禁止输入小数点），并修复编辑中直接点击重置/预设时被旧草稿覆盖的问题。
-- 新增截断提示与警告的鼠标悬停 Tooltip。
-- 修复高 GUI 缩放下预览面板高度与 `Math.clamp` 越界崩溃、裁剪区外点穿、禁用子项仍可点击、「全部重置」漏清生物替换以及 `saveAndClose()` 漏同步 `lodPreset` / 区间归一化等问题。
+### 2. 轻量脸部材质识别（`FLAG_FACE`）
+- 在 `NativeDrawCommand` 中新增 `FLAG_FACE = 1 << 4`，由 Rust 侧 `StaticRenderCache` 在加载模型时一次性按中/日/英常见脸部材质名识别（自动排除发/眼/眉/睫/口/齿等）。
+- 二次元模式下命中脸部材质自动：抬高暗部下限至 `0.80`、柔和阴影过渡、关闭高光并压细描边（`0.45×`），有效避免阴阳脸与鼻翼脏影。
 
-### 3. Iris 光影管线与渲染性能大幅升级
-- 将 Iris 56B 退化四边形展开与切线计算下沉至 Rust `rayon` 并行执行（`copy_iris_quads`），并进一步升级为**按模型批量展开**（`copy_iris_quads_batch`），大幅减少 JNI 往返与锁竞争。
-- 光影模式下跳过冗余的 28B CPU 顶点缓冲上传（仅在回退或旁路绘制时按需懒上传）。
-- 移除微面剔除（避免五官与薄饰品破洞），保留按距离与帧间隔的局部空间复用。
-- 强化 `SubmitState` 渲染状态去重（含 `lastIndexType` 校验与管线切换时重置 uniform/sampler 缓存），批量打包整帧 uniform 上传。
-- 调试 HUD 新增 GPU / CPU 蒙皮绘制数统计，并修复复用帧计数闪烁问题。
-- 修复第一人称无头冻结尸体在切换视角后 `StaticIrisCorpse` 漏失效（`commandRevision` / `indexCount` / 头部掩码变更刷新）。
-- 修复冻结尸体在光影开关切换时不同步蒙皮后端导致冷暖色调不一致的问题；同时在 Rust 切换蒙皮后端时立即重建顶点基线或补跑一次 CPU 蒙皮，彻底防止双向切换爆裂。
+### 3. 全路径「模型自发光 / 夜间补光」
+- 新增 `modelEmission`（`0.0 ~ 1.0`，默认 `0.0`），非光影/3渲2 路径通过 `MmdEmission = max(commandEmission, modelEmission)` 提亮暗处且保留立体色阶；Iris 光影路径通过 `boostPackedLight` 抬高 `blockLight` 下限，并同步纳入 `StaticIrisCorpse` 与 `computeIrisBatchSignature` 缓存失效条件。
+- 设置界面补充提示：建议在开启 Iris 光影时将模型自发光调整为 `0`。
 
-### 4. 布娃娃系统与 Rust 核心引擎深度优化
-- 新增 `RagdollTemplate` 缓存，消除死亡瞬间重复全顶点分析模型导致的掉帧。
-- 尸体冻结后同步冻结软体物理并彻底短路 `tick_animation_internal()` 与 `step()`，大幅降低多尸体开销。
-- Bullet3 Release 编译开启 `-O3` 与 `BT_NO_PROFILE`。
-- 拆分 `NativeRuntime` 读写锁、非 VRM 模型跳过冗余 `*_raw` 写入、蒙皮热路径借用 `&Mat4`。
-- `BoneSet` 引入世代号 `visited_gen`、`Vec<bool>` 掩码与 IK 查表；`IkSolver` / `AnimationLayer` 减少热路径堆分配；`arm_avoidance` 预缓存逆矩阵；`MMDPhysics` 优化刚体质量缓存、布料掩码与子集插值。
-- 新增 `uvs_raw_dirty` 脏标记、刚体/四元数快速求逆、`StaticRenderCache` 静态渲染缓存与 `RagdollWorldInteraction` 零分配流体采样池（`WorldScratch` 按 75% 负载自动扩容）。
-- 调整默认布娃娃参数：`ragdollJointStrength = 1.20`，默认开启 `ragdollRandomPhysicsEnabled`（区间 `0.20 ~ 1.70`）。
-- 新增实验性性能选项：同屏高精度模型上限、远距 LOD 预设与视锥体剔除开关。
-- 修复 NeoForge 客户端 tick 中重复调用 `PlayerViewpointSyncService.onJoin()` 的问题。
+### 4. 昼夜天空亮度与火把立体感联动
+- 修复 MC 原版露天 `skyLight` 夜间仍为 `240` 导致半夜人物如正午般明亮的问题：`lightFactor()` 仅对 `sky` 乘以昼夜系数 `skyBrightness`（白天 `1.0`，深夜 `0.22`），不动火把等 `blockLight`。
+- 暗部底限从 `0.20` 压至 `0.06`，纯黑封闭空间自然融入环境暗度，且 `sunStrength == 0` 时彻底消除幽灵太阳方向分界线。
+- 拆开太阳光与方块光源计算：封闭屋/矿洞/夜晚靠近火把、灯笼等光源时，保留柔和立体明暗（`blockStrength * 0.65`）与稳定顶斜光，不受地下太阳方向影响。
 
-## 平台说明
-- 本分支（`port/26.3`）提供 **Fabric** 与 **NeoForge** 双端版本。
+### 5. Iris 光影兼容与设置说明完善
+- 开启「光影时走 Iris 实体管线」且光影激活时，自动停用卡通渲染与描边（不改动用户保存的配置，关闭光影或兼容开关后自动恢复）。
+- 同步在 `光影时走 Iris 实体管线`、`模型自发光 / 夜间补光` 和 `布娃娃世界物理交互`（注明「性能开销极高，请按配置量力开启」）补齐提示说明。
+
+## 构建产物
+- `MMD-GO-fabric-1.1.02-26.3.jar` / `MMD-GO-fabric-1.1.02-26.3-universal.jar`
+- `MMD-GO-neoforge-1.1.02-26.3.jar` / `MMD-GO-neoforge-1.1.02-26.3-universal.jar`
