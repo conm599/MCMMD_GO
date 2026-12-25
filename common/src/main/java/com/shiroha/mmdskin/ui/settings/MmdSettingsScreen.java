@@ -757,21 +757,8 @@ public final class MmdSettingsScreen extends Screen {
 
         int cx = x + 8;
         int cy = y + 24;
-        int cw = w - 16;
-        int ch = Math.min(138, h - 108);
-        g.fill(cx, cy, cx + cw, cy + ch, 0xFF0A0F14);
-        drawOutline(g, cx, cy, cw, ch, COL_LINE);
-
-        // 网格
-        for (int gx = cx + 18; gx < cx + cw; gx += 18) {
-            g.fill(gx, cy + 1, gx + 1, cy + ch - 1, 0x0CFFFFFF);
-        }
-        for (int gy = cy + 18; gy < cy + ch; gy += 18) {
-            g.fill(cx + 1, gy, cx + cw - 1, gy + 1, 0x0CFFFFFF);
-        }
-        // 坐标轴
-        g.fill(cx + 12, cy + ch - 14, cx + cw - 10, cy + ch - 13, 0x26FFFFFF);
-        g.fill(cx + 14, cy + 10, cx + 15, cy + ch - 12, 0x20FFFFFF);
+        int cw = Math.max(0, w - 16);
+        int ch = Math.max(0, Math.min(138, h - 108));
 
         boolean fpModel = workingData.firstPersonModelEnabled;
         boolean headFollow = workingData.firstPersonHeadFollowEnabled;
@@ -780,59 +767,89 @@ public final class MmdSettingsScreen extends Screen {
         float yOff = workingData.firstPersonCameraVerticalOffset;
         float cutOff = workingData.firstPersonNeckCutOffset;
 
-        int headCx = cx + cw / 2 - 10;
-        int headCy = cy + ch / 2 - 22;
-        int bodyTop = headCy + 16;
-        int bodyBot = cy + ch - 14;
-        int cutLineY = Math.clamp(bodyTop + 2 - (int) (cutOff * 16.0f), cy + 8, bodyBot - 2);
+        if (ch >= 36 && cw >= 40) {
+            g.fill(cx, cy, cx + cw, cy + ch, 0xFF0A0F14);
+            drawOutline(g, cx, cy, cw, ch, COL_LINE);
 
-        // 头部框
-        drawOutline(g, headCx - 13, headCy - 13, 26, 26, headFollow ? COL_WARN : 0x44FFFFFF);
-        // 身体示意
-        int visibleTop = fpModel ? (cutOn ? cutLineY : bodyTop) : bodyBot;
-        if (visibleTop < bodyBot) {
-            g.fill(headCx - 12, visibleTop, headCx + 12, bodyBot, 0x5582AFA5);
-            drawOutline(g, headCx - 12, visibleTop, 24, bodyBot - visibleTop, 0x88D2EBE1);
-        }
-        // 颈部切割线
-        if (cutOn) {
-            for (int lx = cx + 18; lx < cx + cw - 18; lx += 8) {
-                g.fill(lx, cutLineY, Math.min(lx + 5, cx + cw - 18), cutLineY + 1, COL_ACCENT);
+            // 网格
+            for (int gx = cx + 18; gx < cx + cw; gx += 18) {
+                g.fill(gx, cy + 1, gx + 1, cy + ch - 1, 0x0CFFFFFF);
             }
-            g.text(font, "切割", cx + 18, Math.max(cy + 3, cutLineY - 10), COL_ACCENT, false);
-        }
-        // 相机点与视锥体扇形线
-        int camX = Math.clamp(headCx + 8 + (int) (zOff * 24.0f), cx + 6, cx + cw - 10);
-        int camY = Math.clamp(headCy - (int) (yOff * 24.0f), cy + 6, cy + ch - 10);
-        for (int step = 1; step <= 20; step++) {
-            int px = camX + step * 2;
-            if (px >= cx + cw - 2) {
-                break;
+            for (int gy = cy + 18; gy < cy + ch; gy += 18) {
+                g.fill(cx + 1, gy, cx + cw - 1, gy + 1, 0x0CFFFFFF);
             }
-            int spread = step;
-            g.fill(px, Math.max(cy + 2, camY - spread), px + 2, Math.max(cy + 2, camY - spread) + 1, 0x66B6F24A);
-            g.fill(px, Math.min(cy + ch - 2, camY + spread), px + 2, Math.min(cy + ch - 2, camY + spread) + 1, 0x66B6F24A);
+            // 坐标轴
+            g.fill(cx + 12, cy + ch - 14, cx + cw - 10, cy + ch - 13, 0x26FFFFFF);
+            g.fill(cx + 14, cy + 10, cx + 15, cy + ch - 12, 0x20FFFFFF);
+
+            int headCx = cx + cw / 2 - 10;
+            int headCy = cy + ch / 2 - 22;
+            int bodyTop = headCy + 16;
+            int bodyBot = cy + ch - 14;
+            int cutMinY = cy + 8;
+            int cutMaxY = Math.max(cutMinY, bodyBot - 2);
+            int cutLineY = Math.clamp(bodyTop + 2 - (int) (cutOff * 16.0f), cutMinY, cutMaxY);
+
+            // 头部框
+            drawOutline(g, headCx - 13, headCy - 13, 26, 26, headFollow ? COL_WARN : 0x44FFFFFF);
+            // 身体示意
+            int visibleTop = fpModel ? (cutOn ? cutLineY : bodyTop) : bodyBot;
+            if (visibleTop < bodyBot) {
+                g.fill(headCx - 12, visibleTop, headCx + 12, bodyBot, 0x5582AFA5);
+                drawOutline(g, headCx - 12, visibleTop, 24, bodyBot - visibleTop, 0x88D2EBE1);
+            }
+            // 颈部切割线
+            if (cutOn) {
+                for (int lx = cx + 18; lx < cx + cw - 18; lx += 8) {
+                    g.fill(lx, cutLineY, Math.min(lx + 5, cx + cw - 18), cutLineY + 1, COL_ACCENT);
+                }
+                g.text(font, "切割", cx + 18, Math.max(cy + 3, cutLineY - 10), COL_ACCENT, false);
+            }
+            // 相机点与视锥体扇形线
+            int camMinX = cx + 6;
+            int camMaxX = Math.max(camMinX, cx + cw - 10);
+            int camMinY = cy + 6;
+            int camMaxY = Math.max(camMinY, cy + ch - 10);
+            int camX = Math.clamp(headCx + 8 + (int) (zOff * 24.0f), camMinX, camMaxX);
+            int camY = Math.clamp(headCy - (int) (yOff * 24.0f), camMinY, camMaxY);
+            for (int step = 1; step <= 20; step++) {
+                int px = camX + step * 2;
+                if (px >= cx + cw - 2) {
+                    break;
+                }
+                int spread = step;
+                g.fill(px, Math.max(cy + 2, camY - spread), px + 2, Math.max(cy + 2, camY - spread) + 1, 0x66B6F24A);
+                g.fill(px, Math.min(cy + ch - 2, camY + spread), px + 2, Math.min(cy + ch - 2, camY + spread) + 1, 0x66B6F24A);
+            }
+            g.fill(camX - 3, camY - 3, camX + 3, camY + 3, COL_ACCENT);
         }
-        g.fill(camX - 3, camY - 3, camX + 3, camY + 3, COL_ACCENT);
 
         // 指标卡片
-        int my = cy + ch + 8;
+        int my = ch >= 36 ? (cy + ch + 8) : cy;
         int halfW = (cw - 6) / 2;
-        drawMetricCell(g, cx, my, halfW, "前后 Z", formatSigned(zOff), Math.abs(zOff) > 1e-4f);
-        drawMetricCell(g, cx + halfW + 6, my, halfW, "上下 Y", formatSigned(yOff), Math.abs(yOff) > 1e-4f);
+        if (my + 28 <= y + h - 4 && halfW > 12) {
+            drawMetricCell(g, cx, my, halfW, "前后 Z", formatSigned(zOff), Math.abs(zOff) > 1e-4f);
+            drawMetricCell(g, cx + halfW + 6, my, halfW, "上下 Y", formatSigned(yOff), Math.abs(yOff) > 1e-4f);
+        }
 
         int sy = my + 34;
-        g.text(font, "第一人称模型", cx, sy, COL_DIM, false);
-        String fpState = fpModel ? "显示" : "隐藏";
-        g.text(font, fpState, cx + cw - font.width(fpState), sy, fpModel ? COL_ACCENT : COL_FAINT, false);
+        if (sy + 10 <= y + h - 4) {
+            g.text(font, "第一人称模型", cx, sy, COL_DIM, false);
+            String fpState = fpModel ? "显示" : "隐藏";
+            g.text(font, fpState, cx + cw - font.width(fpState), sy, fpModel ? COL_ACCENT : COL_FAINT, false);
+        }
         sy += 13;
-        g.text(font, "头部跟随", cx, sy, COL_DIM, false);
-        String hfState = headFollow ? "倾斜风险" : "稳定锁定";
-        g.text(font, hfState, cx + cw - font.width(hfState), sy, headFollow ? COL_WARN : COL_FAINT, false);
+        if (sy + 10 <= y + h - 4) {
+            g.text(font, "头部跟随", cx, sy, COL_DIM, false);
+            String hfState = headFollow ? "倾斜风险" : "稳定锁定";
+            g.text(font, hfState, cx + cw - font.width(hfState), sy, headFollow ? COL_WARN : COL_FAINT, false);
+        }
         sy += 13;
-        g.text(font, "颈部切割", cx, sy, COL_DIM, false);
-        String cutState = cutOn ? "手动" : "自动";
-        g.text(font, cutState, cx + cw - font.width(cutState), sy, cutOn ? COL_ACCENT : COL_FAINT, false);
+        if (sy + 10 <= y + h - 4) {
+            g.text(font, "颈部切割", cx, sy, COL_DIM, false);
+            String cutState = cutOn ? "手动" : "自动";
+            g.text(font, cutState, cx + cw - font.width(cutState), sy, cutOn ? COL_ACCENT : COL_FAINT, false);
+        }
     }
 
     private void drawMetricCell(GuiGraphicsExtractor g, int x, int y, int w, String key, String val, boolean mod) {
