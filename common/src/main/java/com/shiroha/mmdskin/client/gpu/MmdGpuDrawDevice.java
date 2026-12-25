@@ -63,12 +63,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
      * int MmdToonLevels / float MmdRimPower / float MmdRimIntensity /
      * float MmdSpecularPower / float MmdSpecularIntensity /
      * float MmdFogFactor / float MmdMinAlpha /
-     * vec3 MmdOutlineColor / vec3 MmdToonShadowColor。
+     * vec3 MmdOutlineColor / vec3 MmdToonShadowColor / vec4 MmdToonLightDir。
      *
-     * <p>std140 自然对齐后的成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224，
-     * 块大小仍为 240 字节（新增两个 float 刚好落在原 196..207 对齐填充内）。
+     * <p>std140 自然对齐后的成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224/240，
+     * 块大小为 256 字节（恰好落在单次 256B UBO 对齐槽内，零额外显存开销）。
      */
-    private static final int UNIFORM_BLOCK_BYTES = 240;
+    static final int UNIFORM_BLOCK_BYTES = 256;
     /** 单个 draw command 的骨骼调色板槽位大小：48 个 mat4。 */
     private static final int BONE_SLOT_BYTES = MmdRenderPipelines.MAX_PALETTE_BONES * 16 * Float.BYTES;
 
@@ -837,7 +837,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(guiContext ? 0.0F : 1.0F)
                     .putFloat(guiContext && !draw.transparent() ? 1.0F : 0.0F)
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
-                    .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB());
+                    .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB())
+                    .putVec4(uniforms.sunDirX(), uniforms.sunDirY(), uniforms.sunDirZ(),
+                            computeToonStyleFlag(draw, uniforms.toonStyle()));
         }
         uniformStaging.position(0);
         uniformStaging.limit(totalBytes);
@@ -996,6 +998,34 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         out[1] = (packed >>> 8 & 0xFF) / 255.0F;
         out[2] = (packed >>> 16 & 0xFF) / 255.0F;
         out[3] = (packed >>> 24 & 0xFF) / 255.0F;
+    }
+
+    /**
+     * 计算世界真实太阳/月亮方向（供二次元 3渲2 使用）：
+     * 夜间自动切换为月亮反向方向，并将 Y 分量钳制在 [0.25, 0.85] 防止脚底逆光把脸照黑。
+     */
+    static void computeWorldToonLightDir(long clockTime, float[] out) {
+        long dayTicks = ((clockTime % 24000L) + 24000L) % 24000L;
+        double angle = ((dayTicks / 24000.0) - 0.25) * (Math.PI * 2.0);
+        float x = (float) -Math.sin(angle);
+        float y = (float) Math.cos(angle);
+        float z = 0.28F;
+        if (y < 0.0F) {
+            x = -x;
+            y = -y;
+        }
+        y = Math.clamp(y, 0.25F, 0.85F);
+        float invLen = 1.0F / (float) Math.sqrt(x * x + y * y + z * z);
+        out[0] = x * invLen;
+        out[1] = y * invLen;
+        out[2] = z * invLen;
+    }
+
+    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle) {
+        if (toonStyle != 1 || (!isToon(draw.pipeline()) && !draw.outline())) {
+            return 0.0F;
+        }
+        return (draw.command().flags() & NativeDrawCommand.FLAG_FACE) != 0 ? 2.0F : 1.0F;
     }
 
     static int boostPackedLight(int packedLight, float emission) {
@@ -1520,9 +1550,23 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             float rimIntensity,
             float specularPower,
             float specularIntensity,
-            float modelEmission) {
+            float modelEmission,
+            int toonStyle,
+            float sunDirX,
+            float sunDirY,
+            float sunDirZ) {
 
         private static FrameUniforms capture() {
+            float[] sunDir = new float[]{0.48F, 0.80F, 0.36F};
+            float invFallback = 1.0F / (float) Math.sqrt(
+                    sunDir[0] * sunDir[0] + sunDir[1] * sunDir[1] + sunDir[2] * sunDir[2]);
+            sunDir[0] *= invFallback;
+            sunDir[1] *= invFallback;
+            sunDir[2] *= invFallback;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.level != null) {
+                computeWorldToonLightDir(mc.level.getDefaultClockTime(), sunDir);
+            }
             return new FrameUniforms(
                     ConfigManager.isLightingEnabled(),
                     ConfigManager.isToonOutlineEnabled(),
@@ -1538,7 +1582,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ConfigManager.getToonRimIntensity(),
                     ConfigManager.getToonSpecularPower(),
                     ConfigManager.getToonSpecularIntensity(),
-                    ConfigManager.getModelEmission());
+                    ConfigManager.getModelEmission(),
+                    ConfigManager.getToonStyle(),
+                    sunDir[0],
+                    sunDir[1],
+                    sunDir[2]);
         }
     }
 }
