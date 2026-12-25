@@ -32,8 +32,8 @@ class RagdollRandomPhysicsTest {
             assertTrue(params[9] >= 0.38f && params[9] <= 0.72f, "angular damping out of range: " + params[9]);
             assertTrue(params[10] <= baseGravity * 0.90f + 1e-3f && params[10] >= baseGravity * 1.12f - 1e-3f,
                     "gravity out of range: " + params[10]);
-            assertTrue(params[11] >= 1.30f - 1e-4f && params[11] <= 2.20f + 1e-4f,
-                    "joint strength out of default [1.30, 2.20]: " + params[11]);
+            assertTrue(params[11] >= 0.20f - 1e-4f && params[11] <= 1.70f + 1e-4f,
+                    "joint strength out of default [0.20, 1.70]: " + params[11]);
 
             if (i == 0) {
                 firstStrength = params[11];
@@ -88,6 +88,6 @@ class RagdollRandomPhysicsTest {
         RagdollManager.applyRandomPhysicsParams(invalid, rng, Float.NaN, Float.POSITIVE_INFINITY);
         assertEquals(0.0f, invalid[10]);
         assertNotEquals(Float.NaN, invalid[11]);
-        assertTrue(invalid[11] >= 1.30f - 1e-4f && invalid[11] <= 2.20f + 1e-4f);
+        assertTrue(invalid[11] >= 0.20f - 1e-4f && invalid[11] <= 1.70f + 1e-4f);
     }
 }

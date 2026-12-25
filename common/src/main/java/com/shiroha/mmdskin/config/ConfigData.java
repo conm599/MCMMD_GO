@@ -115,18 +115,18 @@ public class ConfigData {
     public double corpseKeepRadius = 48.0;
     public long corpseKeepSeconds = 60;
     public int maxCorpses = 2;
-    public float ragdollJointStrength = 1.40f;
+    public float ragdollJointStrength = 1.20f;
     public boolean hideDeathPoof = true;
     public boolean hijackDeathScreen = true;
     public float ragdollDeathAnimSeconds = 0.0f;
     public int ragdollPhysicsKeepSeconds = 5;
     public boolean ragdollRandomPoseEnabled = false;
-    /** 死亡物理随机模式（默认关闭）：每次死亡启物理时在自定义区间内随机抽取关节强度，并微调摩擦、弹性、阻尼与重力系数。 */
-    public boolean ragdollRandomPhysicsEnabled = false;
-    /** 死亡物理随机最小值（默认 1.30，范围 0.00 ~ 5.00）。 */
-    public float ragdollRandomPhysicsMin = 1.30f;
-    /** 死亡物理随机最大值（默认 2.20，范围 0.00 ~ 5.00）。 */
-    public float ragdollRandomPhysicsMax = 2.20f;
+    /** 死亡物理随机模式（默认开启）：每次死亡启物理时在自定义区间内随机抽取关节强度，并微调摩擦、弹性、阻尼与重力系数。 */
+    public boolean ragdollRandomPhysicsEnabled = true;
+    /** 死亡物理随机最小值（默认 0.20，范围 0.00 ~ 5.00）。 */
+    public float ragdollRandomPhysicsMin = 0.20f;
+    /** 死亡物理随机最大值（默认 1.70，范围 0.00 ~ 5.00）。 */
+    public float ragdollRandomPhysicsMax = 1.70f;
     /** 死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
     public boolean ragdollCloseEyesOnDeath = false;
     /** 尸体静止后提前自动冻结物理，并启用布娃娃后的动画降频 LOD（默认关闭：省性能但可能影响细节表现）。 */
@@ -276,13 +276,13 @@ public class ConfigData {
         maxCorpses = Math.max(1, Math.min(64, maxCorpses));
         ragdollJointStrength = Float.isFinite(ragdollJointStrength)
                 ? clamp(ragdollJointStrength, 0.3f, 4.0f)
-                : 1.40f;
+                : 1.20f;
         ragdollRandomPhysicsMin = Float.isFinite(ragdollRandomPhysicsMin)
                 ? clamp(ragdollRandomPhysicsMin, 0.0f, 5.0f)
-                : 1.30f;
+                : 0.20f;
         ragdollRandomPhysicsMax = Float.isFinite(ragdollRandomPhysicsMax)
                 ? clamp(ragdollRandomPhysicsMax, 0.0f, 5.0f)
-                : 2.20f;
+                : 1.70f;
         if (ragdollRandomPhysicsMin > ragdollRandomPhysicsMax) {
             float tmp = ragdollRandomPhysicsMin;
             ragdollRandomPhysicsMin = ragdollRandomPhysicsMax;
