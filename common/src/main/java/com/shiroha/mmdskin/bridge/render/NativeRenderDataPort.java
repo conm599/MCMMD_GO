@@ -38,6 +38,23 @@ public interface NativeRenderDataPort {
         return -1;
     }
 
+    /**
+     * 按模型批量展开多个材质的 Iris 退化四边形（1 次 JNI / 1 次锁 / 1 次 rayon 调度）。
+     * cmdMeta 每条命令 16 字节小端序：[firstIndex: u32, indexCount: u32, packedMatColor: i32, alpha: f32]。
+     * 返回写入的四边形总数（>= 0）；返回 -1 表示后端暂不支持，调用方回退逐命令路径。
+     */
+    default int copyIrisQuadsBatch(
+            long modelHandle,
+            ByteBuffer cmdMeta,
+            int cmdCount,
+            int packedLight,
+            int overlay,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer target) {
+        return -1;
+    }
+
     default Optional<String> resolveTexturePath(long modelHandle, int textureIndex) {
         return Optional.empty();
     }

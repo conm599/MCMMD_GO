@@ -276,6 +276,269 @@ pub fn copy_gpu_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> Brid
 
 /// 将 CPU 蒙皮后的 MMD 三角形并行展开为 Iris 实体管线所需的退化四边形（支持 36B / 56B+）。
 /// 返回实际写入的四边形数量（微面剔除启用时可能小于 `index_count / 3`）。
+const IRIS_BATCH_CMD_STRIDE: usize = 16;
+
+struct IrisBatchCmd {
+    first_index: usize,
+    tri_end: usize,
+    r_u8: u8,
+    g_u8: u8,
+    b_u8: u8,
+    a_u8: u8,
+}
+
+#[inline]
+fn unpack_mat_color_rgb(packed_mat_color: i32) -> (u8, u8, u8) {
+    if packed_mat_color == 0 {
+        (255_u8, 255_u8, 255_u8)
+    } else {
+        (
+            (packed_mat_color & 0xFF) as u8,
+            ((packed_mat_color >> 8) & 0xFF) as u8,
+            ((packed_mat_color >> 16) & 0xFF) as u8,
+        )
+    }
+}
+
+/// 按模型批量展开多个材质的 Iris 退化四边形顶点（1 次 JNI / 1 次模型锁 / 1 次 rayon 调度）。
+/// `cmd_meta` 每条命令 16 字节小端序：`[first_index: u32, index_count: u32, packed_mat_color: i32, alpha: f32]`。
+#[allow(clippy::too_many_arguments)]
+pub fn copy_iris_quads_batch(
+    model: &MmdModel,
+    cmd_meta: &[u8],
+    cmd_count: usize,
+    packed_light: i32,
+    overlay: i32,
+    vertex_stride: usize,
+    dst_quad_offset: usize,
+    destination: &mut [u8],
+) -> BridgeResult<usize> {
+    if cmd_count == 0 {
+        return Ok(0);
+    }
+    if vertex_stride < 36 {
+        return Err(BridgeError::InvalidData("iris vertex stride must be >= 36".to_owned()));
+    }
+    let meta_bytes = checked_size(cmd_count, IRIS_BATCH_CMD_STRIDE)?;
+    if cmd_meta.len() < meta_bytes {
+        return Err(BridgeError::BufferTooSmall {
+            required: meta_bytes,
+            actual: cmd_meta.len(),
+        });
+    }
+    let indices = match model.cpu_head_filter() {
+        Some(filter) => filter.indices.as_slice(),
+        None => model.indices.as_slice(),
+    };
+    let mut cmds = Vec::with_capacity(cmd_count);
+    let mut total_tris = 0_usize;
+    for c in 0..cmd_count {
+        let base = c * IRIS_BATCH_CMD_STRIDE;
+        let first_index = u32::from_le_bytes([
+            cmd_meta[base],
+            cmd_meta[base + 1],
+            cmd_meta[base + 2],
+            cmd_meta[base + 3],
+        ]) as usize;
+        let index_count = u32::from_le_bytes([
+            cmd_meta[base + 4],
+            cmd_meta[base + 5],
+            cmd_meta[base + 6],
+            cmd_meta[base + 7],
+        ]) as usize;
+        let packed_mat_color = i32::from_le_bytes([
+            cmd_meta[base + 8],
+            cmd_meta[base + 9],
+            cmd_meta[base + 10],
+            cmd_meta[base + 11],
+        ]);
+        let alpha = f32::from_le_bytes([
+            cmd_meta[base + 12],
+            cmd_meta[base + 13],
+            cmd_meta[base + 14],
+            cmd_meta[base + 15],
+        ]);
+        let tri_count = index_count / 3;
+        if tri_count == 0 {
+            continue;
+        }
+        let end_index = first_index
+            .checked_add(tri_count * 3)
+            .ok_or(BridgeError::SizeOverflow)?;
+        if end_index > indices.len() {
+            return Err(BridgeError::InvalidData("iris batch index range out of bounds".to_owned()));
+        }
+        let (r_u8, g_u8, b_u8) = unpack_mat_color_rgb(packed_mat_color);
+        let a_u8 = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        total_tris = total_tris
+            .checked_add(tri_count)
+            .ok_or(BridgeError::SizeOverflow)?;
+        cmds.push(IrisBatchCmd {
+            first_index,
+            tri_end: total_tris,
+            r_u8,
+            g_u8,
+            b_u8,
+            a_u8,
+        });
+    }
+    if total_tris == 0 {
+        return Ok(0);
+    }
+    let quad_bytes = checked_size(4, vertex_stride)?;
+    let start_byte = checked_size(dst_quad_offset, quad_bytes)?;
+    let required_bytes = checked_size(total_tris, quad_bytes)?;
+    let end_byte = start_byte
+        .checked_add(required_bytes)
+        .ok_or(BridgeError::SizeOverflow)?;
+    if end_byte > destination.len() {
+        return Err(BridgeError::BufferTooSmall {
+            required: end_byte,
+            actual: destination.len(),
+        });
+    }
+    let slice = &mut destination[start_byte..end_byte];
+    let max_vertex = model.vertices.len();
+    let block_light = (packed_light & 0xFFFF) as u16;
+    let sky_light = ((packed_light as u32 >> 16) & 0xFFFF) as u16;
+    let write_iris_ext = vertex_stride >= 56;
+    let base_vertices = model.vertices.as_slice();
+    let update_positions = model.update_positions.as_slice();
+    let update_normals = model.update_normals.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+
+    let encode_tri = |out_quad: &mut [u8], t: usize| {
+        let cmd_idx = cmds.partition_point(|cmd| cmd.tri_end <= t);
+        let cmd = &cmds[cmd_idx];
+        let local_t = if cmd_idx == 0 {
+            t
+        } else {
+            t - cmds[cmd_idx - 1].tri_end
+        };
+        let base = cmd.first_index + local_t * 3;
+        let i0 = indices[base] as usize;
+        let i1 = indices[base + 1] as usize;
+        let i2 = indices[base + 2] as usize;
+        if i0 >= max_vertex || i1 >= max_vertex || i2 >= max_vertex {
+            out_quad.fill(0);
+            return;
+        }
+        let read_pos = |vi: usize| -> glam::Vec3 {
+            update_positions.get(vi).copied().unwrap_or(base_vertices[vi].position)
+        };
+        let read_norm = |vi: usize| -> glam::Vec3 {
+            update_normals.get(vi).copied().unwrap_or(base_vertices[vi].normal)
+        };
+        let read_uv = |vi: usize| -> glam::Vec2 {
+            update_uvs.get(vi).copied().unwrap_or(base_vertices[vi].uv)
+        };
+        let p0 = read_pos(i0);
+        let p1 = read_pos(i1);
+        let p2 = read_pos(i2);
+        let uv0 = read_uv(i0);
+        let uv1 = read_uv(i1);
+        let uv2 = read_uv(i2);
+        let n0 = read_norm(i0);
+        let n1 = read_norm(i1);
+        let n2 = read_norm(i2);
+
+        let (mid_u, mid_v, tan_x, tan_y, tan_z) = if write_iris_ext {
+            let mu = (uv0.x + uv1.x + uv2.x) * (1.0 / 3.0);
+            let mv = (uv0.y + uv1.y + uv2.y) * (1.0 / 3.0);
+            let e1 = p1 - p0;
+            let e2 = p2 - p0;
+            let du1 = uv1.x - uv0.x;
+            let dv1 = uv1.y - uv0.y;
+            let du2 = uv2.x - uv0.x;
+            let dv2 = uv2.y - uv0.y;
+            let det = du1 * dv2 - du2 * dv1;
+            let mut tx_b: i8 = 127;
+            let mut ty_b: i8 = 0;
+            let mut tz_b: i8 = 0;
+            if det.abs() > 1e-8 {
+                let inv_det = 1.0 / det;
+                let tx = (dv2 * e1.x - dv1 * e2.x) * inv_det;
+                let ty = (dv2 * e1.y - dv1 * e2.y) * inv_det;
+                let tz = (dv2 * e1.z - dv1 * e2.z) * inv_det;
+                let t_len_sq = tx * tx + ty * ty + tz * tz;
+                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+                    let inv_len = 1.0 / t_len_sq.sqrt();
+                    tx_b = quantize_normal(tx * inv_len);
+                    ty_b = quantize_normal(ty * inv_len);
+                    tz_b = quantize_normal(tz * inv_len);
+                }
+            } else {
+                let qnx = quantize_normal(n0.x) as f32 / 127.0;
+                let qny = quantize_normal(n0.y) as f32 / 127.0;
+                let qnz = quantize_normal(n0.z) as f32 / 127.0;
+                let (ax, ay) = if qnx.abs() < 0.9 { (1.0, 0.0) } else { (0.0, 1.0) };
+                let tx = ay * qnz;
+                let ty = -ax * qnz;
+                let tz = ax * qny - ay * qnx;
+                let t_len_sq = tx * tx + ty * ty + tz * tz;
+                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+                    let inv_len = 1.0 / t_len_sq.sqrt();
+                    tx_b = quantize_normal(tx * inv_len);
+                    ty_b = quantize_normal(ty * inv_len);
+                    tz_b = quantize_normal(tz * inv_len);
+                }
+            }
+            (mu, mv, tx_b as u8, ty_b as u8, tz_b as u8)
+        } else {
+            (0.0, 0.0, 127, 0, 0)
+        };
+
+        let verts = [(p0, uv0, n0), (p1, uv1, n1), (p2, uv2, n2), (p2, uv2, n2)];
+        for (slot, (p, uv, n)) in verts.iter().enumerate() {
+            let off = slot * vertex_stride;
+            put_f32(out_quad, off, p.x);
+            put_f32(out_quad, off + 4, p.y);
+            put_f32(out_quad, off + 8, p.z);
+            out_quad[off + 12] = cmd.r_u8;
+            out_quad[off + 13] = cmd.g_u8;
+            out_quad[off + 14] = cmd.b_u8;
+            out_quad[off + 15] = cmd.a_u8;
+            put_f32(out_quad, off + 16, uv.x);
+            put_f32(out_quad, off + 20, uv.y);
+            put_i32(out_quad, off + 24, overlay);
+            put_u16(out_quad, off + 28, block_light);
+            put_u16(out_quad, off + 30, sky_light);
+            out_quad[off + 32] = quantize_normal(n.x) as u8;
+            out_quad[off + 33] = quantize_normal(n.y) as u8;
+            out_quad[off + 34] = quantize_normal(n.z) as u8;
+            out_quad[off + 35] = 0;
+            let written_end = if write_iris_ext {
+                put_u64(out_quad, off + 36, 0);
+                put_f32(out_quad, off + 44, mid_u);
+                put_f32(out_quad, off + 48, mid_v);
+                out_quad[off + 52] = tan_x;
+                out_quad[off + 53] = tan_y;
+                out_quad[off + 54] = tan_z;
+                out_quad[off + 55] = 127;
+                56
+            } else {
+                36
+            };
+            if written_end < vertex_stride {
+                out_quad[off + written_end..off + vertex_stride].fill(0);
+            }
+        }
+    };
+
+    const PARALLEL_TRI_THRESHOLD: usize = 256;
+    if total_tris >= PARALLEL_TRI_THRESHOLD {
+        slice
+            .par_chunks_exact_mut(quad_bytes)
+            .enumerate()
+            .for_each(|(t, out_quad)| encode_tri(out_quad, t));
+    } else {
+        for (t, out_quad) in slice.chunks_exact_mut(quad_bytes).enumerate() {
+            encode_tri(out_quad, t);
+        }
+    }
+    Ok(total_tris)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn copy_iris_quads(
     model: &MmdModel,
@@ -1361,5 +1624,59 @@ mod tests {
         assert_eq!(&buf64[12..16], &[255, 255, 255, 255]);
         // 56..64 尾字节必须被清零
         assert!(buf64[56..64].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn iris_quads_batch_should_match_single_command_calls_byte_for_byte() {
+        let mut model = model_with_vertices(6);
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(2.0, 1.5, 0.0),
+        ];
+        model.update_normals = vec![Vec3::Z; 6];
+        model.update_uvs = vec![
+            glam::Vec2::new(0.0, 0.0),
+            glam::Vec2::new(1.0, 0.0),
+            glam::Vec2::new(0.0, 1.0),
+            glam::Vec2::new(0.1, 0.2),
+            glam::Vec2::new(0.9, 0.2),
+            glam::Vec2::new(0.1, 0.8),
+        ];
+        model.indices = vec![0, 1, 2, 3, 4, 5, 0, 2, 3];
+
+        let mut single_buf = vec![0x55_u8; 3 * 4 * 56];
+        let mut q = 0;
+        q += copy_iris_quads(&model, 0, 3, 0x00F0_0080, 0, 0, 1.0, 0.0, 56, q, &mut single_buf).unwrap();
+        q += copy_iris_quads(&model, 3, 6, 0x00F0_0080, 0, 0xFF336699_u32 as i32, 0.5, 0.0, 56, q, &mut single_buf).unwrap();
+        assert_eq!(q, 3);
+
+        let mut cmd_meta = vec![0_u8; 2 * IRIS_BATCH_CMD_STRIDE];
+        put_u32(&mut cmd_meta, 0, 0);
+        put_u32(&mut cmd_meta, 4, 3);
+        put_i32(&mut cmd_meta, 8, 0);
+        put_f32(&mut cmd_meta, 12, 1.0);
+        put_u32(&mut cmd_meta, 16, 3);
+        put_u32(&mut cmd_meta, 20, 6);
+        put_i32(&mut cmd_meta, 24, 0xFF336699_u32 as i32);
+        put_f32(&mut cmd_meta, 28, 0.5);
+
+        let mut batch_buf = vec![0xAA_u8; 3 * 4 * 56];
+        let batch_q = copy_iris_quads_batch(
+            &model,
+            &cmd_meta,
+            2,
+            0x00F0_0080,
+            0,
+            56,
+            0,
+            &mut batch_buf,
+        )
+        .unwrap();
+        assert_eq!(batch_q, 3);
+        assert_eq!(batch_buf, single_buf);
     }
 }
