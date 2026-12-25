@@ -973,7 +973,8 @@ public final class RagdollManager {
             if (!visible) {
                 continue;
             }
-            boolean inCameraView = lookVector == null
+            boolean inCameraView = !ConfigManager.isFrustumCullingEnabled()
+                    || lookVector == null
                     || distanceSquared <= 9.0D
                     || (cdx * lookVector.x + cdy * lookVector.y + cdz * lookVector.z) >= -3.0D;
             runtime.frameQueue().enqueue(
