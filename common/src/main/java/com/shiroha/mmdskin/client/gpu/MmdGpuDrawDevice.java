@@ -61,12 +61,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
      * int MmdToonLevels / float MmdRimPower / float MmdRimIntensity /
      * float MmdSpecularPower / float MmdSpecularIntensity /
      * float MmdFogFactor / float MmdMinAlpha /
-     * vec3 MmdOutlineColor / vec3 MmdToonShadowColor。
+     * vec3 MmdOutlineColor / vec3 MmdToonShadowColor / vec4 MmdToonLightDir。
      *
-     * <p>std140 自然对齐后的成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224，
-     * 块大小仍为 240 字节（新增两个 float 刚好落在原 196..207 对齐填充内）。
+     * <p>std140 自然对齐后的成员偏移为 0/64/128/144/160/164/168/172/176/180/184/188/192/196/200/208/224/240，
+     * 块大小为 256 字节（恰好落在单次 256B UBO 对齐槽内，零额外显存开销）。
      */
-    private static final int UNIFORM_BLOCK_BYTES = 240;
+    static final int UNIFORM_BLOCK_BYTES = 256;
     /** 单个 draw command 的骨骼调色板槽位大小：48 个 mat4。 */
     private static final int BONE_SLOT_BYTES = MmdRenderPipelines.MAX_PALETTE_BONES * 16 * Float.BYTES;
 
@@ -216,7 +216,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ArrayList<Integer> indices = group.getValue();
                     PreparedDraw sample = draws.get(indices.get(0));
                     GpuMesh mesh = sample.mesh();
-                    int packedLight = sample.request().snapshot().packedLight();
+                    int packedLight = boostPackedLight(
+                            sample.request().snapshot().packedLight(), uniforms.modelEmission());
                     StaticIrisCorpse entry = staticIrisCorpses.get(modelId);
                     if (entry == null
                             || entry.vertexRevision != mesh.latestVertexRevision
@@ -314,7 +315,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 bypassDraws = frozenBypass;
             }
             if (!activeIris.isEmpty()) {
-                long sig = computeIrisBatchSignature(activeIris, lod);
+                long sig = computeIrisBatchSignature(activeIris, lod, Math.round(uniforms.modelEmission() * 1000.0F));
                 if (irisBatch.shouldReuse(sig, interval)) {
                     activeIrisRustDraws = lastActiveIrisRustDraws;
                     activeIrisJavaDraws = lastActiveIrisJavaDraws;
@@ -344,7 +345,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     for (ArrayList<Integer> group : activeGroups.values()) {
                         PreparedDraw sample = activeIris.get(group.get(0));
                         long nativeHandle = sample.request().model().nativeHandle();
-                        int packedLight = sample.request().snapshot().packedLight();
+                        int packedLight = boostPackedLight(
+                            sample.request().snapshot().packedLight(), uniforms.modelEmission());
                         ArrayList<NativeDrawCommand> batchCmds = new ArrayList<>(group.size());
                         for (int idx : group) {
                             batchCmds.add(activeIris.get(idx).command());
@@ -370,7 +372,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         nativeData,
                                         nativeHandle,
                                         draw.command(),
-                                        draw.request().snapshot().packedLight());
+                                        packedLight);
                                 if (startQuad >= 0) {
                                     activeIrisRustDraws++;
                                 } else if (startQuad == -1) {
@@ -382,7 +384,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                             draw.mesh().nativeIndexType,
                                             draw.command(),
                                             draw.modelMatrix(),
-                                            draw.request().snapshot().packedLight(),
+                                            packedLight,
                                             matColor);
                                     if (startQuad >= 0) {
                                         activeIrisJavaDraws++;
@@ -635,9 +637,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     GpuTextureView resolvedView = textureView(texture);
                     boolean transparent = requiresTransparentPipeline(request.transparent(), command);
                     double distanceSquared = commandDistanceSquared(modelMatrix, command);
-                    boolean toon = isToon(request.pipeline());
+                    // 开启光影并走 Iris 实体管线时自动停用卡通渲染与描边，避免与光影冲突
+                    PipelineVariant effectivePipeline = resolveEffectivePipeline(request.pipeline(), irisMode, guiContext);
+                    boolean toon = isToon(effectivePipeline);
                     draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                            selectMainPipeline(request.pipeline(), command, transparent),
+                            selectMainPipeline(effectivePipeline, command, transparent),
                             resolvedView, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
                     if (!guiContext && toon && uniforms.outlineEnabled()
                             && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
@@ -710,9 +714,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putVec4(1.0F, 1.0F, 1.0F, 1.0F)
                     .putFloat(command.alpha())
                     .putFloat(uniforms.lightingEnabled()
-                            ? (guiContext ? 1.0F : lightFactor(draw.request().snapshot().packedLight())) : 1.0F)
+                            ? (guiContext ? 1.0F : lightFactor(draw.request().snapshot().packedLight(), uniforms.skyBrightness()))
+                            : 1.0F)
                     .putFloat(draw.outline() ? uniforms.outlineWidth() : 0.0F)
-                    .putFloat(draw.pipeline() == PipelineVariant.GLOWING ? 1.0F : 0.0F)
+                    .putFloat(Math.max(draw.pipeline() == PipelineVariant.GLOWING ? 1.0F : 0.0F,
+                            uniforms.modelEmission()))
                     .putInt(uniforms.toonLevels())
                     .putFloat(uniforms.rimPower())
                     .putFloat(uniforms.rimIntensity())
@@ -722,6 +728,20 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(guiContext && !draw.transparent() ? 1.0F : 0.0F)
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
                     .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB());
+            int packedLight = draw.request().snapshot().packedLight();
+            float sunStrength = guiContext
+                    ? 1.0F
+                    : uniforms.dayFactor() * Math.clamp(((packedLight >>> 16) & 0xFFFF) / 240.0F, 0.0F, 1.0F);
+            float blockStrength = guiContext
+                    ? 0.0F
+                    : Math.clamp((packedLight & 0xFFFF) / 240.0F, 0.0F, 1.0F);
+            float reliefStrength = computeToonReliefStrength(sunStrength, blockStrength);
+            boolean useLocalBlockDir = !guiContext && sunStrength < blockStrength * 0.5F && blockStrength > 0.05F;
+            float dirX = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_X : uniforms.sunDirX();
+            float dirY = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_Y : uniforms.sunDirY();
+            float dirZ = useLocalBlockDir ? LOCAL_BLOCK_LIGHT_DIR_Z : uniforms.sunDirZ();
+            builder.putVec4(dirX, dirY, dirZ,
+                    computeToonStyleFlag(draw, uniforms.toonStyle(), reliefStrength));
         }
         uniformStaging.position(0);
         uniformStaging.limit(totalBytes);
@@ -729,7 +749,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     }
 
     /**
-     * UBO 槽位步长：内容 240 字节，偏移按设备对齐值向上取整。
+     * UBO 槽位步长：内容 256 字节，偏移按设备对齐值向上取整。
      */
     private int uniformStride() {
         int stride = uniformStride;
@@ -791,8 +811,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return slices;
     }
 
-    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod) {
+    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod, int emissionQuantized) {
         long sig = 1469598103934665603L ^ lod;
+        sig = sig * 1099511628211L + emissionQuantized;
         sig = sig * 1099511628211L + draws.size();
         for (int i = 0; i < draws.size(); i++) {
             PreparedDraw d = draws.get(i);
@@ -912,10 +933,97 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         out[3] = (packed >>> 24 & 0xFF) / 255.0F;
     }
 
-    private static float lightFactor(int packedLight) {
+    /**
+     * 计算世界真实太阳/月亮方向（供二次元 3渲2 使用）：
+     * 夜间自动切换为月亮反向方向，并将 Y 分量钳制在 [0.25, 0.85] 防止脚底逆光把脸照黑。
+     */
+    static void computeWorldToonLightDir(long clockTime, float[] out) {
+        long dayTicks = ((clockTime % 24000L) + 24000L) % 24000L;
+        double angle = ((dayTicks / 24000.0) - 0.25) * (Math.PI * 2.0);
+        float x = (float) -Math.sin(angle);
+        float y = (float) Math.cos(angle);
+        float z = 0.28F;
+        if (y < 0.0F) {
+            x = -x;
+            y = -y;
+        }
+        y = Math.clamp(y, 0.25F, 0.85F);
+        float invLen = 1.0F / (float) Math.sqrt(x * x + y * y + z * z);
+        out[0] = x * invLen;
+        out[1] = y * invLen;
+        out[2] = z * invLen;
+    }
+
+    /**
+     * 按世界时钟计算白天直射光系数（白天 1.0，黄昏/黎明平滑过渡，深夜 0.0）。
+     */
+    static float computeDayFactor(long clockTime) {
+        long dayTicks = ((clockTime % 24000L) + 24000L) % 24000L;
+        double angle = ((dayTicks / 24000.0) - 0.25) * (Math.PI * 2.0);
+        float rawSunY = (float) Math.cos(angle);
+        float t = Math.clamp((rawSunY + 0.20F) / 0.40F, 0.0F, 1.0F);
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    /**
+     * 昼夜天空亮度系数：白天 1.0，深夜约 0.22（仅乘在 skyLight 上，不影响火把等 blockLight）。
+     */
+    static float computeSkyBrightness(long clockTime) {
+        return 0.22F + 0.78F * computeDayFactor(clockTime);
+    }
+
+    /**
+     * 编码 MmdToonLightDir.w（零新增 UBO 字节）：
+     * 0 = 经典；1..2 = 二次元普通（小数部分 = sunStrength）；3..4 = 二次元脸部（小数部分 = sunStrength）。
+     */
+    static float encodeToonStyleFlag(boolean anime, boolean face, float sunStrength) {
+        if (!anime) {
+            return 0.0F;
+        }
+        float clamped = Math.clamp(Float.isFinite(sunStrength) ? sunStrength : 1.0F, 0.0F, 1.0F);
+        return (face ? 3.0F : 1.0F) + clamped;
+    }
+
+    private static final float LOCAL_BLOCK_LIGHT_DIR_X = 0.36F / 1.00F;
+    private static final float LOCAL_BLOCK_LIGHT_DIR_Y = 0.84F / 1.00F;
+    private static final float LOCAL_BLOCK_LIGHT_DIR_Z = 0.40F / 1.00F;
+
+    /**
+     * 计算二次元 3渲2 的有效立体明暗强度：
+     * - 晒不到太阳且无火把（sun=0, block=0）：返回 0.0（完全沉暗、对太阳零反应）；
+     * - 室内/矿洞/夜晚有火把等方块光源（block>0）：保留柔和立体感（最高 0.65），不发平；
+     * - 白天露天：完整 1.0 赛璐珞对比。
+     */
+    static float computeToonReliefStrength(float sunStrength, float blockStrength) {
+        float sun = Math.clamp(Float.isFinite(sunStrength) ? sunStrength : 0.0F, 0.0F, 1.0F);
+        float block = Math.clamp(Float.isFinite(blockStrength) ? blockStrength : 0.0F, 0.0F, 1.0F);
+        return Math.max(sun, block * 0.65F);
+    }
+
+    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle, float reliefStrength) {
+        if (toonStyle != 1 || (!isToon(draw.pipeline()) && !draw.outline())) {
+            return 0.0F;
+        }
+        boolean face = (draw.command().flags() & NativeDrawCommand.FLAG_FACE) != 0;
+        return encodeToonStyleFlag(true, face, reliefStrength);
+    }
+
+    static int boostPackedLight(int packedLight, float emission) {
+        if (!Float.isFinite(emission) || emission <= 0.0F) {
+            return packedLight;
+        }
+        int block = packedLight & 0xFFFF;
+        int sky = (packedLight >>> 16) & 0xFFFF;
+        int boostedBlock = Math.max(block, Math.round(240.0F * Math.min(emission, 1.0F)));
+        return (sky << 16) | (boostedBlock & 0xFFFF);
+    }
+
+    static float lightFactor(int packedLight, float skyBrightness) {
         int block = packedLight & 0xFFFF;
         int sky = packedLight >>> 16 & 0xFFFF;
-        return Math.clamp(0.2F + Math.max(block, sky) / 240.0F * 0.8F, 0.2F, 1.0F);
+        float effectiveSky = sky * Math.clamp(Float.isFinite(skyBrightness) ? skyBrightness : 1.0F, 0.0F, 1.0F);
+        float maxLight = Math.max(block, effectiveSky);
+        return Math.clamp(0.06F + maxLight / 240.0F * 0.94F, 0.06F, 1.0F);
     }
 
     private static double commandDistanceSquared(Matrix4f modelMatrix, NativeDrawCommand command) {
@@ -929,6 +1037,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         double tz = (double) modelMatrix.m02() * x + (double) modelMatrix.m12() * y
                 + (double) modelMatrix.m22() * z + modelMatrix.m32();
         return tx * tx + ty * ty + tz * tz;
+    }
+
+    static PipelineVariant resolveEffectivePipeline(PipelineVariant requested, boolean irisMode, boolean guiContext) {
+        if (irisMode && !guiContext && isToon(requested)) {
+            return PipelineVariant.OPAQUE;
+        }
+        return requested;
     }
 
     static PipelineVariant selectMainPipeline(PipelineVariant requested,
@@ -1400,9 +1515,31 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             float rimPower,
             float rimIntensity,
             float specularPower,
-            float specularIntensity) {
+            float specularIntensity,
+            float modelEmission,
+            int toonStyle,
+            float sunDirX,
+            float sunDirY,
+            float sunDirZ,
+            float dayFactor,
+            float skyBrightness) {
 
         private static FrameUniforms capture() {
+            float[] sunDir = new float[]{0.48F, 0.80F, 0.36F};
+            float invFallback = 1.0F / (float) Math.sqrt(
+                    sunDir[0] * sunDir[0] + sunDir[1] * sunDir[1] + sunDir[2] * sunDir[2]);
+            sunDir[0] *= invFallback;
+            sunDir[1] *= invFallback;
+            sunDir[2] *= invFallback;
+            float dayFactor = 1.0F;
+            float skyBrightness = 1.0F;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.level != null) {
+                long clockTime = mc.level.getDefaultClockTime();
+                computeWorldToonLightDir(clockTime, sunDir);
+                dayFactor = computeDayFactor(clockTime);
+                skyBrightness = 0.22F + 0.78F * dayFactor;
+            }
             return new FrameUniforms(
                     ConfigManager.isLightingEnabled(),
                     ConfigManager.isToonOutlineEnabled(),
@@ -1417,7 +1554,14 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ConfigManager.getToonRimPower(),
                     ConfigManager.getToonRimIntensity(),
                     ConfigManager.getToonSpecularPower(),
-                    ConfigManager.getToonSpecularIntensity());
+                    ConfigManager.getToonSpecularIntensity(),
+                    ConfigManager.getModelEmission(),
+                    ConfigManager.getToonStyle(),
+                    sunDir[0],
+                    sunDir[1],
+                    sunDir[2],
+                    dayFactor,
+                    skyBrightness);
         }
     }
 }
