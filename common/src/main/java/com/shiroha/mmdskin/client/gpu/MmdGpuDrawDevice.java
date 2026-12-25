@@ -1080,7 +1080,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         int sky = packedLight >>> 16 & 0xFFFF;
         float effectiveSky = sky * Math.clamp(Float.isFinite(skyBrightness) ? skyBrightness : 1.0F, 0.0F, 1.0F);
         float maxLight = Math.max(block, effectiveSky);
-        return Math.clamp(0.2F + maxLight / 240.0F * 0.8F, 0.2F, 1.0F);
+        return Math.clamp(0.06F + maxLight / 240.0F * 0.94F, 0.06F, 1.0F);
     }
 
     private static double commandDistanceSquared(Matrix4f modelMatrix, NativeDrawCommand command) {

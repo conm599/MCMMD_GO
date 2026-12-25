@@ -91,9 +91,10 @@ void main() {
         vec3 shadowFloor = isFace
             ? max(mix(vec3(1.0), shadowTint, 0.35), vec3(0.80))
             : shadowTint;
-        // 夜晚/室内无太阳直射时自动收轻明暗对比，避免月光切出正午烈日硬阴影
-        vec3 effectiveShadow = mix(mix(vec3(1.0), shadowFloor, 0.35), shadowFloor, sunStrength);
-        vec3 shaded = mix(satAlbedo * effectiveShadow, albedo, shadowBand);
+        // 晒不到太阳（室内/矿洞/深夜）时 sunStrength 归 0，彻底消除太阳方向分界线
+        vec3 effectiveShadow = mix(vec3(1.0), shadowFloor, sunStrength);
+        vec3 shadedAlbedo = mix(albedo, satAlbedo, sunStrength);
+        vec3 shaded = mix(shadedAlbedo * effectiveShadow, albedo, shadowBand);
 
         // 明暗交界带改乘法暖润染色，杜绝浅色皮肤和白衣过曝发白
         float tDelta = (halfLambert - 0.50) / 0.065;
