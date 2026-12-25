@@ -43,20 +43,24 @@ pub struct IkSolver {
     pub config: IkConfig,
     /// 是否启用
     pub enabled: bool,
+    /// 复用 IK 链状态缓冲，消除每帧堆分配
+    chain_states_scratch: Vec<IkChainState>,
 }
 
 impl IkSolver {
     /// 创建新的 IK 求解器
     pub fn new(bone_index: usize, config: IkConfig) -> Self {
+        let link_count = config.links.len();
         Self {
             bone_index,
             config,
             enabled: true,
+            chain_states_scratch: vec![IkChainState::default(); link_count],
         }
     }
 
     /// 求解 IK
-    pub fn solve(&self, bones: &mut [BoneLink], children_cache: &[Vec<usize>]) {
+    pub fn solve(&mut self, bones: &mut [BoneLink], children_cache: &[Vec<usize>]) {
         if !self.enabled {
             return;
         }
@@ -66,13 +70,17 @@ impl IkSolver {
             return;
         }
 
-        // 初始化 IK 链状态
-        let mut chain_states: Vec<IkChainState> = self
-            .config
-            .links
-            .iter()
-            .map(|_| IkChainState::default())
-            .collect();
+        // 复用并重置 IK 链状态
+        let link_count = self.config.links.len();
+        if self.chain_states_scratch.len() != link_count {
+            self.chain_states_scratch
+                .resize(link_count, IkChainState::default());
+        } else {
+            for state in &mut self.chain_states_scratch {
+                *state = IkChainState::default();
+            }
+        }
+        let mut chain_states = std::mem::take(&mut self.chain_states_scratch);
 
         // 初始化 IK 链骨骼
         for link in &self.config.links {
@@ -124,6 +132,7 @@ impl IkSolver {
                 break;
             }
         }
+        self.chain_states_scratch = chain_states;
     }
 
     /// 单次迭代求解

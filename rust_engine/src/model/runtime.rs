@@ -206,8 +206,10 @@ pub struct MmdModel {
     material_visible: Vec<bool>,
     user_material_visible: Vec<bool>,
 
-    /// 材质 Morph 结果展平缓存（避免每帧分配）
+    /// 材质 Morph 结果展平缓存（按 material_revision 失效，避免每帧重建）
     material_morph_results_flat_cache: Vec<f32>,
+    material_morph_flat_revision: u64,
+    material_morph_flat_count: usize,
 
     // VPD 骨骼姿势覆盖（骨骼索引 -> (位移, 旋转)）
     vpd_bone_overrides: HashMap<usize, (Vec3, Quat)>,
@@ -353,6 +355,8 @@ impl MmdModel {
             material_visible: Vec::new(),
             user_material_visible: Vec::new(),
             material_morph_results_flat_cache: Vec::new(),
+            material_morph_flat_revision: u64::MAX,
+            material_morph_flat_count: 0,
             vpd_bone_overrides: HashMap::new(),
             vr_hand_mode: 0,
             hand_submesh_flags: Vec::new(),
@@ -2174,20 +2178,33 @@ impl MmdModel {
         self.morph_manager
             .compute_effective_weights_into(&mut self.effective_morph_weights);
 
-        let geometry_signature = morph_signature(
-            &self.morph_manager,
-            &self.effective_morph_weights,
-            is_geometry_morph,
-        );
+        const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut geometry_signature = FNV_OFFSET;
+        let mut material_signature = FNV_OFFSET;
+        for (index, weight) in self.effective_morph_weights.iter().copied().enumerate() {
+            if weight == 0.0 {
+                continue;
+            }
+            let Some(morph) = self.morph_manager.get_morph(index) else {
+                continue;
+            };
+            if is_geometry_morph(&morph.morph_type) {
+                geometry_signature ^= index as u64;
+                geometry_signature = geometry_signature.wrapping_mul(FNV_PRIME);
+                geometry_signature ^= weight.to_bits() as u64;
+                geometry_signature = geometry_signature.wrapping_mul(FNV_PRIME);
+            } else if morph.morph_type == MorphType::Material {
+                material_signature ^= index as u64;
+                material_signature = material_signature.wrapping_mul(FNV_PRIME);
+                material_signature ^= weight.to_bits() as u64;
+                material_signature = material_signature.wrapping_mul(FNV_PRIME);
+            }
+        }
         if self.geometry_morph_signature != geometry_signature {
             self.geometry_morph_signature = geometry_signature;
             self.geometry_revision = self.geometry_revision.wrapping_add(1);
         }
-
-        let material_signature =
-            morph_signature(&self.morph_manager, &self.effective_morph_weights, |kind| {
-                kind == MorphType::Material
-            });
         if self.material_morph_signature != material_signature {
             self.material_morph_signature = material_signature;
             self.material_revision = self.material_revision.wrapping_add(1);
@@ -2265,6 +2282,13 @@ impl MmdModel {
     /// 渲染时：final = base * mul + add
     pub fn get_material_morph_results_flat(&mut self) -> &[f32] {
         let results = self.morph_manager.get_material_morph_results();
+        if self.material_morph_flat_revision == self.material_revision
+            && self.material_morph_flat_count == results.len()
+        {
+            return &self.material_morph_results_flat_cache;
+        }
+        self.material_morph_flat_revision = self.material_revision;
+        self.material_morph_flat_count = results.len();
         let expected_len = results.len() * 56;
         self.material_morph_results_flat_cache.clear();
         self.material_morph_results_flat_cache.reserve(expected_len);
@@ -3206,30 +3230,7 @@ fn clone_topology_result(
     }
 }
 
-fn morph_signature(
-    manager: &MorphManager,
-    effective_weights: &[f32],
-    include: impl Fn(MorphType) -> bool,
-) -> u64 {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut signature = FNV_OFFSET;
-    for (index, weight) in effective_weights.iter().copied().enumerate() {
-        let Some(morph) = manager.get_morph(index) else {
-            continue;
-        };
-        if !include(morph.morph_type.clone()) {
-            continue;
-        }
-        signature ^= index as u64;
-        signature = signature.wrapping_mul(FNV_PRIME);
-        signature ^= weight.to_bits() as u64;
-        signature = signature.wrapping_mul(FNV_PRIME);
-    }
-    signature
-}
-
-fn is_geometry_morph(kind: MorphType) -> bool {
+fn is_geometry_morph(kind: &MorphType) -> bool {
     matches!(
         kind,
         MorphType::Vertex

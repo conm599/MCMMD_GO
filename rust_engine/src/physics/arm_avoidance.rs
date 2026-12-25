@@ -79,6 +79,8 @@ pub struct ArmAvoidanceState {
     left_arm: Option<ArmChainIndices>,
     right_arm: Option<ArmChainIndices>,
     obstacles: Vec<BodyObstacle>,
+    /// 复用障碍物世界逆矩阵缓存，双臂求解共享一次计算，避免每帧 4x Mat4::inverse()
+    obstacle_inv_scratch: Vec<(usize, Mat4)>,
     filters: [ArmFilterState; 2],
 }
 
@@ -89,6 +91,7 @@ impl ArmAvoidanceState {
             left_arm: None,
             right_arm: None,
             obstacles: Vec::new(),
+            obstacle_inv_scratch: Vec::new(),
             filters: [ArmFilterState::new(), ArmFilterState::new()],
         }
     }
@@ -131,13 +134,30 @@ impl ArmAvoidanceState {
         };
         let smooth_alpha = 1.0 - (-10.0 * dt).exp();
 
+        // 在双臂求解前一次性预计算障碍物世界逆矩阵（set_bone_rotation 不改 local_to_world，双臂可安全复用）
+        let mut inv_cache = std::mem::take(&mut self.obstacle_inv_scratch);
+        inv_cache.clear();
+        inv_cache.reserve(self.obstacles.len());
+        for (idx, obstacle) in self.obstacles.iter().enumerate() {
+            let bone_global = bone_manager.get_global_transform(obstacle.bone_index);
+            if !bone_global.is_finite() {
+                continue;
+            }
+            let rb_left_world = inv_z(bone_global) * obstacle.body_offset_matrix;
+            if !rb_left_world.is_finite() || rb_left_world.determinant().abs() < 1e-8 {
+                continue;
+            }
+            inv_cache.push((idx, rb_left_world.inverse()));
+        }
+
         let mut modified = false;
         if let Some(arm) = self.left_arm {
-            modified |= self.solve_single_arm(bone_manager, arm, 0, safe_offset, smooth_alpha);
+            modified |= self.solve_single_arm(bone_manager, arm, 0, safe_offset, smooth_alpha, &inv_cache);
         }
         if let Some(arm) = self.right_arm {
-            modified |= self.solve_single_arm(bone_manager, arm, 1, safe_offset, smooth_alpha);
+            modified |= self.solve_single_arm(bone_manager, arm, 1, safe_offset, smooth_alpha, &inv_cache);
         }
+        self.obstacle_inv_scratch = inv_cache;
         modified
     }
 
@@ -223,6 +243,7 @@ impl ArmAvoidanceState {
         slot: usize,
         user_distance_offset: f32,
         smooth_alpha: f32,
+        inv_cache: &[(usize, Mat4)],
     ) -> bool {
         let shoulder_pos = bone_manager.get_global_transform(arm.upper_arm).w_axis.truncate();
         let elbow_pos = bone_manager.get_global_transform(arm.elbow).w_axis.truncate();
@@ -241,12 +262,12 @@ impl ArmAvoidanceState {
 
         // 1. 测量未偏转原始姿态下需要的外展角（提高基础贴身安全裕量 + 玩家微调，覆盖指尖边缘）
         let raw_required = self.measure_required_abduction(
-            bone_manager,
             arm,
             shoulder_pos,
             arm_len,
             &base_samples,
             0.26 + user_distance_offset.max(0.0) * 0.45,
+            inv_cache,
         );
 
         // 2. 15 次采样去除最大值和最小值后的平均值
@@ -256,11 +277,11 @@ impl ArmAvoidanceState {
         //    只要衣服晃动没有碰到已避让的手，手臂保持稳态不动，不随裙摆微颤乱抖！
         let current_settled = self.filters[slot].settled_angle;
         let touching_at_settled = self.is_touching_at_angle(
-            bone_manager,
             arm,
             shoulder_pos,
             &base_samples,
             current_settled,
+            inv_cache,
         );
         self.filters[slot].settled_angle = resolve_next_settled_angle(
             current_settled,
@@ -286,27 +307,18 @@ impl ArmAvoidanceState {
 
     fn measure_required_abduction(
         &self,
-        bone_manager: &BoneManager,
         arm: ArmChainIndices,
         shoulder_pos: Vec3,
         arm_len: f32,
         samples: &[Vec3; 4],
         safety_margin: f32,
+        inv_cache: &[(usize, Mat4)],
     ) -> f32 {
         let mut worst_penetration = 0.0f32;
         let mut worst_lever = arm_len;
 
-        for obstacle in &self.obstacles {
-            let bone_global = bone_manager.get_global_transform(obstacle.bone_index);
-            if !bone_global.is_finite() {
-                continue;
-            }
-            let rb_left_world = inv_z(bone_global) * obstacle.body_offset_matrix;
-            if !rb_left_world.is_finite() || rb_left_world.determinant().abs() < 1e-8 {
-                continue;
-            }
-            let rb_left_inv = rb_left_world.inverse();
-
+        for &(obs_idx, rb_left_inv) in inv_cache {
+            let obstacle = &self.obstacles[obs_idx];
             for &sample_rh in samples {
                 let sample_lh = Vec3::new(sample_rh.x, sample_rh.y, -sample_rh.z);
                 let local_pt = rb_left_inv.transform_point3(sample_lh);
@@ -331,26 +343,17 @@ impl ArmAvoidanceState {
 
     fn is_touching_at_angle(
         &self,
-        bone_manager: &BoneManager,
         arm: ArmChainIndices,
         shoulder_pos: Vec3,
         base_samples: &[Vec3; 4],
         angle: f32,
+        inv_cache: &[(usize, Mat4)],
     ) -> bool {
         let signed_angle = if arm.is_left { angle } else { -angle };
         let rot = Quat::from_rotation_z(signed_angle);
 
-        for obstacle in &self.obstacles {
-            let bone_global = bone_manager.get_global_transform(obstacle.bone_index);
-            if !bone_global.is_finite() {
-                continue;
-            }
-            let rb_left_world = inv_z(bone_global) * obstacle.body_offset_matrix;
-            if !rb_left_world.is_finite() || rb_left_world.determinant().abs() < 1e-8 {
-                continue;
-            }
-            let rb_left_inv = rb_left_world.inverse();
-
+        for &(obs_idx, rb_left_inv) in inv_cache {
+            let obstacle = &self.obstacles[obs_idx];
             for &base_pt in base_samples {
                 let rotated_rh = shoulder_pos + rot * (base_pt - shoulder_pos);
                 let sample_lh = Vec3::new(rotated_rh.x, rotated_rh.y, -rotated_rh.z);
@@ -536,8 +539,8 @@ fn apply_pure_abduction_to_upper_arm(
     };
     let p = bone.parent_rest_rotation;
     // world_delta 作用于父骨骼空间后，等价于对 (p.inverse() * animation_rotate * p) 左乘 local_delta
-    let local_delta = parent_rot.inverse() * world_delta * parent_rot;
-    let anim_delta = p * local_delta * p.inverse();
+    let local_delta = parent_rot.conjugate() * world_delta * parent_rot;
+    let anim_delta = p * local_delta * p.conjugate();
     let combined = anim_delta * bone.animation_rotate;
     let safe_rot = if combined.length_squared() > 1e-6 {
         combined.normalize()
