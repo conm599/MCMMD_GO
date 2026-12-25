@@ -19,6 +19,7 @@ public final class PhysicsBudgetCoordinator {
 
     private final List<Candidate> candidates = new ArrayList<>();
     private final Set<Long> allowedIds = new HashSet<>();
+    private final java.util.Map<Long, Integer> ranks = new java.util.HashMap<>();
     private int currentLimit;
     private boolean hasSnapshot;
 
@@ -43,18 +44,29 @@ public final class PhysicsBudgetCoordinator {
         return allowedIds.contains(modelInstanceId);
     }
 
+    public int rankOf(long modelInstanceId) {
+        if (!hasSnapshot) {
+            return -1;
+        }
+        return ranks.getOrDefault(modelInstanceId, -1);
+    }
+
     public void finishFrame() {
         allowedIds.clear();
-        if (currentLimit <= 0 || candidates.isEmpty()) {
+        ranks.clear();
+        if (candidates.isEmpty()) {
             hasSnapshot = false;
             return;
         }
-        if (candidates.size() > currentLimit) {
-            candidates.sort(BUDGET_ORDER);
+        candidates.sort(BUDGET_ORDER);
+        for (int i = 0; i < candidates.size(); i++) {
+            ranks.put(candidates.get(i).modelInstanceId(), i);
         }
-        int keep = Math.min(currentLimit, candidates.size());
-        for (int i = 0; i < keep; i++) {
-            allowedIds.add(candidates.get(i).modelInstanceId());
+        if (currentLimit > 0) {
+            int keep = Math.min(currentLimit, candidates.size());
+            for (int i = 0; i < keep; i++) {
+                allowedIds.add(candidates.get(i).modelInstanceId());
+            }
         }
         hasSnapshot = true;
     }
@@ -62,6 +74,7 @@ public final class PhysicsBudgetCoordinator {
     public void reset() {
         candidates.clear();
         allowedIds.clear();
+        ranks.clear();
         hasSnapshot = false;
     }
 

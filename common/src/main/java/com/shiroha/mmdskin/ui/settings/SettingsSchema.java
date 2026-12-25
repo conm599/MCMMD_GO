@@ -236,6 +236,16 @@ public final class SettingsSchema {
 
         tabs.add(new SettingTab("perf", "性能设置", false, List.of(
                 new SettingGroup("预算与距离", List.of(
+                        SettingItem.bool("highPrecisionModelLimitEnabled", "同屏高精度上限", "超过上限的远距角色按距离递增降频，不会直接消失。", null,
+                                true, true, true, true, null, null,
+                                d -> d.highPrecisionModelLimitEnabled, (d, v) -> d.highPrecisionModelLimitEnabled = v),
+                        SettingItem.intNum("highPrecisionModelLimit", "高精度模型数量上限", "本地玩家永远优先；超出数量后自动拉大更新间隔。",
+                                false, true, true, 16, 1, 64, 1, " 个",
+                                d -> d.highPrecisionModelLimitEnabled, "未生效",
+                                d -> d.highPrecisionModelLimit, (d, v) -> d.highPrecisionModelLimit = v),
+                        SettingItem.bool("frustumCullingEnabled", "视锥体剔除", "跳过视野范围外模型的更新（豁免第一人称与尸体交接）。", null,
+                                true, true, true, true, null, null,
+                                d -> d.frustumCullingEnabled, (d, v) -> d.frustumCullingEnabled = v),
                         SettingItem.intNum("modelPoolMaxCount", "模型池缓存上限", "内存/显存中保留的最大已加载模型数量。",
                                 false, false, false, 20, 4, 128, 1, "",
                                 null, null,
@@ -254,6 +264,16 @@ public final class SettingsSchema {
                                 d -> d.textureCacheBudgetMB, (d, v) -> d.textureCacheBudgetMB = v)
                 )),
                 new SettingGroup("动画降频", List.of(
+                        SettingItem.enumChoice("lodPreset", "远距 LOD 预设", "根据相机距离降低动画与物理更新频率；微调下方参数后自动保留手动值。",
+                                true, true, true, "BALANCED",
+                                List.of(
+                                        new EnumOption("OFF", "关闭"),
+                                        new EnumOption("BALANCED", "均衡"),
+                                        new EnumOption("AGGRESSIVE", "激进")
+                                ),
+                                null, null,
+                                d -> SettingsPresets.detectLodPreset(d).id(),
+                                (d, v) -> SettingsPresets.applyLodPreset(d, SettingsPresets.LodPreset.fromId(v))),
                         SettingItem.floatNum("animationLodMediumDistance", "中距降频起始距离", "超过该距离按中距间隔更新动画。",
                                 false, false, true, 24.0f, 4.0f, 128.0f, 2.0f, 0, " 格",
                                 null, null,

@@ -77,6 +77,22 @@ public final class ConfigManager {
         return provider != null ? provider.getAnimationLodFarUpdateInterval() : 4;
     }
 
+    public static boolean isHighPrecisionModelLimitEnabled() {
+        return provider != null ? provider.isHighPrecisionModelLimitEnabled() : true;
+    }
+
+    public static int getHighPrecisionModelLimit() {
+        return provider != null ? Math.clamp(provider.getHighPrecisionModelLimit(), 1, 64) : 16;
+    }
+
+    public static String getLodPreset() {
+        return provider != null ? provider.getLodPreset() : "BALANCED";
+    }
+
+    public static boolean isFrustumCullingEnabled() {
+        return provider != null ? provider.isFrustumCullingEnabled() : true;
+    }
+
     public static boolean isToonRenderingEnabled() {
         return provider != null ? provider.isToonRenderingEnabled() : false;
     }

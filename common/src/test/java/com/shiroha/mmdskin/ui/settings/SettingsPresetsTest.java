@@ -55,4 +55,29 @@ class SettingsPresetsTest {
             assertNotEquals(null, item.label);
         }
     }
+
+    @Test
+    void lodPresetsApplyAndPreserveManualTweaks() {
+        ConfigData data = new ConfigData();
+        assertEquals(SettingsPresets.LodPreset.BALANCED, SettingsPresets.detectLodPreset(data));
+
+        SettingsPresets.applyLodPreset(data, SettingsPresets.LodPreset.AGGRESSIVE);
+        assertEquals(SettingsPresets.LodPreset.AGGRESSIVE, SettingsPresets.detectLodPreset(data));
+
+        SettingsPresets.applyLodPreset(data, SettingsPresets.LodPreset.OFF);
+        assertEquals(1, data.animationLodFarUpdateInterval);
+        assertEquals(SettingsPresets.LodPreset.OFF, SettingsPresets.detectLodPreset(data));
+
+        data.animationLodFarUpdateInterval = 5;
+        assertEquals(SettingsPresets.LodPreset.CUSTOM, SettingsPresets.detectLodPreset(data));
+    }
+
+    @Test
+    void newPerfOptionsAreMarkedExperimental() {
+        List<SettingItem> all = SettingsSchema.allItems(SettingsSchema.buildTabs());
+        for (String key : List.of("highPrecisionModelLimitEnabled", "highPrecisionModelLimit", "lodPreset", "frustumCullingEnabled")) {
+            SettingItem found = all.stream().filter(i -> i.key.equals(key)).findFirst().orElseThrow();
+            assertTrue(found.experimental, key + " 必须标注为实验");
+        }
+    }
 }

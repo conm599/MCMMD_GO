@@ -33,6 +33,14 @@ public interface IRenderConfig {
 
     default int getAnimationLodFarUpdateInterval() { return 4; }
 
+    default boolean isHighPrecisionModelLimitEnabled() { return true; }
+
+    default int getHighPrecisionModelLimit() { return 16; }
+
+    default String getLodPreset() { return "BALANCED"; }
+
+    default boolean isFrustumCullingEnabled() { return true; }
+
     default boolean isFirstPersonModelEnabled() { return false; }
 
     default boolean isFirstPersonHeadFollowEnabled() { return false; }
