@@ -343,7 +343,7 @@ public final class SettingsSchema {
                                 d -> d.toonRenderingEnabled, "未生效",
                                 d -> d.toonSpecularIntensity, (d, v) -> d.toonSpecularIntensity = v),
                         SettingItem.bool("toonOutlineEnabled", "启用描边", "绘制模型外轮廓线。", null,
-                                false, false, false, true,
+                                false, false, false, false,
                                 d -> d.toonRenderingEnabled, "未生效",
                                 d -> d.toonOutlineEnabled, (d, v) -> d.toonOutlineEnabled = v),
                         SettingItem.floatNum("toonOutlineWidth", "描边宽度", "外轮廓线粗细。",

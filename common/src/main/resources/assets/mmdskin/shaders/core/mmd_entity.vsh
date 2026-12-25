@@ -46,7 +46,7 @@ layout(std140) uniform MmdUniforms {
     float MmdMinAlpha;
     vec3 MmdOutlineColor;
     vec3 MmdToonShadowColor;
-    vec4 MmdToonLightDir; // xyz=世界太阳/月亮方向（已钳制 Y）；w: 0=经典, 1=二次元普通, 2=二次元脸部
+    vec4 MmdToonLightDir; // xyz=世界太阳/月亮方向（已钳制 Y）；w: 0=经典, 1..2=二次元普通+sunStrength, 3..4=二次元脸部+sunStrength
 };
 
 #ifdef MMD_GPU_SKINNING
@@ -92,7 +92,7 @@ void main() {
     lightColor = vec4(1.0);
 #endif
     bool isAnime = MmdToonLightDir.w >= 0.5;
-    bool isFace = MmdToonLightDir.w >= 1.5;
+    bool isFace = MmdToonLightDir.w >= 2.5;
     vec3 transformedNormal = safeNormalize(mat3(MmdModelMat) * skinNormal);
     vec4 modelPosition = MmdModelMat * vec4(skinPosition, 1.0);
     vec4 baseViewPosition = MmdViewMat * modelPosition;

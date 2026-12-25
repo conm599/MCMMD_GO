@@ -28,7 +28,7 @@ layout(std140) uniform MmdUniforms {
     float MmdMinAlpha;
     vec3 MmdOutlineColor;
     vec3 MmdToonShadowColor;
-    vec4 MmdToonLightDir; // xyz=世界太阳/月亮方向（已钳制 Y）；w: 0=经典, 1=二次元普通, 2=二次元脸部
+    vec4 MmdToonLightDir; // xyz=世界太阳/月亮方向（已钳制 Y）；w: 0=经典, 1..2=二次元普通+sunStrength, 3..4=二次元脸部+sunStrength
 };
 
 layout(location = 0) in float sphericalVertexDistance;
@@ -49,7 +49,10 @@ vec3 safeNormalize(vec3 v, vec3 fallback) {
 
 void main() {
     bool isAnime = MmdToonLightDir.w >= 0.5;
-    bool isFace = MmdToonLightDir.w >= 1.5;
+    bool isFace = MmdToonLightDir.w >= 2.5;
+    float sunStrength = isFace
+        ? clamp(MmdToonLightDir.w - 3.0, 0.0, 1.0)
+        : (isAnime ? clamp(MmdToonLightDir.w - 1.0, 0.0, 1.0) : 1.0);
 #ifdef MMD_OUTLINE
     vec4 texel = texture(Sampler0, texCoord0);
     float luminance = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
@@ -74,43 +77,48 @@ void main() {
     float halfLambert = clamp(dot(normal, lightDirection) * 0.5 + 0.5, 0.0, 1.0);
     vec3 albedo = color.rgb;
     if (isAnime) {
-        // 2 阶干净赛璐珞 + 暖色交界过渡带 + 暗部色相偏移与饱和度补偿
+        // 2 阶干净赛璐珞：压实暗部冷暖色相偏移 + 乘法染色交界过渡 + 随 sunStrength 收轻夜间/室内对比
         float shadowBand = isFace
             ? smoothstep(0.38, 0.62, halfLambert)
             : smoothstep(0.47, 0.53, halfLambert);
         float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-        vec3 satAlbedo = clamp(mix(vec3(luma), albedo, 1.18), 0.0, 1.0);
+        vec3 satAlbedo = clamp(mix(vec3(luma), albedo, 1.16), 0.0, 1.0);
         float warmth = clamp((albedo.r - albedo.b) * 2.0 + 0.5, 0.0, 1.0);
-        vec3 warmShift = vec3(0.95, 0.78, 0.80);
-        vec3 coolShift = vec3(0.76, 0.80, 0.94);
+        vec3 warmShift = vec3(0.76, 0.62, 0.68);
+        vec3 coolShift = vec3(0.62, 0.66, 0.82);
         vec3 shadowTint = mix(coolShift, warmShift, warmth)
             * mix(vec3(1.0), MmdToonShadowColor, 0.25);
         vec3 shadowFloor = isFace
-            ? max(mix(vec3(1.0), shadowTint, 0.35), vec3(0.82))
+            ? max(mix(vec3(1.0), shadowTint, 0.35), vec3(0.80))
             : shadowTint;
-        vec3 shaded = mix(satAlbedo * shadowFloor, albedo, shadowBand);
+        // 夜晚/室内无太阳直射时自动收轻明暗对比，避免月光切出正午烈日硬阴影
+        vec3 effectiveShadow = mix(mix(vec3(1.0), shadowFloor, 0.35), shadowFloor, sunStrength);
+        vec3 shaded = mix(satAlbedo * effectiveShadow, albedo, shadowBand);
 
+        // 明暗交界带改乘法暖润染色，杜绝浅色皮肤和白衣过曝发白
         float tDelta = (halfLambert - 0.50) / 0.065;
         float terminator = exp(-tDelta * tDelta);
-        shaded += satAlbedo * vec3(1.0, 0.42, 0.28) * terminator * (isFace ? 0.08 : 0.14);
+        shaded *= mix(vec3(1.0), vec3(1.0, 0.84, 0.78),
+            terminator * (isFace ? 0.22 : 0.35) * sunStrength);
 
+        // 边缘光直接按滑块强度走（归 0 可关），并随白天露天程度衰减
         float rimMask = smoothstep(0.35, 0.75, halfLambert);
         float rimBase = clamp(1.0 - max(dot(normal, viewDirection), 0.0), 0.0, 1.0);
         float rim = (rimBase > 0.0 ? pow(rimBase, max(MmdRimPower, 1.5)) : 0.0)
-            * max(MmdRimIntensity * 6.0, 0.12) * rimMask;
+            * MmdRimIntensity * rimMask * sunStrength;
         if (isFace) {
             rim *= 0.35;
         }
 
+        // 高光去除硬切与保底，避免无遮罩时在大腿皮肤和布料上拉出油腻大白条
         vec3 specColor = vec3(0.0);
-        if (!isFace) {
+        if (!isFace && MmdSpecularIntensity > 1e-4) {
             vec3 halfDirection = safeNormalize(lightDirection + viewDirection, viewDirection);
             float specBase = max(dot(normal, halfDirection), 0.0);
             float specularRaw = specBase > 0.0 ? pow(specBase, max(MmdSpecularPower, 1e-4)) : 0.0;
-            float specBlob = smoothstep(0.45, 0.55, specularRaw)
-                * max(MmdSpecularIntensity * 8.0, 0.10)
-                * smoothstep(0.48, 0.72, halfLambert);
-            specColor = mix(vec3(1.0), albedo, 0.35) * specBlob;
+            float specSoft = specularRaw * MmdSpecularIntensity
+                * smoothstep(0.48, 0.72, halfLambert) * sunStrength;
+            specColor = mix(vec3(1.0), albedo, 0.35) * specSoft;
         }
         color.rgb = shaded + albedo * rim + specColor;
     } else {
