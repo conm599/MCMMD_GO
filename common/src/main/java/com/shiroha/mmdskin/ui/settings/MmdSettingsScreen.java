@@ -16,9 +16,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -84,6 +86,10 @@ public final class MmdSettingsScreen extends Screen {
 
     private String toastText = null;
     private long toastUntilMs = 0L;
+    private String hoverTooltip = null;
+    private SettingItem editingItem = null;
+    private String editingBuffer = "";
+    private boolean keepEditAfterClick = false;
 
     private EditBox searchBox;
     private String lastQuery = "";
@@ -196,6 +202,7 @@ public final class MmdSettingsScreen extends Screen {
         updateSearchBoxVisibility();
         clickZones.clear();
         sliderZones.clear();
+        hoverTooltip = null;
 
         // 暗色背景遮罩 + 主面板外壳
         g.fill(0, 0, width, height, COL_BACKDROP);
@@ -215,6 +222,9 @@ public final class MmdSettingsScreen extends Screen {
 
         if (toastText != null && System.currentTimeMillis() < toastUntilMs) {
             drawToast(g, toastText);
+        }
+        if (hoverTooltip != null && !hoverTooltip.isEmpty()) {
+            drawHoverTooltip(g, hoverTooltip, mouseX, mouseY);
         }
     }
 
@@ -533,15 +543,19 @@ public final class MmdSettingsScreen extends Screen {
 
         int curTextY = ly + 11;
         if (hasHint) {
-            g.text(font, trimToWidth(item.hint, Math.max(80, w - 210)), lx, curTextY, COL_FAINT, false);
+            int hintMaxW = Math.max(80, w - 210);
+            g.text(font, trimToWidth(item.hint, hintMaxW), lx, curTextY, COL_FAINT, false);
+            maybeRecordTooltip(item.hint, hintMaxW, lx, curTextY, 10, mouseX, mouseY, true);
             curTextY += 11;
         }
         if (hasWarn) {
             boolean hot = item.type == ItemType.BOOL && Boolean.TRUE.equals(item.get(workingData));
             int ww = Math.max(120, w - 190);
+            String warnText = "注意: " + item.warning;
             g.fill(lx, curTextY, lx + ww, curTextY + 18, hot ? COL_WARN_BG_HOT : COL_WARN_BG);
             drawOutline(g, lx, curTextY, ww, 18, hot ? COL_WARN : COL_WARN_BORDER);
-            g.text(font, trimToWidth("注意: " + item.warning, ww - 10), lx + 5, curTextY + 5, hot ? COL_WARN : 0xFFC9B48A, false);
+            g.text(font, trimToWidth(warnText, ww - 10), lx + 5, curTextY + 5, hot ? COL_WARN : 0xFFC9B48A, false);
+            maybeRecordTooltip(warnText, ww - 10, lx, curTextY, 18, mouseX, mouseY, true);
         }
 
         // 右侧控件区
@@ -612,21 +626,39 @@ public final class MmdSettingsScreen extends Screen {
                 }
             }
         } else {
-            // 数值：滑块 + [ - | value | + ]
+            // 数值：滑块 + [ - | value(可点击键盘输入) | + ]
             double val = ((Number) item.get(workingData)).doubleValue();
-            String valStr = item.formatNumberInput(val);
-            int valW = Math.max(36, font.width(valStr) + 8);
+            boolean editing = (editingItem == item);
+            String valStr = editing
+                    ? (editingBuffer + (((System.currentTimeMillis() / 450L) % 2L == 0L) ? "|" : ""))
+                    : item.formatNumberInput(val);
+            int valW = Math.max(editing ? 42 : 36, font.width(valStr) + 8);
             int stepBtnW = 14;
             int fieldW = stepBtnW * 2 + valW;
             int fx = ctlRight - fieldW;
-            g.fill(fx, cy, fx + fieldW, cy + 18, 0x08FFFFFF);
-            drawOutline(g, fx, cy, fieldW, 18, active ? COL_LINE_2 : COL_LINE);
+            g.fill(fx, cy, fx + fieldW, cy + 18, editing ? 0x18B6F24A : 0x08FFFFFF);
+            drawOutline(g, fx, cy, fieldW, 18, editing ? COL_ACCENT : (active ? COL_LINE_2 : COL_LINE));
             g.text(font, "-", fx + 4, cy + 5, active ? COL_DIM : COL_FAINT, false);
-            g.text(font, valStr, fx + stepBtnW + (valW - font.width(valStr)) / 2, cy + 5, active ? COL_TEXT : COL_FAINT, false);
+            g.text(font, valStr, fx + stepBtnW + (valW - font.width(valStr)) / 2, cy + 5,
+                    editing ? COL_ACCENT : (active ? COL_TEXT : COL_FAINT), false);
             g.text(font, "+", fx + stepBtnW + valW + 4, cy + 5, active ? COL_DIM : COL_FAINT, false);
             if (active) {
-                addContentClick(fx, cy, stepBtnW, 18, () -> nudgeNumber(item, -1));
-                addContentClick(fx + stepBtnW + valW, cy, stepBtnW, 18, () -> nudgeNumber(item, 1));
+                addContentClick(fx, cy, stepBtnW, 18, () -> {
+                    commitNumberEdit(false);
+                    nudgeNumber(item, -1);
+                });
+                addContentClick(fx + stepBtnW, cy, valW, 18, () -> {
+                    keepEditAfterClick = true;
+                    if (editingItem != item) {
+                        commitNumberEdit(false);
+                        editingItem = item;
+                        editingBuffer = item.formatNumberInput(val);
+                    }
+                });
+                addContentClick(fx + stepBtnW + valW, cy, stepBtnW, 18, () -> {
+                    commitNumberEdit(false);
+                    nudgeNumber(item, 1);
+                });
             }
             int trackW = 86;
             int tx = fx - 8 - trackW;
@@ -864,6 +896,7 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private void saveAndClose() {
+        commitNumberEdit(false);
         cleanupInvalidMobReplacements(workingData);
         workingData.normalize();
         workingData.lodPreset = SettingsPresets.detectLodPreset(workingData).id();
@@ -949,6 +982,86 @@ public final class MmdSettingsScreen extends Screen {
         }
     }
 
+    private void maybeRecordTooltip(String fullText, int maxW, int x, int y, int h,
+                                    int mouseX, int mouseY, boolean insideContent) {
+        if (hoverTooltip != null || fullText == null || fullText.isEmpty()) {
+            return;
+        }
+        if (font.width(fullText) <= maxW) {
+            return;
+        }
+        if (insideContent && (mouseY < contentY || mouseY >= contentY + contentH)) {
+            return;
+        }
+        if (inRect(mouseX, mouseY, x, y, Math.max(1, maxW + 10), h)) {
+            hoverTooltip = fullText;
+        }
+    }
+
+    private void drawHoverTooltip(GuiGraphicsExtractor g, String text, int mouseX, int mouseY) {
+        int maxLineW = Math.min(260, Math.max(120, width - 24));
+        List<FormattedCharSequence> lines = font.split(Component.literal(text), maxLineW);
+        if (lines.isEmpty()) {
+            return;
+        }
+        int boxW = 0;
+        for (FormattedCharSequence line : lines) {
+            boxW = Math.max(boxW, font.width(line));
+        }
+        boxW += 12;
+        int lineH = 10;
+        int boxH = lines.size() * lineH + 8;
+        int tx = mouseX + 10;
+        int ty = mouseY + 12;
+        if (tx + boxW > width - 6) {
+            tx = Math.max(6, mouseX - boxW - 8);
+        }
+        if (ty + boxH > height - 6) {
+            ty = Math.max(6, mouseY - boxH - 8);
+        }
+        g.fill(tx, ty, tx + boxW, ty + boxH, 0xF510151C);
+        drawOutline(g, tx, ty, boxW, boxH, COL_ACCENT_BORDER);
+        for (int i = 0; i < lines.size(); i++) {
+            g.text(font, lines.get(i), tx + 6, ty + 4 + i * lineH, COL_TEXT, false);
+        }
+    }
+
+    private void commitNumberEdit(boolean showFeedback) {
+        if (editingItem == null) {
+            return;
+        }
+        SettingItem item = editingItem;
+        String raw = editingBuffer.trim();
+        editingItem = null;
+        editingBuffer = "";
+        if (raw.isEmpty() || "-".equals(raw) || ".".equals(raw) || "-.".equals(raw)) {
+            return;
+        }
+        try {
+            double parsed = Double.parseDouble(raw);
+            if (!Double.isFinite(parsed)) {
+                if (showFeedback) {
+                    showToast("数值无效，已取消");
+                }
+                return;
+            }
+            double clamped = Math.clamp(parsed, item.min, item.max);
+            item.set(workingData, clamped);
+            if (showFeedback && Math.abs(clamped - parsed) > 1e-6) {
+                showToast("已钳制到范围 [" + item.formatNumberInput(item.min) + ", " + item.formatNumberInput(item.max) + "]");
+            }
+        } catch (NumberFormatException ignored) {
+            if (showFeedback) {
+                showToast("数值格式无效，已取消");
+            }
+        }
+    }
+
+    private void cancelNumberEdit() {
+        editingItem = null;
+        editingBuffer = "";
+    }
+
     private void showToast(String text) {
         toastText = text;
         toastUntilMs = System.currentTimeMillis() + 2000L;
@@ -995,6 +1108,7 @@ public final class MmdSettingsScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (searchBox != null && searchBox.visible && searchBox.mouseClicked(event, doubleClick)) {
+            commitNumberEdit(false);
             setFocused(searchBox);
             return true;
         }
@@ -1007,6 +1121,7 @@ public final class MmdSettingsScreen extends Screen {
             double my = event.y();
             for (SliderZone sz : sliderZones) {
                 if (sz.contains(mx, my)) {
+                    commitNumberEdit(false);
                     activeSlider = sz;
                     sz.apply(mx, workingData);
                     return true;
@@ -1015,10 +1130,15 @@ public final class MmdSettingsScreen extends Screen {
             for (int i = clickZones.size() - 1; i >= 0; i--) {
                 ClickZone cz = clickZones.get(i);
                 if (cz.contains(mx, my)) {
+                    keepEditAfterClick = false;
                     cz.action().run();
+                    if (!keepEditAfterClick && editingItem != null) {
+                        commitNumberEdit(false);
+                    }
                     return true;
                 }
             }
+            commitNumberEdit(false);
         }
         return super.mouseClicked(event, doubleClick);
     }
@@ -1055,7 +1175,49 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     @Override
+    public boolean charTyped(CharacterEvent event) {
+        if (editingItem != null) {
+            int cp = event.codepoint();
+            if (cp >= '0' && cp <= '9') {
+                if (editingBuffer.length() < 16) {
+                    editingBuffer += (char) cp;
+                }
+                return true;
+            }
+            if (cp == '.' && !editingBuffer.contains(".")) {
+                if (editingBuffer.length() < 16) {
+                    editingBuffer += '.';
+                }
+                return true;
+            }
+            if (cp == '-' && editingBuffer.isEmpty() && editingItem.min < 0.0) {
+                editingBuffer = "-";
+                return true;
+            }
+            return true;
+        }
+        return super.charTyped(event);
+    }
+
+    @Override
     public boolean keyPressed(KeyEvent event) {
+        if (editingItem != null) {
+            if (event.isEscape()) {
+                cancelNumberEdit();
+                return true;
+            }
+            if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) {
+                commitNumberEdit(true);
+                return true;
+            }
+            if (event.key() == InputConstants.KEY_BACKSPACE) {
+                if (!editingBuffer.isEmpty()) {
+                    editingBuffer = editingBuffer.substring(0, editingBuffer.length() - 1);
+                }
+                return true;
+            }
+            return true;
+        }
         if (event.isEscape()) {
             if (searchBox != null && searchBox.isFocused() && !searchBox.getValue().isEmpty()) {
                 searchBox.setValue("");
