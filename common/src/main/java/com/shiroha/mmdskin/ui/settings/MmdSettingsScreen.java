@@ -71,6 +71,7 @@ public final class MmdSettingsScreen extends Screen {
     private final Supplier<List<String>> modelSelectionsSupplier;
     private final List<SettingTab> tabs;
     private final List<SettingItem> allItems;
+    private final List<SettingItem> basicItems;
 
     private boolean advancedMode;
     private String activeTabId = "render";
@@ -134,6 +135,7 @@ public final class MmdSettingsScreen extends Screen {
         this.modelSelectionsSupplier = modelSelectionsSupplier != null ? modelSelectionsSupplier : List::of;
         this.tabs = SettingsSchema.buildTabs();
         this.allItems = SettingsSchema.allItems(this.tabs);
+        this.basicItems = SettingsSchema.basicItems(this.tabs);
         this.advancedMode = this.workingData.settingsAdvancedMode;
     }
 
@@ -287,18 +289,16 @@ public final class MmdSettingsScreen extends Screen {
                 g.fill(x + 6, tabBarY + TAB_H / 2 - 2, x + 10, tabBarY + TAB_H / 2 + 2, COL_ACCENT);
             }
             g.text(font, tab.name(), x + (hasMod ? 13 : 9), tabBarY + 9, isOn ? COL_TEXT : (hover ? COL_TEXT : COL_DIM), false);
-            if (mouseX >= shellX + 1 && mouseX < shellX + shellW - 1) {
-                String tid = tab.id();
-                addClick(x, tabBarY, tw, TAB_H, () -> {
-                    activeTabId = tid;
-                    lastQuery = "";
-                    if (searchBox != null) {
-                        searchBox.setValue("");
-                    }
-                    onlyModified = false;
-                    scrollY = 0.0;
-                });
-            }
+            String tid = tab.id();
+            addClippedClick(x, tabBarY, tw, TAB_H, shellX + 1, tabBarY, shellW - 2, TAB_H, () -> {
+                activeTabId = tid;
+                lastQuery = "";
+                if (searchBox != null) {
+                    searchBox.setValue("");
+                }
+                onlyModified = false;
+                scrollY = 0.0;
+            });
             x += tw;
         }
         g.disableScissor();
@@ -365,23 +365,24 @@ public final class MmdSettingsScreen extends Screen {
         g.fill(x, y, x + w, y + cardH, 0xFF12161C);
         drawOutline(g, x, y, w, cardH, COL_LINE_2);
         g.fill(x, y, x + 2, y + cardH, COL_ACCENT);
-        g.text(font, "画质与性能档位", x + 10, y + 9, COL_TEXT, false);
-        String hint = detected == QualityPreset.CUSTOM
-                ? "当前为自定义（已在高级选项微调）"
-                : "联动调整可见上限、LOD、物理距离与采样档位";
-        g.text(font, hint, x + 10, y + 23, detected == QualityPreset.CUSTOM ? COL_WARN : COL_FAINT, false);
-
         QualityPreset[] presets = QualityPreset.selectable();
         int segW = presets.length * 44;
         int sx = x + w - 10 - segW;
         int sy = y + 12;
+        int maxTextW = Math.max(40, sx - x - 18);
+        g.text(font, trimToWidth("画质与性能档位", maxTextW), x + 10, y + 9, COL_TEXT, false);
+        String hint = detected == QualityPreset.CUSTOM
+                ? "当前为自定义（已在高级选项微调）"
+                : "联动调整可见上限、LOD、物理距离与采样档位";
+        g.text(font, trimToWidth(hint, maxTextW), x + 10, y + 23, detected == QualityPreset.CUSTOM ? COL_WARN : COL_FAINT, false);
+
         g.fill(sx, sy, sx + segW, sy + 20, 0x0AFFFFFF);
         drawOutline(g, sx, sy, segW, 20, COL_LINE_2);
         for (int i = 0; i < presets.length; i++) {
             QualityPreset p = presets[i];
             boolean on = p == detected;
             int bx = sx + i * 44;
-            boolean hover = inRect(mouseX, mouseY, bx, sy, 44, 20) && mouseY >= contentY && mouseY < contentY + contentH;
+            boolean hover = inRect(mouseX, mouseY, bx, sy, 44, 20) && inRect(mouseX, mouseY, contentX, contentY, contentW, contentH);
             if (on) {
                 g.fill(bx, sy, bx + 44, sy + 20, COL_ACCENT);
             } else if (hover) {
@@ -389,18 +390,15 @@ public final class MmdSettingsScreen extends Screen {
             }
             int tw = font.width(p.label());
             g.text(font, p.label(), bx + (44 - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
-            if (mouseY >= contentY && mouseY < contentY + contentH) {
-                addClick(bx, sy, 44, 20, () -> {
-                    SettingsPresets.applyQualityPreset(workingData, p);
-                    showToast("已切换全局质量为「" + p.label() + "」");
-                });
-            }
+            addContentClick(bx, sy, 44, 20, () -> {
+                SettingsPresets.applyQualityPreset(workingData, p);
+                showToast("已切换全局质量为「" + p.label() + "」");
+            });
         }
         y += cardH + 10;
 
-        List<SettingItem> basics = SettingsSchema.basicItems(tabs);
-        y = drawSectionHeader(g, x, y, w, 2, "常用直白设置", basics.size() + " 项", null);
-        for (SettingItem item : basics) {
+        y = drawSectionHeader(g, x, y, w, 2, "常用直白设置", basicItems.size() + " 项", null);
+        for (SettingItem item : basicItems) {
             y = drawSettingRow(g, x, y, w, item, mouseX, mouseY);
         }
         y += 8;
@@ -459,12 +457,10 @@ public final class MmdSettingsScreen extends Screen {
         g.fill(x, cy, x + chipW, cy + 18, onlyModified ? COL_ACCENT : (hover ? 0x18FFFFFF : 0x08FFFFFF));
         drawOutline(g, x, cy, chipW, 18, onlyModified ? COL_ACCENT : COL_LINE_2);
         g.text(font, chipLabel, x + 7, cy + 5, onlyModified ? COL_ACCENT_INK : COL_DIM, false);
-        if (mouseY >= contentY && mouseY < contentY + contentH) {
-            addClick(x, cy, chipW, 18, () -> {
-                onlyModified = !onlyModified;
-                scrollY = 0.0;
-            });
-        }
+        addContentClick(x, cy, chipW, 18, () -> {
+            onlyModified = !onlyModified;
+            scrollY = 0.0;
+        });
         g.text(font, trimToWidth(note, w - chipW - 14), x + chipW + 10, cy + 5, COL_FAINT, false);
         return cy + 24;
     }
@@ -481,8 +477,8 @@ public final class MmdSettingsScreen extends Screen {
             int rw = font.width(rightText);
             rx = x + w - rw;
             g.text(font, rightText, rx, hy, rightAction != null ? COL_ACCENT : COL_FAINT, false);
-            if (rightAction != null && hy >= contentY - 4 && hy < contentY + contentH) {
-                addClick(rx - 2, hy - 2, rw + 4, 14, rightAction);
+            if (rightAction != null) {
+                addContentClick(rx - 2, hy - 2, rw + 4, 14, rightAction);
             }
             rx -= 8;
         }
@@ -556,8 +552,8 @@ public final class MmdSettingsScreen extends Screen {
         g.fill(rx, cy, rx + resetW, cy + 18, mod ? (resetHover ? 0x33B6F24A : COL_ACCENT_DIM) : 0x06FFFFFF);
         drawOutline(g, rx, cy, resetW, 18, mod ? COL_ACCENT_BORDER : COL_LINE);
         g.text(font, "重置", rx + (resetW - font.width("重置")) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
-        if (mod && mouseY >= contentY && mouseY < contentY + contentH) {
-            addClick(rx, cy, resetW, 18, () -> {
+        if (mod) {
+            addContentClick(rx, cy, resetW, 18, () -> {
                 item.set(workingData, item.defaultValue);
                 showToast("「" + item.label + "」已恢复默认值");
             });
@@ -568,38 +564,50 @@ public final class MmdSettingsScreen extends Screen {
             boolean val = Boolean.TRUE.equals(item.get(workingData));
             int bw = 30;
             int sx = ctlRight - bw * 2;
-            drawOutline(g, sx, cy, bw * 2, 18, COL_LINE_2);
-            g.fill(sx, cy, sx + bw, cy + 18, val ? COL_ACCENT : 0x06FFFFFF);
-            g.fill(sx + bw, cy, sx + bw * 2, cy + 18, !val ? COL_SEG_OFF : 0x06FFFFFF);
-            g.text(font, "是", sx + (bw - font.width("是")) / 2, cy + 5, val ? COL_ACCENT_INK : COL_DIM, false);
-            g.text(font, "否", sx + bw + (bw - font.width("否")) / 2, cy + 5, !val ? COL_TEXT : COL_DIM, false);
-            if (mouseY >= contentY && mouseY < contentY + contentH) {
-                addClick(sx, cy, bw, 18, () -> item.set(workingData, Boolean.TRUE));
-                addClick(sx + bw, cy, bw, 18, () -> item.set(workingData, Boolean.FALSE));
+            drawOutline(g, sx, cy, bw * 2, 18, active ? COL_LINE_2 : COL_LINE);
+            g.fill(sx, cy, sx + bw, cy + 18, val ? (active ? COL_ACCENT : 0x33B6F24A) : 0x06FFFFFF);
+            g.fill(sx + bw, cy, sx + bw * 2, cy + 18, !val ? (active ? COL_SEG_OFF : 0x18FFFFFF) : 0x06FFFFFF);
+            g.text(font, "是", sx + (bw - font.width("是")) / 2, cy + 5, val ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
+            g.text(font, "否", sx + bw + (bw - font.width("否")) / 2, cy + 5, !val ? (active ? COL_TEXT : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
+            if (active) {
+                addContentClick(sx, cy, bw, 18, () -> item.set(workingData, Boolean.TRUE));
+                addContentClick(sx + bw, cy, bw, 18, () -> item.set(workingData, Boolean.FALSE));
             }
         } else if (item.type == ItemType.ENUM) {
             List<EnumOption> opts = item.options;
             String cur = String.valueOf(item.get(workingData));
+            boolean matchedAny = false;
             int totalSeg = 0;
             int[] widths = new int[opts.size()];
             for (int i = 0; i < opts.size(); i++) {
+                if (opts.get(i).value().equals(cur)) {
+                    matchedAny = true;
+                }
                 widths[i] = Math.max(28, font.width(opts.get(i).label()) + 10);
                 totalSeg += widths[i];
             }
             int sx = ctlRight - totalSeg;
-            drawOutline(g, sx, cy, totalSeg, 18, COL_LINE_2);
+            drawOutline(g, sx, cy, totalSeg, 18, active ? COL_LINE_2 : COL_LINE);
             int ox = sx;
             for (int i = 0; i < opts.size(); i++) {
                 EnumOption opt = opts.get(i);
                 boolean on = opt.value().equals(cur);
-                g.fill(ox, cy, ox + widths[i], cy + 18, on ? COL_ACCENT : 0x06FFFFFF);
+                g.fill(ox, cy, ox + widths[i], cy + 18, on ? (active ? COL_ACCENT : 0x33B6F24A) : 0x06FFFFFF);
                 g.text(font, opt.label(), ox + (widths[i] - font.width(opt.label())) / 2, cy + 5,
-                        on ? COL_ACCENT_INK : COL_DIM, false);
-                if (mouseY >= contentY && mouseY < contentY + contentH) {
+                        on ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
+                if (active) {
                     String nextVal = opt.value();
-                    addClick(ox, cy, widths[i], 18, () -> item.set(workingData, nextVal));
+                    addContentClick(ox, cy, widths[i], 18, () -> item.set(workingData, nextVal));
                 }
                 ox += widths[i];
+            }
+            if (!matchedAny) {
+                String badge = "自定义";
+                int btw = font.width(badge) + 8;
+                int btx = sx - btw - 6;
+                g.fill(btx, cy + 2, btx + btw, cy + 16, COL_WARN_BG_HOT);
+                drawOutline(g, btx, cy + 2, btw, 14, COL_WARN_BORDER);
+                g.text(font, badge, btx + 4, cy + 5, COL_WARN, false);
             }
         } else {
             // 数值：滑块 + [ - | value | + ]
@@ -610,13 +618,13 @@ public final class MmdSettingsScreen extends Screen {
             int fieldW = stepBtnW * 2 + valW;
             int fx = ctlRight - fieldW;
             g.fill(fx, cy, fx + fieldW, cy + 18, 0x08FFFFFF);
-            drawOutline(g, fx, cy, fieldW, 18, COL_LINE_2);
-            g.text(font, "-", fx + 4, cy + 5, COL_DIM, false);
+            drawOutline(g, fx, cy, fieldW, 18, active ? COL_LINE_2 : COL_LINE);
+            g.text(font, "-", fx + 4, cy + 5, active ? COL_DIM : COL_FAINT, false);
             g.text(font, valStr, fx + stepBtnW + (valW - font.width(valStr)) / 2, cy + 5, active ? COL_TEXT : COL_FAINT, false);
-            g.text(font, "+", fx + stepBtnW + valW + 4, cy + 5, COL_DIM, false);
-            if (mouseY >= contentY && mouseY < contentY + contentH) {
-                addClick(fx, cy, stepBtnW, 18, () -> nudgeNumber(item, -1));
-                addClick(fx + stepBtnW + valW, cy, stepBtnW, 18, () -> nudgeNumber(item, 1));
+            g.text(font, "+", fx + stepBtnW + valW + 4, cy + 5, active ? COL_DIM : COL_FAINT, false);
+            if (active) {
+                addContentClick(fx, cy, stepBtnW, 18, () -> nudgeNumber(item, -1));
+                addContentClick(fx + stepBtnW + valW, cy, stepBtnW, 18, () -> nudgeNumber(item, 1));
             }
             int trackW = 86;
             int tx = fx - 8 - trackW;
@@ -627,8 +635,8 @@ public final class MmdSettingsScreen extends Screen {
                 g.fill(tx, cy + 8, tx + fillW, cy + 10, active ? COL_ACCENT : COL_FAINT);
                 int thumbX = tx + fillW - 3;
                 g.fill(thumbX, cy + 3, thumbX + 6, cy + 15, active ? COL_TEXT : COL_DIM);
-                if (mouseY >= contentY && mouseY < contentY + contentH) {
-                    sliderZones.add(new SliderZone(tx - 4, cy, trackW + 8, 18, item));
+                if (active) {
+                    addContentSlider(tx - 4, cy, trackW + 8, 18, item);
                 }
             }
         }
@@ -665,14 +673,12 @@ public final class MmdSettingsScreen extends Screen {
                 g.fill(rx, cy, rx + resetW, cy + 18, mod ? COL_ACCENT_DIM : 0x06FFFFFF);
                 drawOutline(g, rx, cy, resetW, 18, mod ? COL_ACCENT_BORDER : COL_LINE);
                 g.text(font, "重置", rx + (resetW - font.width("重置")) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
-                if (mouseY >= contentY && mouseY < contentY + contentH) {
-                    addClick(cx, cy, chooseW, 18, () -> openMobPicker(target, current));
-                    if (mod) {
-                        addClick(rx, cy, resetW, 18, () -> {
-                            workingData.mobModelReplacements.remove(target.entityTypeId());
-                            showToast("已重置「" + target.displayName().getString() + "」");
-                        });
-                    }
+                addContentClick(cx, cy, chooseW, 18, () -> openMobPicker(target, current));
+                if (mod) {
+                    addContentClick(rx, cy, resetW, 18, () -> {
+                        workingData.mobModelReplacements.remove(target.entityTypeId());
+                        showToast("已重置「" + target.displayName().getString() + "」");
+                    });
                 }
             }
             y += rowH;
@@ -819,6 +825,9 @@ public final class MmdSettingsScreen extends Screen {
                 for (SettingItem item : allItems) {
                     item.set(workingData, item.defaultValue);
                 }
+                workingData.mobModelReplacements.clear();
+                workingData.globalQualityPreset = SettingsPresets.detectQualityPreset(workingData).id();
+                workingData.lodPreset = SettingsPresets.detectLodPreset(workingData).id();
                 showToast("已全部恢复默认值");
             });
         } else {
@@ -854,6 +863,8 @@ public final class MmdSettingsScreen extends Screen {
 
     private void saveAndClose() {
         cleanupInvalidMobReplacements(workingData);
+        workingData.normalize();
+        workingData.lodPreset = SettingsPresets.detectLodPreset(workingData).id();
         workingData.globalQualityPreset = SettingsPresets.detectQualityPreset(workingData).id();
         if (liveData != null) {
             workingData.copyTo(liveData);
@@ -882,7 +893,7 @@ public final class MmdSettingsScreen extends Screen {
                 n++;
             }
         }
-        return n;
+        return n + workingData.mobModelReplacements.size();
     }
 
     private boolean tabHasModified(SettingTab tab) {
@@ -908,6 +919,32 @@ public final class MmdSettingsScreen extends Screen {
 
     private void addClick(int x, int y, int w, int h, Runnable action) {
         clickZones.add(new ClickZone(x, y, w, h, action));
+    }
+
+    private void addClippedClick(int x, int y, int w, int h,
+                                 int clipX, int clipY, int clipW, int clipH,
+                                 Runnable action) {
+        int ix0 = Math.max(x, clipX);
+        int iy0 = Math.max(y, clipY);
+        int ix1 = Math.min(x + w, clipX + clipW);
+        int iy1 = Math.min(y + h, clipY + clipH);
+        if (ix1 > ix0 && iy1 > iy0) {
+            clickZones.add(new ClickZone(ix0, iy0, ix1 - ix0, iy1 - iy0, action));
+        }
+    }
+
+    private void addContentClick(int x, int y, int w, int h, Runnable action) {
+        addClippedClick(x, y, w, h, contentX, contentY, contentW, contentH, action);
+    }
+
+    private void addContentSlider(int x, int y, int w, int h, SettingItem item) {
+        int ix0 = Math.max(x, contentX);
+        int iy0 = Math.max(y, contentY);
+        int ix1 = Math.min(x + w, contentX + contentW);
+        int iy1 = Math.min(y + h, contentY + contentH);
+        if (ix1 > ix0 && iy1 > iy0) {
+            sliderZones.add(new SliderZone(x, iy0, w, iy1 - iy0, item));
+        }
     }
 
     private void showToast(String text) {

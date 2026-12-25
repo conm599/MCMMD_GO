@@ -96,6 +96,38 @@ public final class PerformanceHud {
         try {
             RenderMetrics.Snapshot metrics = MmdClientRenderRuntime.current().metrics().snapshot();
             addLine("Models " + metrics.loadedModels() + "  loading " + metrics.pendingModels(), VALUE_COLOR);
+            int gpuDraws = metrics.gpuSkinningDraws();
+            int cpuDraws = metrics.cpuSkinningDraws();
+            boolean irisForcedCpu = com.shiroha.mmdskin.compat.iris.IrisCompatibility.isShaderPackActive()
+                    && ConfigManager.isIrisShaderEntityCompatEnabled();
+            String skinMode;
+            int skinColor;
+            if (gpuDraws > 0 && cpuDraws == 0) {
+                skinMode = "GPU (" + gpuDraws + ")";
+                skinColor = 0xFF55FF55;
+            } else if (cpuDraws > 0 && gpuDraws == 0) {
+                if (irisForcedCpu) {
+                    skinMode = "CPU [Iris] (" + cpuDraws + ")";
+                } else if (!ConfigManager.isGpuSkinningEnabled()) {
+                    skinMode = "CPU [Config] (" + cpuDraws + ")";
+                } else {
+                    skinMode = "CPU [Fallback] (" + cpuDraws + ")";
+                }
+                skinColor = 0xFFFFB638;
+            } else if (gpuDraws > 0 && cpuDraws > 0) {
+                skinMode = "GPU:" + gpuDraws + " / CPU:" + cpuDraws;
+                skinColor = 0xFFE5FF80;
+            } else {
+                skinMode = ConfigManager.isGpuSkinningEnabled()
+                        ? (irisForcedCpu ? "CPU [Iris] (idle)" : "GPU (idle)")
+                        : "CPU [Config] (idle)";
+                skinColor = LABEL_COLOR;
+            }
+            addLine("Skinning " + skinMode, skinColor);
+            if (metrics.irisRustDraws() > 0 || metrics.irisJavaDraws() > 0) {
+                addLine("IrisQuads Rust:" + metrics.irisRustDraws() + "  Java:" + metrics.irisJavaDraws(),
+                        metrics.irisRustDraws() > 0 ? 0xFF7AD7F0 : 0xFFFFB638);
+            }
             addLine("Queue " + metrics.queuedDraws() + "  uploads " + metrics.uploadCount(), VALUE_COLOR);
             addLine("Vertex uploaded " + formatBytes(metrics.uploadedVertexBytes()), LABEL_COLOR);
             addLine("GPU tracked " + formatBytes(metrics.modelGpuBytes() + metrics.textureBytes())

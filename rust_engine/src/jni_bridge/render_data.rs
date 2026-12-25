@@ -804,7 +804,7 @@ fn should_outline(model: &MmdModel, material_index: usize) -> bool {
 }
 
 fn contains_face_token(s: &str) -> bool {
-    const ASCII_TOKENS: [&[u8]; 6] = [b"eye", b"eyes", b"eyebrow", b"mouth", b"pupil", b"iris"];
+    const ASCII_TOKENS: [&[u8]; 4] = [b"eye", b"mouth", b"pupil", b"iris"];
     const CJK_TOKENS: [&str; 6] = ["眼", "目", "眉", "口", "瞳", "まつげ"];
     if CJK_TOKENS.iter().any(|token| s.contains(token)) {
         return true;

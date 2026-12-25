@@ -59,8 +59,16 @@ public final class MmdFrameUpdater {
             return false;
         }
         if (!animationLodEnabled && extraInterval <= 1) {
+            AnimationLodState state = lodStates.get(target);
+            float stepDelta = deltaSeconds;
+            if (state != null && state.wasCulled) {
+                state.wasCulled = false;
+                state.pendingFrames = 0;
+                state.pendingDelta = 0.0F;
+                stepDelta = clampResumedDelta(deltaSeconds);
+            }
             preparation.prepare(target, snapshot);
-            target.update(snapshot, deltaSeconds);
+            target.update(snapshot, stepDelta);
             return true;
         }
         return advanceWithLod(target, snapshot, deltaSeconds, Math.max(1, extraInterval));
@@ -119,12 +127,15 @@ public final class MmdFrameUpdater {
         return true;
     }
 
-    /** 标记目标本帧因视锥体剔除被跳过；下次重新进入视野时将钳制首帧 delta。 */
+    /** 标记目标本帧因视锥体剔除被跳过；清零残余累计时间，下次入镜首帧钳制 delta。 */
     public void markCulled(FrameUpdateTarget target) {
         if (target == null) {
             return;
         }
-        lodStates.computeIfAbsent(target, ignored -> new AnimationLodState()).wasCulled = true;
+        AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
+        state.wasCulled = true;
+        state.pendingFrames = 0;
+        state.pendingDelta = 0.0F;
     }
 
     /**
