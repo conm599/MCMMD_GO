@@ -114,7 +114,7 @@ public final class ConfigManager {
     }
 
     public static boolean isToonOutlineEnabled() {
-        return provider != null ? provider.isToonOutlineEnabled() : true;
+        return provider != null ? provider.isToonOutlineEnabled() : false;
     }
 
     public static float getToonOutlineWidth() {

@@ -825,7 +825,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putVec4(1.0F, 1.0F, 1.0F, 1.0F)
                     .putFloat(command.alpha())
                     .putFloat(uniforms.lightingEnabled()
-                            ? (guiContext ? 1.0F : lightFactor(draw.request().snapshot().packedLight())) : 1.0F)
+                            ? (guiContext ? 1.0F : lightFactor(draw.request().snapshot().packedLight(), uniforms.skyBrightness()))
+                            : 1.0F)
                     .putFloat(draw.outline() ? uniforms.outlineWidth() : 0.0F)
                     .putFloat(Math.max(draw.pipeline() == PipelineVariant.GLOWING ? 1.0F : 0.0F,
                             uniforms.modelEmission()))
@@ -839,7 +840,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
                     .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB())
                     .putVec4(uniforms.sunDirX(), uniforms.sunDirY(), uniforms.sunDirZ(),
-                            computeToonStyleFlag(draw, uniforms.toonStyle()));
+                            computeToonStyleFlag(draw, uniforms.toonStyle(), uniforms.dayFactor(), guiContext));
         }
         uniformStaging.position(0);
         uniformStaging.limit(totalBytes);
@@ -1021,11 +1022,45 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         out[2] = z * invLen;
     }
 
-    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle) {
+    /**
+     * 按世界时钟计算白天直射光系数（白天 1.0，黄昏/黎明平滑过渡，深夜 0.0）。
+     */
+    static float computeDayFactor(long clockTime) {
+        long dayTicks = ((clockTime % 24000L) + 24000L) % 24000L;
+        double angle = ((dayTicks / 24000.0) - 0.25) * (Math.PI * 2.0);
+        float rawSunY = (float) Math.cos(angle);
+        float t = Math.clamp((rawSunY + 0.20F) / 0.40F, 0.0F, 1.0F);
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    /**
+     * 昼夜天空亮度系数：白天 1.0，深夜约 0.22（仅乘在 skyLight 上，不影响火把等 blockLight）。
+     */
+    static float computeSkyBrightness(long clockTime) {
+        return 0.22F + 0.78F * computeDayFactor(clockTime);
+    }
+
+    /**
+     * 编码 MmdToonLightDir.w（零新增 UBO 字节）：
+     * 0 = 经典；1..2 = 二次元普通（小数部分 = sunStrength）；3..4 = 二次元脸部（小数部分 = sunStrength）。
+     */
+    static float encodeToonStyleFlag(boolean anime, boolean face, float sunStrength) {
+        if (!anime) {
+            return 0.0F;
+        }
+        float clamped = Math.clamp(Float.isFinite(sunStrength) ? sunStrength : 1.0F, 0.0F, 1.0F);
+        return (face ? 3.0F : 1.0F) + clamped;
+    }
+
+    private static float computeToonStyleFlag(PreparedDraw draw, int toonStyle, float dayFactor, boolean guiContext) {
         if (toonStyle != 1 || (!isToon(draw.pipeline()) && !draw.outline())) {
             return 0.0F;
         }
-        return (draw.command().flags() & NativeDrawCommand.FLAG_FACE) != 0 ? 2.0F : 1.0F;
+        float sunStrength = guiContext
+                ? 1.0F
+                : dayFactor * Math.clamp(((draw.request().snapshot().packedLight() >>> 16) & 0xFFFF) / 240.0F, 0.0F, 1.0F);
+        boolean face = (draw.command().flags() & NativeDrawCommand.FLAG_FACE) != 0;
+        return encodeToonStyleFlag(true, face, sunStrength);
     }
 
     static int boostPackedLight(int packedLight, float emission) {
@@ -1038,10 +1073,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return (sky << 16) | (boostedBlock & 0xFFFF);
     }
 
-    private static float lightFactor(int packedLight) {
+    static float lightFactor(int packedLight, float skyBrightness) {
         int block = packedLight & 0xFFFF;
         int sky = packedLight >>> 16 & 0xFFFF;
-        return Math.clamp(0.2F + Math.max(block, sky) / 240.0F * 0.8F, 0.2F, 1.0F);
+        float effectiveSky = sky * Math.clamp(Float.isFinite(skyBrightness) ? skyBrightness : 1.0F, 0.0F, 1.0F);
+        float maxLight = Math.max(block, effectiveSky);
+        return Math.clamp(0.2F + maxLight / 240.0F * 0.8F, 0.2F, 1.0F);
     }
 
     private static double commandDistanceSquared(Matrix4f modelMatrix, NativeDrawCommand command) {
@@ -1554,7 +1591,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             int toonStyle,
             float sunDirX,
             float sunDirY,
-            float sunDirZ) {
+            float sunDirZ,
+            float dayFactor,
+            float skyBrightness) {
 
         private static FrameUniforms capture() {
             float[] sunDir = new float[]{0.48F, 0.80F, 0.36F};
@@ -1563,9 +1602,14 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             sunDir[0] *= invFallback;
             sunDir[1] *= invFallback;
             sunDir[2] *= invFallback;
+            float dayFactor = 1.0F;
+            float skyBrightness = 1.0F;
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.level != null) {
-                computeWorldToonLightDir(mc.level.getDefaultClockTime(), sunDir);
+                long clockTime = mc.level.getDefaultClockTime();
+                computeWorldToonLightDir(clockTime, sunDir);
+                dayFactor = computeDayFactor(clockTime);
+                skyBrightness = 0.22F + 0.78F * dayFactor;
             }
             return new FrameUniforms(
                     ConfigManager.isLightingEnabled(),
@@ -1586,7 +1630,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ConfigManager.getToonStyle(),
                     sunDir[0],
                     sunDir[1],
-                    sunDir[2]);
+                    sunDir[2],
+                    dayFactor,
+                    skyBrightness);
         }
     }
 }

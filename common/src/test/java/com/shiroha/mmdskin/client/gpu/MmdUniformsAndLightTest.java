@@ -67,4 +67,32 @@ class MmdUniformsAndLightTest {
         }
         assertEquals(1 << 4, NativeDrawCommand.FLAG_FACE);
     }
+
+    @Test
+    void skyBrightnessAndLightFactorRespondToDayNightWhilePreservingBlockLight() {
+        float noonSky = MmdGpuDrawDevice.computeSkyBrightness(6000L);
+        float midnightSky = MmdGpuDrawDevice.computeSkyBrightness(18000L);
+        assertEquals(1.0F, noonSky, 1e-4F);
+        assertEquals(0.22F, midnightSky, 1e-4F);
+
+        int openSkyNoTorch = (240 << 16);
+        int openSkyWithTorch = (240 << 16) | 240;
+        int darkCave = 0;
+
+        assertEquals(1.0F, MmdGpuDrawDevice.lightFactor(openSkyNoTorch, noonSky), 1e-4F);
+        float midnightOpen = MmdGpuDrawDevice.lightFactor(openSkyNoTorch, midnightSky);
+        assertTrue(midnightOpen < 0.40F && midnightOpen > 0.35F, "midnightOpen=" + midnightOpen);
+        assertEquals(1.0F, MmdGpuDrawDevice.lightFactor(openSkyWithTorch, midnightSky), 1e-4F);
+        assertEquals(0.20F, MmdGpuDrawDevice.lightFactor(darkCave, noonSky), 1e-4F);
+    }
+
+    @Test
+    void toonStyleFlagEncodesStyleFaceAndSunStrengthWithoutCollision() {
+        assertEquals(0.0F, MmdGpuDrawDevice.encodeToonStyleFlag(false, false, 1.0F), 1e-6F);
+        assertEquals(0.0F, MmdGpuDrawDevice.encodeToonStyleFlag(false, true, 0.5F), 1e-6F);
+        assertEquals(1.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, false, 0.0F), 1e-6F);
+        assertEquals(2.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, false, 1.0F), 1e-6F);
+        assertEquals(3.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, true, 0.0F), 1e-6F);
+        assertEquals(4.0F, MmdGpuDrawDevice.encodeToonStyleFlag(true, true, 1.0F), 1e-6F);
+    }
 }
