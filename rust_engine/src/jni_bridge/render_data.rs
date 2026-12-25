@@ -314,13 +314,16 @@ pub fn copy_iris_quads(
     }
     let available = &mut destination[start_byte..];
     let max_vertex = model.vertices.len();
-    let mat_r = (packed_mat_color & 0xFF) as f32 / 255.0;
-    let mat_g = ((packed_mat_color >> 8) & 0xFF) as f32 / 255.0;
-    let mat_b = ((packed_mat_color >> 16) & 0xFF) as f32 / 255.0;
+    let (r_u8, g_u8, b_u8) = if packed_mat_color == 0 {
+        (255_u8, 255_u8, 255_u8)
+    } else {
+        (
+            (packed_mat_color & 0xFF) as u8,
+            ((packed_mat_color >> 8) & 0xFF) as u8,
+            ((packed_mat_color >> 16) & 0xFF) as u8,
+        )
+    };
     let a_clamped = alpha.clamp(0.0, 1.0);
-    let r_u8 = (mat_r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g_u8 = (mat_g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b_u8 = (mat_b.clamp(0.0, 1.0) * 255.0).round() as u8;
     let a_u8 = (a_clamped * 255.0).round() as u8;
     let block_light = (packed_light & 0xFFFF) as u16;
     let sky_light = ((packed_light as u32 >> 16) & 0xFFFF) as u16;
@@ -427,7 +430,7 @@ pub fn copy_iris_quads(
             out_quad[off + 33] = quantize_normal(n.y) as u8;
             out_quad[off + 34] = quantize_normal(n.z) as u8;
             out_quad[off + 35] = 0;
-            if write_iris_ext {
+            let written_end = if write_iris_ext {
                 put_u64(out_quad, off + 36, 0);
                 put_f32(out_quad, off + 44, mid_u);
                 put_f32(out_quad, off + 48, mid_v);
@@ -435,6 +438,12 @@ pub fn copy_iris_quads(
                 out_quad[off + 53] = tan_y;
                 out_quad[off + 54] = tan_z;
                 out_quad[off + 55] = 127;
+                56
+            } else {
+                36
+            };
+            if written_end < vertex_stride {
+                out_quad[off + written_end..off + vertex_stride].fill(0);
             }
         }
     };
@@ -1253,5 +1262,24 @@ mod tests {
         let mut buf36 = vec![0_u8; 4 * 36];
         assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, -1, 1.0, 0.0, 36, 0, &mut buf36).unwrap(), 1);
         assert_eq!(&buf36[2 * 36..3 * 36], &buf36[3 * 36..4 * 36]);
+    }
+
+    #[test]
+    fn iris_quads_should_treat_zero_color_as_white_and_clear_tail_bytes() {
+        let mut model = model_with_vertices(3);
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        model.indices = vec![0, 1, 2];
+
+        // 预填 0xAA 模拟复用的脏 staging DirectByteBuffer
+        let mut buf64 = vec![0xAA_u8; 4 * 64];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 64, 0, &mut buf64).unwrap(), 1);
+        // packed_mat_color == 0 必须与 Java 约定一致回退纯白
+        assert_eq!(&buf64[12..16], &[255, 255, 255, 255]);
+        // 56..64 尾字节必须被清零
+        assert!(buf64[56..64].iter().all(|&b| b == 0));
     }
 }
