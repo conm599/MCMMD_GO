@@ -72,7 +72,7 @@ public final class MmdFrameUpdater {
     public static int computeEffectiveInterval(int distanceInterval, int budgetRank,
                                                boolean highPrecisionEnabled, int highPrecisionLimit) {
         int base = Math.max(1, distanceInterval);
-        if (!highPrecisionEnabled || highPrecisionLimit <= 0 || budgetRank < highPrecisionLimit) {
+        if (!highPrecisionEnabled || highPrecisionLimit <= 0 || budgetRank < 0 || budgetRank < highPrecisionLimit) {
             return base;
         }
         int overflow = budgetRank - highPrecisionLimit;
@@ -100,18 +100,31 @@ public final class MmdFrameUpdater {
                                    float deltaSeconds, int extraInterval) {
         int interval = Math.max(animationLodInterval(snapshot.cameraDistanceSquared()), extraInterval);
         AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
+        boolean resumingFromCull = state.wasCulled;
+        state.wasCulled = false;
         state.pendingFrames++;
         state.pendingDelta += deltaSeconds;
-        if (state.pendingFrames < interval) {
+        if (state.pendingFrames < interval && !resumingFromCull) {
             // 本帧不推进：delta 先存着，等攒够一个间隔再一次性喂给引擎。
             return false;
         }
         float accumulatedDelta = state.pendingDelta;
         state.pendingFrames = 0;
         state.pendingDelta = 0.0F;
+        // 仅在从视锥体剔除恢复的第一帧钳制 delta，防止发丝/裙摆弹飞；
+        // 正常 LOD 累积帧保留真实 delta，防止低帧率时远处动作变慢。
+        float stepDelta = resumingFromCull ? clampResumedDelta(accumulatedDelta) : accumulatedDelta;
         preparation.prepare(target, snapshot);
-        target.update(snapshot, clampResumedDelta(accumulatedDelta));
+        target.update(snapshot, stepDelta);
         return true;
+    }
+
+    /** 标记目标本帧因视锥体剔除被跳过；下次重新进入视野时将钳制首帧 delta。 */
+    public void markCulled(FrameUpdateTarget target) {
+        if (target == null) {
+            return;
+        }
+        lodStates.computeIfAbsent(target, ignored -> new AnimationLodState()).wasCulled = true;
     }
 
     /**
@@ -146,5 +159,7 @@ public final class MmdFrameUpdater {
         private int pendingFrames;
         /** 这些帧累计的秒数（下次推进时一次性传入）。 */
         private float pendingDelta;
+        /** 上一帧是否被视锥体剔除跳过。 */
+        private boolean wasCulled;
     }
 }
