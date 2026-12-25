@@ -86,9 +86,31 @@ public final class MmdRenderRouter {
             if (isInventory && snapshot.context() != MmdRenderSnapshot.Context.INVENTORY) {
                 snapshot = snapshot.withContext(MmdRenderSnapshot.Context.INVENTORY);
             }
+            // 视锥体剔除（实验性开关）：豁免物品栏与本地活人玩家，跳过视野外远距模型的物理与蒙皮更新。
+            boolean isLocalPlayer = false;
+            if (!isInventory) {
+                var mc = Minecraft.getInstance();
+                var localPlayer = mc != null ? mc.player : null;
+                isLocalPlayer = localPlayer != null && localPlayer.getUUID().equals(snapshot.entityId());
+                if (!isLocalPlayer && ConfigManager.isFrustumCullingEnabled()
+                        && !com.shiroha.mmdskin.compat.iris.IrisCompatibility.isShadowPass()
+                        && mc != null && mc.gameRenderer != null) {
+                    var camera = mc.gameRenderer.mainCamera();
+                    if (camera != null && camera.isInitialized()) {
+                        var look = net.minecraft.world.phys.Vec3.directionFromRotation(camera.xRot(), camera.yRot());
+                        if (!isLikelyInView(modelMatrix.m30(), modelMatrix.m31(), modelMatrix.m32(),
+                                look.x, look.y, look.z, snapshot.cameraDistanceSquared())) {
+                            model.setPhysicsEnabled(false);
+                            runtime.frameUpdater().markCulled(model);
+                            lease.close();
+                            return Result.SUPPRESSED;
+                        }
+                    }
+                }
+            }
             // 物理 LOD + 每帧最大物理模型数预算（本地活人玩家始终优先获得配额）。
             if (!isInventory) {
-                applyPhysicsLod(runtime, model, snapshot);
+                applyPhysicsLod(runtime, model, snapshot, isLocalPlayer);
             }
             // 动画 LOD 只在世界上下文开启：物品栏预览是近距离特写，
             // 按世界相机距离降频会让预览看起来一顿一顿的。
@@ -174,19 +196,30 @@ public final class MmdRenderRouter {
      *
      * <p>只在实体路径调用：尸体路径有自己的冻结/启物理逻辑，两边同时写会打架。
      */
+    /**
+     * 安全广角视锥判定（含近距 3 格与 2.5 格安全外扩边距，防止快速转头或大裙摆边缘误裁）。
+     */
+    public static boolean isLikelyInView(double relX, double relY, double relZ,
+                                  double lookX, double lookY, double lookZ,
+                                  double distanceSquared) {
+        if (!Double.isFinite(distanceSquared) || distanceSquared <= 9.0D) {
+            return true;
+        }
+        double dot = relX * lookX + relY * lookY + relZ * lookZ;
+        return dot >= -2.5D;
+    }
+
     private static void applyPhysicsLod(MmdClientRenderRuntime runtime,
                                         MmdModelInstance model,
-                                        MmdRenderSnapshot snapshot) {
+                                        MmdRenderSnapshot snapshot,
+                                        boolean isLocalPlayer) {
         float maxDistance = ConfigManager.getPhysicsLodMaxDistance();
         double distanceSquared = snapshot.cameraDistanceSquared();
         // maxDistance <= 0 = 不做 LOD：物理保持开启（也用于把之前被关掉的模型恢复回来）。
         boolean withinRange = maxDistance <= 0.0F
                 || distanceSquared <= (double) maxDistance * maxDistance;
-        var localPlayer = Minecraft.getInstance().player;
-        boolean isLocalPlayer = localPlayer != null && localPlayer.getUUID().equals(snapshot.entityId());
-        if (withinRange) {
-            runtime.physicsBudget().record(model.modelInstanceId(), distanceSquared, isLocalPlayer);
-        }
+        // 无论是否超出物理距离，都记入排名表，避免远距模型 rankOf==-1 误绕过同屏高精度上限。
+        runtime.physicsBudget().record(model.modelInstanceId(), distanceSquared, isLocalPlayer);
         boolean allowed = withinRange && (isLocalPlayer || runtime.physicsBudget().isAllowed(model.modelInstanceId()));
         boolean sleeping = snapshot.pose().pose() == Pose.SLEEPING;
         SleepPhysicsController.Decision sleepDecision = SleepPhysicsController.getInstance()

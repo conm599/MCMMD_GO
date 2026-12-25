@@ -854,6 +854,7 @@ public final class MmdSettingsScreen extends Screen {
 
     private void saveAndClose() {
         cleanupInvalidMobReplacements(workingData);
+        workingData.globalQualityPreset = SettingsPresets.detectQualityPreset(workingData).id();
         if (liveData != null) {
             workingData.copyTo(liveData);
         }
@@ -957,6 +958,10 @@ public final class MmdSettingsScreen extends Screen {
         if (searchBox != null && searchBox.visible && searchBox.mouseClicked(event, doubleClick)) {
             setFocused(searchBox);
             return true;
+        }
+        if (searchBox != null && searchBox.isFocused()) {
+            searchBox.setFocused(false);
+            setFocused(null);
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             double mx = event.x();

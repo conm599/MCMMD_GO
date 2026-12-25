@@ -152,6 +152,7 @@ struct RagdollTemplateKey {
     vertex_count: usize,
     bone_count: usize,
     name_hash: u64,
+    sample_hash: u64,
 }
 
 fn ragdoll_template_cache() -> &'static Mutex<std::collections::HashMap<RagdollTemplateKey, Arc<RagdollTemplate>>> {
@@ -169,6 +170,22 @@ fn hash_str(s: &str) -> u64 {
     h
 }
 
+fn hash_vertex_samples(vertices: &[crate::model::RuntimeVertex]) -> u64 {
+    let mut h: u64 = 1469598103934665603;
+    let len = vertices.len();
+    if len == 0 {
+        return h;
+    }
+    for idx in [0, len / 2, len - 1] {
+        let p = vertices[idx].position;
+        for bits in [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()] {
+            h ^= bits as u64;
+            h = h.wrapping_mul(1099511628211);
+        }
+    }
+    h
+}
+
 fn resolve_ragdoll_template(model: &crate::model::MmdModel) -> Arc<RagdollTemplate> {
     let bones = &model.bone_manager;
     let bone_count = bones.bone_count();
@@ -177,6 +194,7 @@ fn resolve_ragdoll_template(model: &crate::model::MmdModel) -> Arc<RagdollTempla
         vertex_count,
         bone_count,
         name_hash: hash_str(&model.name),
+        sample_hash: hash_vertex_samples(&model.vertices),
     };
     if let Ok(guard) = ragdoll_template_cache().lock() {
         if let Some(cached) = guard.get(&key) {
@@ -1511,5 +1529,22 @@ mod tests {
             final_y > 0.35,
             "动态刚体应被运动学地面托住而不能穿透下沉，当前 final_y={final_y}"
         );
+    }
+
+    #[test]
+    fn ragdoll_template_key_distinguishes_geometry_and_name() {
+        let v_a = crate::model::RuntimeVertex {
+            position: Vec3::new(0.0, 1.0, 0.0),
+            normal: Vec3::Y,
+            uv: glam::Vec2::ZERO,
+        };
+        let mut v_b = v_a.clone();
+        v_b.position = Vec3::new(0.0, 2.0, 0.0);
+        let h_a1 = hash_vertex_samples(&[v_a.clone(), v_a.clone()]);
+        let h_a2 = hash_vertex_samples(&[v_a.clone(), v_a.clone()]);
+        let h_b = hash_vertex_samples(&[v_a, v_b]);
+        assert_eq!(h_a1, h_a2);
+        assert_ne!(h_a1, h_b);
+        assert_ne!(hash_str("modelA"), hash_str("modelB"));
     }
 }
