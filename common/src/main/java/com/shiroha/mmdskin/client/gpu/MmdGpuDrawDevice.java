@@ -164,6 +164,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         GpuTextureView lastLightmap;
         GpuBuffer lastVertexBuffer;
         GpuBuffer lastIndexBuffer;
+        IndexType lastIndexType;
         com.mojang.renderpearl.api.buffers.GpuBufferSlice lastTransform;
         GpuTextureView cachedOverlayView;
         GpuTextureView cachedLightmapView;
@@ -175,6 +176,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             lastLightmap = null;
             lastVertexBuffer = null;
             lastIndexBuffer = null;
+            lastIndexType = null;
             lastTransform = null;
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.gameRenderer != null) {
@@ -885,6 +887,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         if (submitState.lastPipeline != pipeline) {
             pass.setPipeline(pipeline);
             submitState.lastPipeline = pipeline;
+            submitState.lastTransform = null;
+            submitState.lastSampler0 = null;
+            submitState.lastOverlay = null;
+            submitState.lastLightmap = null;
         }
         int stride = uniformStride();
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK,
@@ -904,9 +910,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             submitState.lastVertexBuffer = mesh.vertexBuffer;
         }
         GpuBuffer targetIdx = draw.outline() ? mesh.outlineIndexBuffer : mesh.indexBuffer;
-        if (submitState.lastIndexBuffer != targetIdx) {
+        if (submitState.lastIndexBuffer != targetIdx || submitState.lastIndexType != mesh.indexType) {
             pass.setIndexBuffer(targetIdx, mesh.indexType);
             submitState.lastIndexBuffer = targetIdx;
+            submitState.lastIndexType = mesh.indexType;
         }
         pass.drawIndexed(command.indexCount(), 1, command.firstIndex(), 0, 0);
     }
