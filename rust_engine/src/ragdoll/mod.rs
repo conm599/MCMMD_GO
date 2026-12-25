@@ -170,13 +170,19 @@ fn hash_str(s: &str) -> u64 {
     h
 }
 
-fn hash_vertex_samples(vertices: &[crate::model::RuntimeVertex]) -> u64 {
-    let mut h: u64 = 1469598103934665603;
+fn hash_vertex_samples(vertices: &[crate::model::RuntimeVertex], weights_len: usize) -> u64 {
+    let mut h: u64 = 1469598103934665603 ^ (weights_len as u64);
     let len = vertices.len();
     if len == 0 {
         return h;
     }
-    for idx in [0, len / 2, len - 1] {
+    let samples = len.min(16);
+    for s in 0..samples {
+        let idx = if samples == 1 {
+            0
+        } else {
+            s * (len - 1) / (samples - 1)
+        };
         let p = vertices[idx].position;
         for bits in [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()] {
             h ^= bits as u64;
@@ -194,7 +200,7 @@ fn resolve_ragdoll_template(model: &crate::model::MmdModel) -> Arc<RagdollTempla
         vertex_count,
         bone_count,
         name_hash: hash_str(&model.name),
-        sample_hash: hash_vertex_samples(&model.vertices),
+        sample_hash: hash_vertex_samples(&model.vertices, model.weights.len()),
     };
     if let Ok(guard) = ragdoll_template_cache().lock() {
         if let Some(cached) = guard.get(&key) {
@@ -1540,9 +1546,9 @@ mod tests {
         };
         let mut v_b = v_a.clone();
         v_b.position = Vec3::new(0.0, 2.0, 0.0);
-        let h_a1 = hash_vertex_samples(&[v_a.clone(), v_a.clone()]);
-        let h_a2 = hash_vertex_samples(&[v_a.clone(), v_a.clone()]);
-        let h_b = hash_vertex_samples(&[v_a, v_b]);
+        let h_a1 = hash_vertex_samples(&[v_a.clone(), v_a.clone()], 2);
+        let h_a2 = hash_vertex_samples(&[v_a.clone(), v_a.clone()], 2);
+        let h_b = hash_vertex_samples(&[v_a, v_b], 2);
         assert_eq!(h_a1, h_a2);
         assert_ne!(h_a1, h_b);
         assert_ne!(hash_str("modelA"), hash_str("modelB"));

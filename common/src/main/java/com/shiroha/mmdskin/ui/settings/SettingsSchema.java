@@ -554,7 +554,13 @@ public final class SettingsSchema {
                                 List.of(new EnumOption("0", "关闭"), new EnumOption("1", "低"), new EnumOption("2", "中"), new EnumOption("3", "高")),
                                 d -> d.irisShaderEntityCompatEnabled, "未生效",
                                 d -> String.valueOf(d.irisSamplingLod),
-                                (d, v) -> d.irisSamplingLod = Math.clamp(Integer.parseInt(v), 0, 3)),
+                                (d, v) -> {
+                                    try {
+                                        d.irisSamplingLod = Math.clamp(Integer.parseInt(v), 0, 3);
+                                    } catch (NumberFormatException ignored) {
+                                        d.irisSamplingLod = 2;
+                                    }
+                                }),
                         SettingItem.bool("irisStaticSkipEnabled", "Iris 静态/慢动抽样复用",
                                 "调试：抽样 LOD 关闭时隔帧复用上一帧 GPU 顶点缓冲。", null,
                                 false, true, false, false,

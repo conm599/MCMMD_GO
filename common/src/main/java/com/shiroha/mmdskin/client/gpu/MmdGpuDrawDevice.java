@@ -96,6 +96,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private boolean preTranslucentDepthValid;
     private long uploadedVertexBytes;
     private long uploadCount;
+    private volatile int lastFrameGpuSkinningDraws;
+    private volatile int lastFrameCpuSkinningDraws;
+    private volatile int lastFrameIrisRustDraws;
+    private volatile int lastFrameIrisJavaDraws;
     private boolean closed;
 
     public MmdGpuDrawDevice(NativeRenderDataPort nativeData, TextureRepository textures) {
@@ -147,6 +151,19 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         // 而引用它的 GPU 命令还在飞行中 —— 于是 Vulkan 层 use-after-free，进程原生崩溃
         // （没有 Java 崩溃报告）。
         Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
+        int gpuDraws = 0;
+        int cpuDraws = 0;
+        for (int i = 0; i < draws.size(); i++) {
+            if (draws.get(i).mesh().gpuSkinning) {
+                gpuDraws++;
+            } else {
+                cpuDraws++;
+            }
+        }
+        lastFrameGpuSkinningDraws = gpuDraws;
+        lastFrameCpuSkinningDraws = cpuDraws;
+        int irisRustDraws = 0;
+        int irisJavaDraws = 0;
         boolean irisMode = !isTargetOverride
                 && IrisCompatibility.isShaderPackActive()
                 && ConfigManager.isIrisShaderEntityCompatEnabled();
@@ -219,7 +236,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                             PreparedDraw d = draws.get(idx);
                             int startQuad = entry.batch.appendCommandNative(
                                     nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
-                            if (startQuad < 0) {
+                            if (startQuad >= 0) {
+                                irisRustDraws++;
+                            } else {
                                 materialColor(d.command().materialColor(), matColor);
                                 startQuad = entry.batch.appendCommand(
                                         d.mesh().vertexStaging,
@@ -229,6 +248,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         d.modelMatrix(),
                                         packedLight,
                                         matColor);
+                                if (startQuad >= 0) {
+                                    irisJavaDraws++;
+                                }
                             }
                             if (startQuad >= 0) {
                                 starts[d.commandIndex()] = startQuad;
@@ -292,7 +314,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                 draw.request().model().nativeHandle(),
                                 draw.command(),
                                 draw.request().snapshot().packedLight());
-                        if (startQuad < 0) {
+                        if (startQuad >= 0) {
+                            irisRustDraws++;
+                        } else {
                             materialColor(draw.command().materialColor(), matColor);
                             startQuad = irisBatch.appendCommand(
                                     draw.mesh().vertexStaging,
@@ -302,6 +326,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                     draw.modelMatrix(),
                                     draw.request().snapshot().packedLight(),
                                     matColor);
+                            if (startQuad >= 0) {
+                                irisJavaDraws++;
+                            }
                         }
                         if (startQuad >= 0) {
                             int count = irisBatch.writtenQuadCountFrom(startQuad);
@@ -346,6 +373,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             irisDraws = List.of();
             bypassDraws = draws;
         }
+        lastFrameIrisRustDraws = irisRustDraws;
+        lastFrameIrisJavaDraws = irisJavaDraws;
 
         // 与 vanilla 主 pass 完全一致地用 6 参重载建 pass：
         //   createRenderPass(label, colorView, Optional.empty(), depthView, OptionalDouble.empty())
@@ -876,6 +905,26 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     @Override
     public long uploadCount() {
         return uploadCount;
+    }
+
+    @Override
+    public int lastFrameGpuSkinningDraws() {
+        return lastFrameGpuSkinningDraws;
+    }
+
+    @Override
+    public int lastFrameCpuSkinningDraws() {
+        return lastFrameCpuSkinningDraws;
+    }
+
+    @Override
+    public int lastFrameIrisRustDraws() {
+        return lastFrameIrisRustDraws;
+    }
+
+    @Override
+    public int lastFrameIrisJavaDraws() {
+        return lastFrameIrisJavaDraws;
     }
 
     private void recordVertexUpload(long bytes) {
