@@ -82,9 +82,9 @@ class MmdUniformsAndLightTest {
 
         assertEquals(1.0F, MmdGpuDrawDevice.lightFactor(openSkyNoTorch, noonSky), 1e-4F);
         float midnightOpen = MmdGpuDrawDevice.lightFactor(openSkyNoTorch, midnightSky);
-        assertTrue(midnightOpen < 0.40F && midnightOpen > 0.35F, "midnightOpen=" + midnightOpen);
+        assertTrue(midnightOpen < 0.30F && midnightOpen > 0.24F, "midnightOpen=" + midnightOpen);
         assertEquals(1.0F, MmdGpuDrawDevice.lightFactor(openSkyWithTorch, midnightSky), 1e-4F);
-        assertEquals(0.20F, MmdGpuDrawDevice.lightFactor(darkCave, noonSky), 1e-4F);
+        assertEquals(0.06F, MmdGpuDrawDevice.lightFactor(darkCave, noonSky), 1e-4F);
     }
 
     @Test
