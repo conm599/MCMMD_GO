@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"id": "mmdskin",
 	"version": "${version}",
-	"name": "MMD Skin",
+	"name": "MMD GO",
 	"description": "A mod that replaces Minecraft entity rendering with MMD models (forked from shiroha-233/MC-MMD-rust; based on KAIMyEntity)",
 	"authors": [
 		"conm599",
