@@ -7,4 +7,12 @@ public interface ModelGpuMetricsPort {
     long uploadedVertexBytes();
 
     long uploadCount();
+
+    default int lastFrameGpuSkinningDraws() { return 0; }
+
+    default int lastFrameCpuSkinningDraws() { return 0; }
+
+    default int lastFrameIrisRustDraws() { return 0; }
+
+    default int lastFrameIrisJavaDraws() { return 0; }
 }
