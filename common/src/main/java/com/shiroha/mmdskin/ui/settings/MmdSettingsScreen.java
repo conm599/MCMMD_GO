@@ -605,9 +605,11 @@ public final class MmdSettingsScreen extends Screen {
                 String badge = "自定义";
                 int btw = font.width(badge) + 8;
                 int btx = sx - btw - 6;
-                g.fill(btx, cy + 2, btx + btw, cy + 16, COL_WARN_BG_HOT);
-                drawOutline(g, btx, cy + 2, btw, 14, COL_WARN_BORDER);
-                g.text(font, badge, btx + 4, cy + 5, COL_WARN, false);
+                if (btx > bx + 4) {
+                    g.fill(btx, cy + 2, btx + btw, cy + 16, COL_WARN_BG_HOT);
+                    drawOutline(g, btx, cy + 2, btw, 14, COL_WARN_BORDER);
+                    g.text(font, badge, btx + 4, cy + 5, COL_WARN, false);
+                }
             }
         } else {
             // 数值：滑块 + [ - | value | + ]
