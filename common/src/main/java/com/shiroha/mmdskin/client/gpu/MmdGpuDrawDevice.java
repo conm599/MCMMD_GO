@@ -100,6 +100,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private long uploadCount;
     private volatile int lastFrameGpuSkinningDraws;
     private volatile int lastFrameCpuSkinningDraws;
+    private int lastActiveIrisRustDraws;
+    private int lastActiveIrisJavaDraws;
     private volatile int lastFrameIrisRustDraws;
     private volatile int lastFrameIrisJavaDraws;
     private boolean closed;
@@ -385,8 +387,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
         lastFrameGpuSkinningDraws = gpuDraws;
         lastFrameCpuSkinningDraws = cpuDraws;
-        int irisRustDraws = 0;
-        int irisJavaDraws = 0;
+        int staticIrisRustDraws = 0;
+        int staticIrisJavaDraws = 0;
+        int activeIrisRustDraws = 0;
+        int activeIrisJavaDraws = 0;
         boolean irisMode = !isTargetOverride
                 && IrisCompatibility.isShaderPackActive()
                 && ConfigManager.isIrisShaderEntityCompatEnabled();
@@ -461,8 +465,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                             int startQuad = entry.batch.appendCommandNative(
                                     nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
                             if (startQuad >= 0) {
-                                irisRustDraws++;
-                            } else {
+                                staticIrisRustDraws++;
+                            } else if (startQuad == -1) {
                                 materialColor(d.command().materialColor(), matColor);
                                 startQuad = entry.batch.appendCommand(
                                         d.mesh().vertexStaging,
@@ -473,7 +477,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         packedLight,
                                         matColor);
                                 if (startQuad >= 0) {
-                                    irisJavaDraws++;
+                                    staticIrisJavaDraws++;
                                 }
                             }
                             if (startQuad >= 0) {
@@ -514,6 +518,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             if (!activeIris.isEmpty()) {
                 long sig = computeIrisBatchSignature(activeIris, lod);
                 if (irisBatch.shouldReuse(sig, interval)) {
+                    activeIrisRustDraws = lastActiveIrisRustDraws;
+                    activeIrisJavaDraws = lastActiveIrisJavaDraws;
                     for (int index = 0; index < activeIris.size(); index++) {
                         int start = irisBatch.cachedStartQuad(index);
                         int count = irisBatch.cachedQuadCount(index);
@@ -539,8 +545,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                 draw.command(),
                                 draw.request().snapshot().packedLight());
                         if (startQuad >= 0) {
-                            irisRustDraws++;
-                        } else {
+                            activeIrisRustDraws++;
+                        } else if (startQuad == -1) {
                             materialColor(draw.command().materialColor(), matColor);
                             startQuad = irisBatch.appendCommand(
                                     draw.mesh().vertexStaging,
@@ -551,7 +557,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                     draw.request().snapshot().packedLight(),
                                     matColor);
                             if (startQuad >= 0) {
-                                irisJavaDraws++;
+                                activeIrisJavaDraws++;
                             }
                         }
                         if (startQuad >= 0) {
@@ -566,6 +572,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         irisBatch.setDrawTransforms(buildIrisDrawTransforms(activeIris, viewMatrix));
                         irisBatch.storeCache(sig, starts, counts);
                     } else {
+                        activeIrisRustDraws = 0;
+                        activeIrisJavaDraws = 0;
                         irisBatch.invalidateCache();
                         ArrayList<PreparedDraw> merged = new ArrayList<>(activeIris.size() + bypassDraws.size());
                         merged.addAll(activeIris);
@@ -573,8 +581,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         activeIris.clear();
                         bypassDraws = merged;
                     }
+                    lastActiveIrisRustDraws = activeIrisRustDraws;
+                    lastActiveIrisJavaDraws = activeIrisJavaDraws;
                 }
             } else {
+                lastActiveIrisRustDraws = 0;
+                lastActiveIrisJavaDraws = 0;
                 irisBatch.invalidateCache();
             }
             if (staticIrisDraws != null && !staticIrisDraws.isEmpty()) {
@@ -596,8 +608,15 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             clearStaticIrisCorpses();
             writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
         }
-        lastFrameIrisRustDraws = irisRustDraws;
-        lastFrameIrisJavaDraws = irisJavaDraws;
+        if (!irisMode) {
+            lastActiveIrisRustDraws = 0;
+            lastActiveIrisJavaDraws = 0;
+            lastFrameIrisRustDraws = 0;
+            lastFrameIrisJavaDraws = 0;
+        } else {
+            lastFrameIrisRustDraws = activeIrisRustDraws + staticIrisRustDraws;
+            lastFrameIrisJavaDraws = activeIrisJavaDraws + staticIrisJavaDraws;
+        }
         encoder.submit();
         return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
     }
