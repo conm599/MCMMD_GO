@@ -17,45 +17,41 @@ pub static NATIVE_RUNTIME: Lazy<NativeRuntime> = Lazy::new(NativeRuntime::new);
 
 pub(crate) struct NativeRuntime {
     next_handle: AtomicU64,
-    state: RwLock<RuntimeState>,
-}
-
-#[derive(Default)]
-struct RuntimeState {
-    models: HashMap<ModelHandle, Arc<Mutex<MmdModel>>>,
-    animations: HashMap<AnimationHandle, Arc<VmdAnimation>>,
-    textures: HashMap<TextureHandle, Arc<Texture>>,
-    fbx_cache: HashMap<String, Arc<FbxCache>>,
+    models: RwLock<HashMap<ModelHandle, Arc<Mutex<MmdModel>>>>,
+    animations: RwLock<HashMap<AnimationHandle, Arc<VmdAnimation>>>,
+    textures: RwLock<HashMap<TextureHandle, Arc<Texture>>>,
+    fbx_cache: RwLock<HashMap<String, Arc<FbxCache>>>,
 }
 
 impl NativeRuntime {
     pub(crate) fn new() -> Self {
         Self {
             next_handle: AtomicU64::new(1),
-            state: RwLock::new(RuntimeState::default()),
+            models: RwLock::new(HashMap::new()),
+            animations: RwLock::new(HashMap::new()),
+            textures: RwLock::new(HashMap::new()),
+            fbx_cache: RwLock::new(HashMap::new()),
         }
     }
 
     pub(crate) fn register_model(&self, model: MmdModel) -> BridgeResult<ModelHandle> {
         let handle = ModelHandle::new(self.allocate_handle()?)?;
-        self.state
+        self.models
             .write()?
-            .models
             .insert(handle, Arc::new(Mutex::new(model)));
         Ok(handle)
     }
 
     pub(crate) fn model(&self, handle: ModelHandle) -> BridgeResult<Arc<Mutex<MmdModel>>> {
-        self.state
+        self.models
             .read()?
-            .models
             .get(&handle)
             .cloned()
             .ok_or_else(|| BridgeError::InvalidHandle(handle.raw()))
     }
 
     pub(crate) fn remove_model(&self, handle: ModelHandle) -> BridgeResult<bool> {
-        Ok(self.state.write()?.models.remove(&handle).is_some())
+        Ok(self.models.write()?.remove(&handle).is_some())
     }
 
     pub(crate) fn register_animation(
@@ -63,17 +59,15 @@ impl NativeRuntime {
         animation: VmdAnimation,
     ) -> BridgeResult<AnimationHandle> {
         let handle = AnimationHandle::new(self.allocate_handle()?)?;
-        self.state
+        self.animations
             .write()?
-            .animations
             .insert(handle, Arc::new(animation));
         Ok(handle)
     }
 
     pub(crate) fn animation(&self, handle: AnimationHandle) -> BridgeResult<Arc<VmdAnimation>> {
-        self.state
+        self.animations
             .read()?
-            .animations
             .get(&handle)
             .cloned()
             .ok_or_else(|| BridgeError::InvalidHandle(handle.raw()))
@@ -84,7 +78,7 @@ impl NativeRuntime {
         handle: AnimationHandle,
         animation: Arc<VmdAnimation>,
     ) -> BridgeResult<()> {
-        let previous = self.state.write()?.animations.insert(handle, animation);
+        let previous = self.animations.write()?.insert(handle, animation);
         if previous.is_none() {
             return Err(BridgeError::InvalidHandle(handle.raw()));
         }
@@ -92,37 +86,35 @@ impl NativeRuntime {
     }
 
     pub(crate) fn remove_animation(&self, handle: AnimationHandle) -> BridgeResult<bool> {
-        Ok(self.state.write()?.animations.remove(&handle).is_some())
+        Ok(self.animations.write()?.remove(&handle).is_some())
     }
 
     pub(crate) fn register_texture(&self, texture: Texture) -> BridgeResult<TextureHandle> {
         let handle = TextureHandle::new(self.allocate_handle()?)?;
-        self.state
+        self.textures
             .write()?
-            .textures
             .insert(handle, Arc::new(texture));
         Ok(handle)
     }
 
     pub(crate) fn texture(&self, handle: TextureHandle) -> BridgeResult<Arc<Texture>> {
-        self.state
+        self.textures
             .read()?
-            .textures
             .get(&handle)
             .cloned()
             .ok_or_else(|| BridgeError::InvalidHandle(handle.raw()))
     }
 
     pub(crate) fn remove_texture(&self, handle: TextureHandle) -> BridgeResult<bool> {
-        Ok(self.state.write()?.textures.remove(&handle).is_some())
+        Ok(self.textures.write()?.remove(&handle).is_some())
     }
 
     pub(crate) fn fbx(&self, path: &str) -> BridgeResult<Option<Arc<FbxCache>>> {
-        Ok(self.state.read()?.fbx_cache.get(path).cloned())
+        Ok(self.fbx_cache.read()?.get(path).cloned())
     }
 
     pub(crate) fn cache_fbx(&self, path: String, cache: Arc<FbxCache>) -> BridgeResult<()> {
-        self.state.write()?.fbx_cache.insert(path, cache);
+        self.fbx_cache.write()?.insert(path, cache);
         Ok(())
     }
 

@@ -1471,12 +1471,15 @@ impl MmdModel {
         }
 
         let raw_len = vertex_count * 3;
+        let write_raw_buffers = self.is_vrm;
 
-        if self.update_positions_raw.len() != raw_len {
-            self.update_positions_raw.resize(raw_len, 0.0);
-        }
-        if self.update_normals_raw.len() != raw_len {
-            self.update_normals_raw.resize(raw_len, 0.0);
+        if write_raw_buffers {
+            if self.update_positions_raw.len() != raw_len {
+                self.update_positions_raw.resize(raw_len, 0.0);
+            }
+            if self.update_normals_raw.len() != raw_len {
+                self.update_normals_raw.resize(raw_len, 0.0);
+            }
         }
         if self.update_uvs_raw.len() != self.update_uvs.len() * 2 {
             self.update_uvs_raw.resize(self.update_uvs.len() * 2, 0.0);
@@ -1494,34 +1497,56 @@ impl MmdModel {
                 .for_each(write_uv);
         }
 
-        // 并行蒙皮计算
+        // 并行蒙皮计算（非 VRM 模型跳过无用的 *_raw 双写）
         let vertices = &self.vertices;
         let weights = &self.weights;
-
-        // 将输出切片分块，每个顶点对应 3 个 f32
-        let pos_raw = &mut self.update_positions_raw;
-        let norm_raw = &mut self.update_normals_raw;
         let positions = &mut self.update_positions;
         let normals = &mut self.update_normals;
 
-        if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+        if write_raw_buffers {
+            let pos_raw = &mut self.update_positions_raw;
+            let norm_raw = &mut self.update_normals_raw;
+            if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+                positions
+                    .par_iter_mut()
+                    .zip(normals.par_iter_mut())
+                    .zip(pos_raw.par_chunks_mut(3))
+                    .zip(norm_raw.par_chunks_mut(3))
+                    .zip(vertices.par_iter())
+                    .zip(weights.par_iter())
+                    .for_each(|entry| write_skinned_vertex(entry, bone_matrices));
+            } else {
+                positions
+                    .iter_mut()
+                    .zip(normals.iter_mut())
+                    .zip(pos_raw.chunks_mut(3))
+                    .zip(norm_raw.chunks_mut(3))
+                    .zip(vertices.iter())
+                    .zip(weights.iter())
+                    .for_each(|entry| write_skinned_vertex(entry, bone_matrices));
+            }
+        } else if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
             positions
                 .par_iter_mut()
                 .zip(normals.par_iter_mut())
-                .zip(pos_raw.par_chunks_mut(3))
-                .zip(norm_raw.par_chunks_mut(3))
                 .zip(vertices.par_iter())
                 .zip(weights.par_iter())
-                .for_each(|entry| write_skinned_vertex(entry, bone_matrices));
+                .for_each(|(((pos, norm), vertex), weight)| {
+                    let (sp, sn) = compute_vertex_skinning(*pos, vertex.normal, weight, bone_matrices);
+                    *pos = sp;
+                    *norm = sn;
+                });
         } else {
             positions
                 .iter_mut()
                 .zip(normals.iter_mut())
-                .zip(pos_raw.chunks_mut(3))
-                .zip(norm_raw.chunks_mut(3))
                 .zip(vertices.iter())
                 .zip(weights.iter())
-                .for_each(|entry| write_skinned_vertex(entry, bone_matrices));
+                .for_each(|(((pos, norm), vertex), weight)| {
+                    let (sp, sn) = compute_vertex_skinning(*pos, vertex.normal, weight, bone_matrices);
+                    *pos = sp;
+                    *norm = sn;
+                });
         }
 
         self.render_revision = self.render_revision.wrapping_add(1);
@@ -3239,26 +3264,24 @@ fn compute_vertex_skinning(
 ) -> (Vec3, Vec3) {
     match weight {
         VertexWeight::Bdef1 { bone } => {
-            let m = matrices
-                .get(*bone as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
+            let m = matrices.get(*bone as usize).unwrap_or(&Mat4::IDENTITY);
             let pos = m.transform_point3(position);
             let norm = m.transform_vector3(normal).normalize_or_zero();
             (pos, norm)
         }
         VertexWeight::Bdef2 { bones, weight } => {
-            let m0 = matrices
-                .get(bones[0] as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
-            let m1 = matrices
-                .get(bones[1] as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
             let w0 = *weight;
             let w1 = 1.0 - w0;
-
+            if w1.abs() <= 1e-6 {
+                let m0 = matrices.get(bones[0] as usize).unwrap_or(&Mat4::IDENTITY);
+                return (m0.transform_point3(position), m0.transform_vector3(normal).normalize_or_zero());
+            }
+            if w0.abs() <= 1e-6 {
+                let m1 = matrices.get(bones[1] as usize).unwrap_or(&Mat4::IDENTITY);
+                return (m1.transform_point3(position), m1.transform_vector3(normal).normalize_or_zero());
+            }
+            let m0 = matrices.get(bones[0] as usize).unwrap_or(&Mat4::IDENTITY);
+            let m1 = matrices.get(bones[1] as usize).unwrap_or(&Mat4::IDENTITY);
             let pos = m0.transform_point3(position) * w0 + m1.transform_point3(position) * w1;
             let norm = (m0.transform_vector3(normal) * w0 + m1.transform_vector3(normal) * w1)
                 .normalize_or_zero();
@@ -3269,11 +3292,11 @@ fn compute_vertex_skinning(
             let mut norm = Vec3::ZERO;
 
             for i in 0..4 {
-                let m = matrices
-                    .get(bones[i] as usize)
-                    .copied()
-                    .unwrap_or(Mat4::IDENTITY);
                 let w = weights[i];
+                if w == 0.0 {
+                    continue;
+                }
+                let m = matrices.get(bones[i] as usize).unwrap_or(&Mat4::IDENTITY);
                 pos += m.transform_point3(position) * w;
                 norm += m.transform_vector3(normal) * w;
             }
@@ -3287,19 +3310,19 @@ fn compute_vertex_skinning(
             r0: _,
             r1: _,
         } => {
-            // SDEF 球面变形
-            let m0 = matrices
-                .get(bones[0] as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
-            let m1 = matrices
-                .get(bones[1] as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
+            // SDEF 球面变形 - 简化实现：退化为 BDEF2（带单权重快路径）
             let w0 = *weight;
             let w1 = 1.0 - w0;
-
-            // 简化实现：退化为 BDEF2
+            if w1.abs() <= 1e-6 {
+                let m0 = matrices.get(bones[0] as usize).unwrap_or(&Mat4::IDENTITY);
+                return (m0.transform_point3(position), m0.transform_vector3(normal).normalize_or_zero());
+            }
+            if w0.abs() <= 1e-6 {
+                let m1 = matrices.get(bones[1] as usize).unwrap_or(&Mat4::IDENTITY);
+                return (m1.transform_point3(position), m1.transform_vector3(normal).normalize_or_zero());
+            }
+            let m0 = matrices.get(bones[0] as usize).unwrap_or(&Mat4::IDENTITY);
+            let m1 = matrices.get(bones[1] as usize).unwrap_or(&Mat4::IDENTITY);
             let pos = m0.transform_point3(position) * w0 + m1.transform_point3(position) * w1;
             let norm = (m0.transform_vector3(normal) * w0 + m1.transform_vector3(normal) * w1)
                 .normalize_or_zero();
@@ -3311,11 +3334,11 @@ fn compute_vertex_skinning(
             let mut norm = Vec3::ZERO;
 
             for i in 0..4 {
-                let m = matrices
-                    .get(bones[i] as usize)
-                    .copied()
-                    .unwrap_or(Mat4::IDENTITY);
                 let w = weights[i];
+                if w == 0.0 {
+                    continue;
+                }
+                let m = matrices.get(bones[i] as usize).unwrap_or(&Mat4::IDENTITY);
                 pos += m.transform_point3(position) * w;
                 norm += m.transform_vector3(normal) * w;
             }
