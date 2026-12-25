@@ -51,7 +51,6 @@ final class NeoForgeClientRuntimeHooks {
         if (minecraft.player == null) {
             return;
         }
-        PlayerViewpointSyncService.onJoin();
 
         MmdClientRenderRuntime.current().tick();
         StageAnimSyncHelper.tickPending();
