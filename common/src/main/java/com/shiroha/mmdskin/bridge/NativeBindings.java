@@ -201,6 +201,16 @@ final class NativeBindings {
             int dstQuadOffset,
             ByteBuffer destination);
 
+    static native int copyIrisQuadsBatch(
+            long modelHandle,
+            ByteBuffer cmdMeta,
+            int cmdCount,
+            int packedLight,
+            int overlay,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer destination);
+
     static native int copyHandMatrix(long modelHandle, int hand, ByteBuffer destination);
 
     static native String getTexturePath(long modelHandle, int textureIndex);

@@ -23,6 +23,7 @@ import org.joml.Matrix4f;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.List;
 
 final class MmdIrisCompatBatch implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
@@ -41,6 +42,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     private int[] cachedQuadCounts = new int[0];
     private float minTriangleAreaSq;
     private GpuBufferSlice[] drawTransforms = new GpuBufferSlice[0];
+    private ByteBuffer cmdMetaStaging;
 
     // 局部空间顶点缓存（不再烘焙 modelMatrix，位置/旋转交给每帧实时 DynamicTransforms，
     // 抽样复用帧里模型永远和手持物严丝合缝贴合，不会飘移或陷地）
@@ -139,6 +141,73 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     /** 原生路径成功执行但微面剔除后无剩余三角形，调用方无需再回退 Java 重算。 */
     static final int NATIVE_RESULT_EMPTY = -2;
+    private static final int IRIS_BATCH_CMD_STRIDE = 16;
+
+    /**
+     * 按模型批量展开多个可见材质的 Iris 退化四边形（1 次 JNI / 1 次锁 / 1 次 rayon 调度）。
+     * 调用方保证 {@code minTriangleAreaSq <= 0}（不做微面剔除，输出偏移完全确定）。
+     * 返回写入的起始四边形索引（>= 0）；-1 表示后端暂不支持或异常需回退；-2 表示全部命令均无三角形。
+     */
+    int appendModelBatchNative(
+            NativeRenderDataPort nativeData,
+            long modelHandle,
+            List<NativeDrawCommand> commands,
+            int packedLight,
+            int[] outStarts,
+            int[] outCounts) {
+        if (nativeData == null || modelHandle <= 0L || commands == null || commands.isEmpty()) {
+            return -1;
+        }
+        int cmdCount = commands.size();
+        int totalTris = 0;
+        for (int i = 0; i < cmdCount; i++) {
+            totalTris += commands.get(i).indexCount() / 3;
+        }
+        if (totalTris <= 0) {
+            return NATIVE_RESULT_EMPTY;
+        }
+        int metaBytes = Math.multiplyExact(cmdCount, IRIS_BATCH_CMD_STRIDE);
+        if (cmdMetaStaging == null || cmdMetaStaging.capacity() < metaBytes) {
+            int newCap = Math.max(metaBytes, cmdMetaStaging == null ? 512 : cmdMetaStaging.capacity() * 2);
+            cmdMetaStaging = ByteBuffer.allocateDirect(newCap).order(ByteOrder.LITTLE_ENDIAN);
+        }
+        cmdMetaStaging.clear();
+        for (int i = 0; i < cmdCount; i++) {
+            NativeDrawCommand cmd = commands.get(i);
+            int base = i * IRIS_BATCH_CMD_STRIDE;
+            cmdMetaStaging.putInt(base, cmd.firstIndex());
+            cmdMetaStaging.putInt(base + 4, cmd.indexCount());
+            cmdMetaStaging.putInt(base + 8, cmd.materialColor());
+            cmdMetaStaging.putFloat(base + 12, cmd.alpha());
+        }
+        cmdMetaStaging.position(0).limit(metaBytes);
+
+        int startQuad = totalQuads;
+        int neededBytes = Math.multiplyExact(totalQuads + totalTris, 4 * vertexStride);
+        ensureStaging(neededBytes);
+        staging.clear();
+        int writtenQuads = nativeData.copyIrisQuadsBatch(
+                modelHandle,
+                cmdMetaStaging,
+                cmdCount,
+                packedLight,
+                OverlayTexture.NO_OVERLAY,
+                vertexStride,
+                startQuad,
+                staging);
+        if (writtenQuads != totalTris) {
+            return -1;
+        }
+        int cursor = startQuad;
+        for (int i = 0; i < cmdCount; i++) {
+            int tris = commands.get(i).indexCount() / 3;
+            outStarts[i] = tris > 0 ? cursor : -1;
+            outCounts[i] = tris;
+            cursor += tris;
+        }
+        totalQuads += writtenQuads;
+        return startQuad;
+    }
 
     /**
      * 优先使用 Rust rayon 并行展开 56B 退化四边形顶点直写 staging DirectByteBuffer；
@@ -554,6 +623,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     /** 上传完成后释放 CPU 侧临时缓冲与缓存数组，供冻结尸体常驻显存 VBO 使用。 */
     void trimCpuCaches() {
         staging = null;
+        cmdMetaStaging = null;
         xCache = new float[0];
         yCache = new float[0];
         zCache = new float[0];
@@ -576,6 +646,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             vertexBuffer = null;
         }
         staging = null;
+        cmdMetaStaging = null;
         totalQuads = 0;
         frameTransform = null;
         invalidateCache();
