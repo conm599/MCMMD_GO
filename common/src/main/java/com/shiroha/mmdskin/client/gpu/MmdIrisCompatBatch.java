@@ -374,7 +374,8 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     void submit(RenderPass pass, PipelineVariant variant, boolean transparent,
                 int drawIndex, int startQuad, int quadCount,
-                GpuTextureView albedoView, GpuSampler sampler) {
+                GpuTextureView albedoView, GpuSampler sampler,
+                MmdGpuDrawDevice.SubmitState state) {
         if (quadCount <= 0 || !hasGeometry()) {
             return;
         }
@@ -394,9 +395,13 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             }
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
-        GpuTextureView overlayView = mc.gameRenderer.overlayTexture().getTextureView();
-        GpuTextureView lightmapView = mc.gameRenderer.lightmap();
+        GpuTextureView overlayView = state != null ? state.cachedOverlayView : null;
+        GpuTextureView lightmapView = state != null ? state.cachedLightmapView : null;
+        if (overlayView == null || lightmapView == null) {
+            Minecraft mc = Minecraft.getInstance();
+            overlayView = mc.gameRenderer.overlayTexture().getTextureView();
+            lightmapView = mc.gameRenderer.lightmap();
+        }
         if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
             return;
         }
@@ -405,15 +410,48 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         int indexCount = quadCount * 6;
         GpuBuffer indexBuf = quadIndices.getBuffer(Math.max((startQuad + quadCount) * 6, 6));
 
-        pass.setPipeline(compiled);
-        pass.setUniform("DynamicTransforms", transform);
-        if (albedoView != null && !albedoView.isClosed()) {
-            pass.setUniform("Sampler0", albedoView, sampler);
+        if (state == null || state.lastPipeline != compiled) {
+            pass.setPipeline(compiled);
+            if (state != null) {
+                state.lastPipeline = compiled;
+            }
         }
-        pass.setUniform("Sampler1", overlayView, sampler);
-        pass.setUniform("Sampler2", lightmapView, sampler);
-        pass.setVertexBuffer(0, vertexBuffer.slice());
-        pass.setIndexBuffer(indexBuf, quadIndices.type());
+        if (state == null || state.lastTransform != transform) {
+            pass.setUniform("DynamicTransforms", transform);
+            if (state != null) {
+                state.lastTransform = transform;
+            }
+        }
+        if (albedoView != null && !albedoView.isClosed() && (state == null || state.lastSampler0 != albedoView)) {
+            pass.setUniform("Sampler0", albedoView, sampler);
+            if (state != null) {
+                state.lastSampler0 = albedoView;
+            }
+        }
+        if (state == null || state.lastOverlay != overlayView) {
+            pass.setUniform("Sampler1", overlayView, sampler);
+            if (state != null) {
+                state.lastOverlay = overlayView;
+            }
+        }
+        if (state == null || state.lastLightmap != lightmapView) {
+            pass.setUniform("Sampler2", lightmapView, sampler);
+            if (state != null) {
+                state.lastLightmap = lightmapView;
+            }
+        }
+        if (state == null || state.lastVertexBuffer != vertexBuffer) {
+            pass.setVertexBuffer(0, vertexBuffer.slice());
+            if (state != null) {
+                state.lastVertexBuffer = vertexBuffer;
+            }
+        }
+        if (state == null || state.lastIndexBuffer != indexBuf) {
+            pass.setIndexBuffer(indexBuf, quadIndices.type());
+            if (state != null) {
+                state.lastIndexBuffer = indexBuf;
+            }
+        }
         pass.drawIndexed(indexCount, 1, startQuad * 6, 0, 0);
     }
 
