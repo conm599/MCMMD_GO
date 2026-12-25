@@ -44,13 +44,22 @@
 
 ---
 
+### Java 模组依赖（含内嵌分发）
+
+| 库名 | 坐标 | 许可证 | 用途 |
+|------|------|--------|------|
+| JLayer | `javazoom:jlayer:1.0.1` | LGPL-2.1 | 舞台模式 MP3 音频解码（Fabric `include` / NeoForge `jarJar`） |
+| Cloth Config | `me.shedaniel.cloth:cloth-config` | LGPL-3.0 | 配置界面兼容框架（NeoForge `jarJar` / Fabric 依赖） |
+
+---
+
 ## 设计参考与上游原作
 
 ### MC-MMD-rust（本项目直接上游原作）
 - **仓库**: https://github.com/shiroha-233/MC-MMD-rust
 - **作者**: shiroha233（及贡献者 asuka-mio 等）
 - **原许可证**: MIT（`Copyright (c) 2026 shiroha`，完整声明保留于 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）
-- **说明**: Rust MMD 引擎与 Minecraft 26.x 渲染管线架构原作
+- **说明**: 上游最高至 **MC 1.21.5** 的早期版本与基础 Rust 引擎（上游已停更）；Minecraft 26.2 / 26.3 / 26.4 全版本移植与后续核心架构由本仓库独立完成
 
 ### KAIMyEntity（原始 Minecraft MMD 模组）
 - **仓库**: https://github.com/kjkjkAIStudio/KAIMyEntity
@@ -70,6 +79,13 @@
 - **参考内容**:
   - 本项目的整体 Java 层架构基础
 
+
+### babylon-mmd（MMD 物理与关节构建参考）
+- **仓库**: https://github.com/noname0310/babylon-mmd
+- **许可证**: MIT
+- **说明**: TypeScript/Babylon.js MMD 实现
+- **参考内容**:
+  - 物理系统与 6DOF 关节构建逻辑（`rust_engine/src/physics/mmd_physics.rs` / `mmd_joint.rs`）
 
 ### Saba（C++ MMD 库）
 - **仓库**: https://github.com/benikabocha/saba
@@ -131,7 +147,7 @@
 #### image (Rust)
 - **仓库**: https://github.com/image-rs/image
 - **许可证**: MIT 或 Apache-2.0
-- **说明**: 用于加载和处理模型纹理（PNG/JPEG/BMP/TGA）
+- **说明**: 用于加载和处理模型纹理（PNG/JPEG/BMP/TGA/DDS）
 - **参考内容**: 纹理加载流程参考了 C++ `stb_image` 的垂直翻转处理逻辑，以确保与 MMD 渲染规范一致。
 
 ---
