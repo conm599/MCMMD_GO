@@ -203,7 +203,11 @@ public final class SettingsSchema {
                                 d -> d.lightingEnabled, (d, v) -> d.lightingEnabled = v),
                         SettingItem.bool("gpuSkinningEnabled", "GPU 蒙皮", "将骨骼蒙皮计算交由显卡完成，显著提升帧率。", null,
                                 true, false, true, true, null, null,
-                                d -> d.gpuSkinningEnabled, (d, v) -> d.gpuSkinningEnabled = v)
+                                d -> d.gpuSkinningEnabled, (d, v) -> d.gpuSkinningEnabled = v),
+                        SettingItem.floatNum("modelEmission", "模型自发光 / 夜间补光", "抬高暗处与夜间的角色亮度，保留 3渲2 立体层次（原版、3渲2 与 Iris 光影均生效）。",
+                                true, false, false, 0.0f, 0.0f, 1.0f, 0.05f, 2, "",
+                                null, null,
+                                d -> d.modelEmission, (d, v) -> d.modelEmission = v)
                 )),
                 new SettingGroup("第一人称", List.of(
                         SettingItem.bool("firstPersonModelEnabled", "第一人称模型显示", "低头时在第一人称视角显示自身 MMD 模型身体。", null,
@@ -307,6 +311,15 @@ public final class SettingsSchema {
                         SettingItem.bool("toonRenderingEnabled", "启用卡通渲染", "开启阶梯阴影、边缘光与描边效果。", null,
                                 true, false, false, false, null, null,
                                 d -> d.toonRenderingEnabled, (d, v) -> d.toonRenderingEnabled = v),
+                        SettingItem.enumChoice("toonStyle", "渲染风格", "经典保留原有 3渲2 算法；二次元使用干净赛璐珞色块、暖色过渡带、贴图同色描边与太阳方向联动。",
+                                true, false, false, "CLASSIC",
+                                List.of(
+                                        new EnumOption("CLASSIC", "经典"),
+                                        new EnumOption("ANIME", "二次元")
+                                ),
+                                d -> d.toonRenderingEnabled, "未生效",
+                                d -> d.toonStyle == 1 ? "ANIME" : "CLASSIC",
+                                (d, v) -> d.toonStyle = "ANIME".equals(v) ? 1 : 0),
                         SettingItem.intNum("toonLevels", "色阶数量", "明暗分层的阶数（2-5）。",
                                 false, false, false, 4, 2, 5, 1, "",
                                 d -> d.toonRenderingEnabled, "未生效",

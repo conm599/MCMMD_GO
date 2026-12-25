@@ -57,6 +57,10 @@ public class ConfigData {
     public boolean frustumCullingEnabled = true;
 
     public boolean toonRenderingEnabled = false;
+    /** 3渲2 风格：0 = 经典（保留原有算法），1 = 二次元（赛璐珞）。 */
+    public int toonStyle = 0;
+    /** 模型自发光 / 夜间补光强度（0.0 ~ 1.0），在原版、3渲2 与 Iris 光影路径下同步生效。 */
+    public float modelEmission = 0.0f;
     public int toonLevels = 4;
     public float toonRimPower = 5.6f;
     public float toonRimIntensity = 0.02f;
@@ -245,6 +249,8 @@ public class ConfigData {
         animationLodFarUpdateInterval = Math.max(animationLodMediumUpdateInterval, animationLodFarUpdateInterval);
         highPrecisionModelLimit = Math.max(1, Math.min(64, highPrecisionModelLimit));
         lodPreset = com.shiroha.mmdskin.ui.settings.SettingsPresets.LodPreset.fromId(lodPreset).id();
+        toonStyle = toonStyle == 1 ? 1 : 0;
+        modelEmission = Float.isFinite(modelEmission) ? clamp(modelEmission, 0.0f, 1.0f) : 0.0f;
         toonLevels = Math.max(2, Math.min(5, toonLevels));
         toonRimPower = clamp(toonRimPower, 0.1f, 10.0f);
         toonRimIntensity = clamp(toonRimIntensity, 0.0f, 1.0f);
@@ -386,6 +392,14 @@ public class ConfigData {
         }
         if (!root.has("frustumCullingEnabled")) {
             root.addProperty("frustumCullingEnabled", true);
+            changed = true;
+        }
+        if (!root.has("toonStyle")) {
+            root.addProperty("toonStyle", 0);
+            changed = true;
+        }
+        if (!root.has("modelEmission")) {
+            root.addProperty("modelEmission", 0.0);
             changed = true;
         }
         if (previousVersion < 4 && (!root.has("ragdollPhysicsKeepSeconds")

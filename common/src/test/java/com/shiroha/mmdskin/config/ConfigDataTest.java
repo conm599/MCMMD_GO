@@ -120,6 +120,36 @@ class ConfigDataTest {
     }
 
     @Test
+    void shouldDefaultNormalizeAndPersistToonStyleAndModelEmission(@TempDir Path tempDir) throws Exception {
+        ConfigData defaults = new ConfigData();
+        assertEquals(0, defaults.toonStyle);
+        assertEquals(0.0f, defaults.modelEmission);
+
+        defaults.toonStyle = 7;
+        defaults.modelEmission = 2.5f;
+        invokeNormalize(defaults);
+        assertEquals(0, defaults.toonStyle);
+        assertEquals(1.0f, defaults.modelEmission);
+
+        defaults.toonStyle = 1;
+        defaults.modelEmission = -0.3f;
+        invokeNormalize(defaults);
+        assertEquals(1, defaults.toonStyle);
+        assertEquals(0.0f, defaults.modelEmission);
+
+        defaults.modelEmission = Float.NaN;
+        invokeNormalize(defaults);
+        assertEquals(0.0f, defaults.modelEmission);
+
+        defaults.toonStyle = 1;
+        defaults.modelEmission = 0.35f;
+        defaults.save(tempDir);
+        ConfigData loaded = ConfigData.load(tempDir);
+        assertEquals(1, loaded.toonStyle);
+        assertEquals(0.35f, loaded.modelEmission, 1e-5f);
+    }
+
+    @Test
     void shouldDefaultAndNormalizeRagdollJointStrengthAndNewToggles(@TempDir Path tempDir) throws Exception {
         ConfigData defaults = new ConfigData();
         assertEquals(1.20f, defaults.ragdollJointStrength);
