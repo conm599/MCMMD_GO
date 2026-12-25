@@ -679,7 +679,7 @@ impl BoneSet {
         let parent_idx = self.links[index].parent_index;
         let local_transform = if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
             let parent_global = self.links[parent_idx as usize].local_to_world;
-            parent_global.inverse() * transform
+            inverse_rigid(parent_global) * transform
         } else {
             transform
         };
@@ -688,7 +688,7 @@ impl BoneSet {
         let (_, rotation, translation) = local_transform.to_scale_rotation_translation();
         let p = self.links[index].parent_rest_rotation;
         self.links[index].animation_rotate =
-            p * rotation * self.links[index].rest_rotation.inverse() * p.inverse();
+            p * rotation * self.links[index].rest_rotation.conjugate() * p.conjugate();
         self.links[index].animation_translate = translation - self.links[index].body_shift;
 
         self.update_children_global_transform(index);
@@ -705,7 +705,7 @@ impl BoneSet {
         let parent_idx = self.links[index].parent_index;
         let local_transform = if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
             let parent_global = self.links[parent_idx as usize].local_to_world;
-            parent_global.inverse() * transform
+            inverse_rigid(parent_global) * transform
         } else {
             transform
         };
@@ -714,7 +714,7 @@ impl BoneSet {
         let (_, rotation, translation) = local_transform.to_scale_rotation_translation();
         let p = self.links[index].parent_rest_rotation;
         self.links[index].animation_rotate =
-            p * rotation * self.links[index].rest_rotation.inverse() * p.inverse();
+            p * rotation * self.links[index].rest_rotation.conjugate() * p.conjugate();
         self.links[index].animation_translate = translation - self.links[index].body_shift;
     }
 
@@ -997,6 +997,33 @@ impl BoneSet {
         total += (self.children_cache.capacity() * size_of::<Vec<usize>>()) as u64;
         total
     }
+}
+
+/// 刚体（正交无缩放）矩阵快速求逆，检测到缩放或退化时自动回退通用逆矩阵。
+#[inline]
+pub(crate) fn inverse_rigid(m: Mat4) -> Mat4 {
+    let x = m.x_axis.truncate();
+    let y = m.y_axis.truncate();
+    let z = m.z_axis.truncate();
+    if (x.length_squared() - 1.0).abs() > 1e-3
+        || (y.length_squared() - 1.0).abs() > 1e-3
+        || (z.length_squared() - 1.0).abs() > 1e-3
+        || x.dot(y).abs() > 1e-3
+        || y.dot(z).abs() > 1e-3
+        || z.dot(x).abs() > 1e-3
+    {
+        return m.inverse();
+    }
+    let t = m.w_axis.truncate();
+    let tx = -x.dot(t);
+    let ty = -y.dot(t);
+    let tz = -z.dot(t);
+    Mat4::from_cols(
+        glam::Vec4::new(x.x, y.x, z.x, 0.0),
+        glam::Vec4::new(x.y, y.y, z.y, 0.0),
+        glam::Vec4::new(x.z, y.z, z.z, 0.0),
+        glam::Vec4::new(tx, ty, tz, 1.0),
+    )
 }
 
 impl Default for BoneSet {

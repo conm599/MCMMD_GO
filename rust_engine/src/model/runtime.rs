@@ -74,6 +74,8 @@ pub(crate) struct CpuHeadFilter {
     pub indices: Vec<u32>,
     /// 与 `submeshes` 一一对应的 (first_index, index_count)，单位是「索引个数」
     pub ranges: Vec<(u32, u32)>,
+    /// 与 `submeshes` 一一对应的静态顶点质心（构建时算一次，避免每帧扫描）
+    pub centers: Vec<[f32; 3]>,
 }
 
 impl CpuHeadFilter {
@@ -81,9 +83,10 @@ impl CpuHeadFilter {
     ///
     /// 只要三角形的任意一个顶点被掩码，整块三角形都要丢掉：
     /// 只丢一部分顶点，剩下的顶点会被身体骨骼拉到脖子位置，形成从身体里长出来的尖刺。
-    fn build(indices: &[u32], submeshes: &[SubMesh], mask: &[bool]) -> Self {
+    fn build(indices: &[u32], submeshes: &[SubMesh], mask: &[bool], vertices: &[RuntimeVertex]) -> Self {
         let mut filtered = Vec::with_capacity(indices.len());
         let mut ranges = Vec::with_capacity(submeshes.len());
+        let mut centers = Vec::with_capacity(submeshes.len());
 
         for submesh in submeshes {
             let begin = (submesh.begin_index as usize).min(indices.len());
@@ -91,6 +94,8 @@ impl CpuHeadFilter {
                 .saturating_add(submesh.index_count as usize)
                 .min(indices.len());
             let first_index = filtered.len() as u32;
+            let mut sum = [0.0_f32; 3];
+            let mut count = 0_u32;
             let mut cursor = begin;
             while cursor + 3 <= end {
                 let triangle = &indices[cursor..cursor + 3];
@@ -99,15 +104,30 @@ impl CpuHeadFilter {
                     .any(|vertex| mask.get(*vertex as usize).copied().unwrap_or(false));
                 if !masked {
                     filtered.extend_from_slice(triangle);
+                    for &vi in triangle {
+                        if let Some(v) = vertices.get(vi as usize) {
+                            sum[0] += v.position.x;
+                            sum[1] += v.position.y;
+                            sum[2] += v.position.z;
+                            count += 1;
+                        }
+                    }
                 }
                 cursor += 3;
             }
             ranges.push((first_index, filtered.len() as u32 - first_index));
+            if count > 0 {
+                let scale = 1.0 / count as f32;
+                centers.push([sum[0] * scale, sum[1] * scale, sum[2] * scale]);
+            } else {
+                centers.push([0.0; 3]);
+            }
         }
 
         Self {
             indices: filtered,
             ranges,
+            centers,
         }
     }
 }
@@ -134,6 +154,10 @@ pub struct MmdModel {
     pub update_positions_raw: Vec<f32>,
     pub update_normals_raw: Vec<f32>,
     pub update_uvs_raw: Vec<f32>,
+    /// UV 变化脏标记：无 UV Morph 变动时跳过每帧 rayon UV 拷写
+    uvs_raw_dirty: bool,
+    /// render_data 静态缓存（indices 校验 / should_outline / submesh_centers）
+    pub(crate) render_data_cache: Mutex<Option<Arc<crate::jni_bridge::render_data::StaticRenderCache>>>,
 
     // 子系统
     pub bone_manager: BoneManager,
@@ -311,6 +335,8 @@ impl MmdModel {
             update_positions_raw: Vec::new(),
             update_normals_raw: Vec::new(),
             update_uvs_raw: Vec::new(),
+            uvs_raw_dirty: true,
+            render_data_cache: Mutex::new(None),
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
             animation_layer_manager: AnimationLayerManager::new(4), // 默认4层
@@ -1125,6 +1151,7 @@ impl MmdModel {
                 &self.indices,
                 &self.submeshes,
                 &self.head_vertex_mask,
+                &self.vertices,
             ))
         } else {
             None
@@ -1445,6 +1472,7 @@ impl MmdModel {
                     self.update_uvs[i] = vertex.uv + uv_deltas[i];
                 }
             }
+            self.uvs_raw_dirty = true;
         }
         self.refresh_morph_revisions();
         self.had_active_morph = active;
@@ -1487,18 +1515,22 @@ impl MmdModel {
         }
         if self.update_uvs_raw.len() != self.update_uvs.len() * 2 {
             self.update_uvs_raw.resize(self.update_uvs.len() * 2, 0.0);
+            self.uvs_raw_dirty = true;
         }
 
-        if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
-            self.update_uvs_raw
-                .par_chunks_mut(2)
-                .zip(self.update_uvs.par_iter())
-                .for_each(write_uv);
-        } else {
-            self.update_uvs_raw
-                .chunks_mut(2)
-                .zip(self.update_uvs.iter())
-                .for_each(write_uv);
+        if self.uvs_raw_dirty {
+            if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+                self.update_uvs_raw
+                    .par_chunks_mut(2)
+                    .zip(self.update_uvs.par_iter())
+                    .for_each(write_uv);
+            } else {
+                self.update_uvs_raw
+                    .chunks_mut(2)
+                    .zip(self.update_uvs.iter())
+                    .for_each(write_uv);
+            }
+            self.uvs_raw_dirty = false;
         }
 
         // 并行蒙皮计算（非 VRM 模型跳过无用的 *_raw 双写）
