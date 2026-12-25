@@ -1453,6 +1453,10 @@ impl MmdModel {
     }
 
     pub fn update_morph_animation(&mut self) {
+        self.update_morph_animation_inner(true);
+    }
+
+    fn update_morph_animation_inner(&mut self, include_bones: bool) {
         let active = self.morph_manager.has_any_active_morph();
         if self.gpu_skinning_enabled && !active && !self.had_active_morph {
             return;
@@ -1463,9 +1467,14 @@ impl MmdModel {
                 self.update_positions[i] = vertex.position;
             }
         }
-        // 应用所有 Morph 变形（顶点/骨骼/材质/UV/Group）
-        self.morph_manager
-            .apply_morphs(&mut self.bone_manager, &mut self.update_positions);
+        // 应用所有 Morph 变形（切换蒙皮后端时跳过骨骼 Morph，避免在冻结骨骼上重复叠加）
+        if include_bones {
+            self.morph_manager
+                .apply_morphs(&mut self.bone_manager, &mut self.update_positions);
+        } else {
+            self.morph_manager
+                .apply_morphs_without_bones(&mut self.update_positions);
+        }
 
         // 将 UV Morph 偏移应用到 UV 缓冲区
         let uv_deltas = self.morph_manager.get_uv_morph_deltas();
@@ -2152,8 +2161,15 @@ impl MmdModel {
         let active = enabled && accepted;
         if self.gpu_skinning_enabled != active {
             self.gpu_skinning_enabled = active;
-            // 从 CPU 蒙皮切回 GPU 蒙皮时 update_positions 存的是上一帧蒙皮后坐标，必须强迫下帧清回基线
+            // 从 CPU 蒙皮切回 GPU 蒙皮时 update_positions 存的是上一帧蒙皮后坐标，必须强迫清回基线；
+            // 从 GPU 切到 CPU 时若尸体已冻结不再 tick，也必须立刻用当前骨骼补跑一次 CPU 蒙皮。
             self.had_active_morph = true;
+            if !self.update_positions.is_empty() {
+                self.update_morph_animation_inner(false);
+                if !active {
+                    self.update();
+                }
+            }
             self.render_revision = self.render_revision.wrapping_add(1);
         }
         accepted
@@ -3822,15 +3838,31 @@ mod tests {
             "CPU skinning compounded across frames: x={frame2_x}"
         );
 
-        // 切回 GPU 蒙皮时必须清回原始顶点坐标 0.0
+        // 切回 GPU 蒙皮时必须立刻清回原始顶点坐标 0.0（即使冻结不再 tick）
         model.materials = vec![MmdMaterial::default()];
         model.submeshes = vec![SubMesh::new(0, 3, 0)];
         model.indices = vec![0, 0, 0];
         assert!(model.set_gpu_skinning_enabled(true));
-        model.update_morph_animation();
         assert!(
             model.update_positions[0].x.abs() < 1e-4,
             "switching back to GPU skinning left CPU-skinned vertex dirty: {}",
+            model.update_positions[0].x
+        );
+
+        // 模拟冻结尸体在 GPU 蒙皮下切回 CPU 蒙皮（不调用 tick/update_morph_animation）：
+        // 必须立即用当前保持的骨骼矩阵完成一次 CPU 蒙皮，避免退回绑定姿势或双倍蒙皮
+        model.set_ragdoll_frozen(true);
+        assert!(model.set_gpu_skinning_enabled(false));
+        assert!(
+            (model.update_positions[0].x - 2.0).abs() < 1e-4,
+            "switching frozen corpse from GPU to CPU skinning did not bake pose: {}",
+            model.update_positions[0].x
+        );
+        // 再次切回 GPU 必须清回基线 0.0，避免 GPU 二次蒙皮
+        assert!(model.set_gpu_skinning_enabled(true));
+        assert!(
+            model.update_positions[0].x.abs() < 1e-4,
+            "switching frozen corpse from CPU back to GPU left skinned vertex dirty: {}",
             model.update_positions[0].x
         );
     }

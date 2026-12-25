@@ -12,6 +12,7 @@ import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
 import com.shiroha.mmdskin.client.draw.MmdDrawRequest;
 import com.shiroha.mmdskin.client.draw.PipelineVariant;
 import com.shiroha.mmdskin.client.frame.MmdEntityPose;
+import com.shiroha.mmdskin.client.frame.MmdModelFramePreparation;
 import com.shiroha.mmdskin.client.frame.MmdModelMotion;
 import com.shiroha.mmdskin.client.frame.MmdRenderSnapshot;
 import com.shiroha.mmdskin.client.frame.ModelTransform;
@@ -968,6 +969,11 @@ public final class RagdollManager {
                     .rotateY((float) Math.toRadians(-corpse.yawDegrees));
             MmdRenderSnapshot snapshot = buildCorpseSnapshot(corpse, transform, distanceSquared);
             corpse.model.setFirstPersonMode(isLocalCorpseFirstPersonHeadFollowActive(corpse, minecraft));
+            if (corpse.physicsFrozen) {
+                // 冻结尸体不再走 advanceCorpseSimulation，但仍需跟随光影开关同步蒙皮后端：
+                // 否则关闭光影时冻结的 GPU 蒙皮尸体会滞留在 bypassDraws，被 Iris 重定向着色器导致顶点爆裂。
+                instance.setGpuSkinningEnabled(MmdModelFramePreparation.shouldUseGpuSkinning());
+            }
             // 无论是否进入视锥都要推进模型：26.3 的动画/物理推进发生在 UpdateModel 里，
             // 只在绘制时推进的话，远离视线的尸体骨骼会一直停在绑定姿势（T-pose），
             // 后面按"2 秒兜底"启物理就会按 T-pose 摊开。
