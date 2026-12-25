@@ -59,7 +59,7 @@
 - **仓库**: https://github.com/shiroha-233/MC-MMD-rust
 - **作者**: shiroha233（及贡献者 asuka-mio 等）
 - **原许可证**: MIT（`Copyright (c) 2026 shiroha`，完整声明保留于 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）
-- **说明**: 上游最高至 **MC 1.21.5** 的早期版本与基础 Rust 引擎（上游已停更）；Minecraft 26.2 / 26.3 / 26.4 全版本移植与后续核心架构由本仓库独立完成
+- **说明**: 上游最高至 **MC 1.21.5** 的早期版本与基础 Rust 引擎；Minecraft 26.2 / 26.3 / 26.4 全版本移植与后续核心架构由本仓库独立完成
 
 ### KAIMyEntity（原始 Minecraft MMD 模组）
 - **仓库**: https://github.com/kjkjkAIStudio/KAIMyEntity

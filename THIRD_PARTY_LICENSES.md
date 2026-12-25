@@ -8,7 +8,7 @@
 
 | 项目 | 作者 | 原始许可证 | 仓库地址 | 说明 |
 |------|------|------------|----------|------|
-| MC-MMD-rust | shiroha233 | MIT | https://github.com/shiroha-233/MC-MMD-rust | 本项目直接上游原作（最高至 MC 1.21.5，已停更；`Copyright (c) 2026 shiroha`，见 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）。Minecraft 26.2 / 26.3 / 26.4 移植与后续核心架构由本仓库独立完成 |
+| MC-MMD-rust | shiroha233 | MIT | https://github.com/shiroha-233/MC-MMD-rust | 本项目直接上游原作（最高至 MC 1.21.5；`Copyright (c) 2026 shiroha`，见 [UPSTREAM_MIT_LICENSE](UPSTREAM_MIT_LICENSE)）。Minecraft 26.2 / 26.3 / 26.4 移植与后续核心架构由本仓库独立完成 |
 | KAIMyEntity-C | Gengorou-C | MIT | https://github.com/Gengorou-C/KAIMyEntity-C | Java 层架构直接前身 |
 | KAIMyEntity | kjkjkAIStudio, tarsin | MIT | https://github.com/kjkjkAIStudio/KAIMyEntity | 原始 Minecraft MMD 模组 |
 
