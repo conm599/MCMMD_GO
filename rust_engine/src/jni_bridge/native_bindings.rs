@@ -10,7 +10,8 @@ use crate::texture::load_texture;
 
 use super::render_data::{
     copy_bone_palette_matrices, copy_draw_commands, copy_frame_vertices, copy_indices,
-    copy_iris_quads, copy_matrix, copy_mesh_description, copy_texture_pixels,
+    copy_iris_quads, copy_iris_quads_batch, copy_matrix, copy_mesh_description,
+    copy_texture_pixels,
 };
 use super::{
     catch_bridge, AnimationHandle, BridgeError, BridgeResult, ModelHandle, TextureHandle,
@@ -124,6 +125,51 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQu
                 packed_mat_color,
                 alpha,
                 min_area_sq,
+                vertex_stride as usize,
+                dst_quad_offset as usize,
+                destination,
+            )
+        })
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQuadsBatch(
+    env: JNIEnv,
+    _class: JClass,
+    raw_model: jlong,
+    cmd_meta_buffer: JByteBuffer,
+    cmd_count: jint,
+    packed_light: jint,
+    overlay: jint,
+    vertex_stride: jint,
+    dst_quad_offset: jint,
+    buffer: JByteBuffer,
+) -> jint {
+    render_buffer_call(|| {
+        if cmd_count < 0 || vertex_stride < 36 || dst_quad_offset < 0 {
+            return Err(BridgeError::InvalidData("invalid copyIrisQuadsBatch arguments".to_owned()));
+        }
+        if cmd_count == 0 {
+            return Ok(0);
+        }
+        let model = NATIVE_RUNTIME.model(ModelHandle::from_raw(raw_model)?)?;
+        let model = model.lock()?;
+        let cmd_meta_ptr = env
+            .get_direct_buffer_address(&cmd_meta_buffer)
+            .map_err(|e| BridgeError::InvalidData(format!("cmd_meta buffer is not direct: {e}")))?;
+        let cmd_meta_cap = env
+            .get_direct_buffer_capacity(&cmd_meta_buffer)
+            .map_err(|e| BridgeError::InvalidData(format!("cmd_meta capacity error: {e}")))?;
+        let cmd_meta = unsafe { slice::from_raw_parts(cmd_meta_ptr, cmd_meta_cap) };
+        with_direct_buffer(&env, &buffer, |destination| {
+            copy_iris_quads_batch(
+                &model,
+                cmd_meta,
+                cmd_count as usize,
+                packed_light,
+                overlay,
                 vertex_stride as usize,
                 dst_quad_offset as usize,
                 destination,
