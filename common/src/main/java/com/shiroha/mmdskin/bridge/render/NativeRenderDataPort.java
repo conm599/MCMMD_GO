@@ -19,6 +19,25 @@ public interface NativeRenderDataPort {
 
     default int copyBonePaletteMatrices(long modelHandle, ByteBuffer target) { return 0; }
 
+    /**
+     * 通过 Rust rayon 并行展开 Iris 实体管线所需的退化四边形顶点缓冲。
+     * 返回写入的四边形数量（>= 0）；返回 -1 表示当前后端不支持，调用方应回退 Java 路径。
+     */
+    default int copyIrisQuads(
+            long modelHandle,
+            int firstIndex,
+            int indexCount,
+            int packedLight,
+            int overlay,
+            int packedMatColor,
+            float alpha,
+            float minAreaSq,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer target) {
+        return -1;
+    }
+
     default Optional<String> resolveTexturePath(long modelHandle, int textureIndex) {
         return Optional.empty();
     }

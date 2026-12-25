@@ -408,15 +408,19 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         entry.batch.beginFrame(minAreaSq);
                         for (int idx : indices) {
                             PreparedDraw d = draws.get(idx);
-                            materialColor(d.command().materialColor(), matColor);
-                            int startQuad = entry.batch.appendCommand(
-                                    d.mesh().vertexStaging,
-                                    d.mesh().indexStaging,
-                                    d.mesh().nativeIndexType,
-                                    d.command(),
-                                    d.modelMatrix(),
-                                    packedLight,
-                                    matColor);
+                            int startQuad = entry.batch.appendCommandNative(
+                                    nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
+                            if (startQuad < 0) {
+                                materialColor(d.command().materialColor(), matColor);
+                                startQuad = entry.batch.appendCommand(
+                                        d.mesh().vertexStaging,
+                                        d.mesh().indexStaging,
+                                        d.mesh().nativeIndexType,
+                                        d.command(),
+                                        d.modelMatrix(),
+                                        packedLight,
+                                        matColor);
+                            }
                             if (startQuad >= 0) {
                                 starts[d.commandIndex()] = startQuad;
                                 counts[d.commandIndex()] = entry.batch.writtenQuadCountFrom(startQuad);
@@ -474,15 +478,22 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         if (draw.guiContext() || draw.outline() || draw.mesh().gpuSkinning) {
                             continue;
                         }
-                        materialColor(draw.command().materialColor(), matColor);
-                        int startQuad = irisBatch.appendCommand(
-                                draw.mesh().vertexStaging,
-                                draw.mesh().indexStaging,
-                                draw.mesh().nativeIndexType,
+                        int startQuad = irisBatch.appendCommandNative(
+                                nativeData,
+                                draw.request().model().nativeHandle(),
                                 draw.command(),
-                                draw.modelMatrix(),
-                                draw.request().snapshot().packedLight(),
-                                matColor);
+                                draw.request().snapshot().packedLight());
+                        if (startQuad < 0) {
+                            materialColor(draw.command().materialColor(), matColor);
+                            startQuad = irisBatch.appendCommand(
+                                    draw.mesh().vertexStaging,
+                                    draw.mesh().indexStaging,
+                                    draw.mesh().nativeIndexType,
+                                    draw.command(),
+                                    draw.modelMatrix(),
+                                    draw.request().snapshot().packedLight(),
+                                    matColor);
+                        }
                         if (startQuad >= 0) {
                             int count = irisBatch.writtenQuadCountFrom(startQuad);
                             starts[index] = startQuad;
