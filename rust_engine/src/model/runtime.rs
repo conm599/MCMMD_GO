@@ -2617,7 +2617,8 @@ impl MmdModel {
     /// 冻结/解冻布娃娃（冻结 = 姿势保持 + 跳过步进，性能保持期用）
     pub fn set_ragdoll_frozen(&mut self, frozen: bool) {
         self.ragdoll_frozen = frozen;
-        if let Some(ref ragdoll) = self.ragdoll {
+        if let Some(ref mut ragdoll) = self.ragdoll {
+            ragdoll.set_frozen(frozen);
             ragdoll.set_shared_frozen(frozen);
         }
     }

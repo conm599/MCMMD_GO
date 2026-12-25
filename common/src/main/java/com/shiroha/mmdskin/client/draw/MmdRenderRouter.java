@@ -96,8 +96,14 @@ public final class MmdRenderRouter {
                     && snapshot.context() == MmdRenderSnapshot.Context.WORLD;
             boolean isRiding = !isInventory && Float.isFinite(snapshot.ridingSeatAnchorY());
             model.setRidingMode(isRiding);
+            int extraInterval = 1;
+            if (animationLod && ConfigManager.isHighPrecisionModelLimitEnabled()) {
+                int rank = runtime.physicsBudget().rankOf(model.modelInstanceId());
+                extraInterval = com.shiroha.mmdskin.client.frame.MmdFrameUpdater.computeEffectiveInterval(
+                        1, rank, true, ConfigManager.getHighPrecisionModelLimit());
+            }
             runtime.frameUpdater().updateOnce(
-                    runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod);
+                    runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod, extraInterval);
             // 骑乘/坐下时在骨骼更新完成后，根据本帧臀部骨骼高度动态对齐载具坐点（不写死偏移，兼容高矮模型与任意缩放）
             float seatOffsetY = 0.0F;
             if (isRiding) {
