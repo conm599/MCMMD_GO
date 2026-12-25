@@ -33,6 +33,19 @@ public final class ModConfigScreen {
 
     public static Screen create(Screen parent) {
         ConfigData data = MmdSkinConfig.getData();
+        return new com.shiroha.mmdskin.ui.settings.MmdSettingsScreen(
+            parent,
+            data,
+            ModConfigScreen::saveConfig,
+            () -> MobReplacementTargets.all().stream()
+                .map(t -> new com.shiroha.mmdskin.ui.settings.MmdSettingsScreen.MobTarget(t.entityTypeId().toString(), t.displayName()))
+                .toList(),
+            ModConfigScreen::createModelSelections
+        );
+    }
+
+    public static Screen createLegacyClothConfig(Screen parent) {
+        ConfigData data = MmdSkinConfig.getData();
 
         ConfigBuilder builder = ConfigBuilder.create()
             .setParentScreen(parent)
