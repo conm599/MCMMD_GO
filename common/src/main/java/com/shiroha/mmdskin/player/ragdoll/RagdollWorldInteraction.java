@@ -57,6 +57,7 @@ public final class RagdollWorldInteraction {
         private int[] solidStamps = new int[4096];
         private byte[] solidValues = new byte[4096];
         private int solidStamp = 1;
+        private int solidSize = 0;
 
         void resetVisited() {
             int next = visitStamp + 1;
@@ -73,6 +74,15 @@ public final class RagdollWorldInteraction {
             } else {
                 solidStamp = nextSolid;
             }
+            solidSize = 0;
+        }
+
+        int solidCapacity() {
+            return solidKeys.length;
+        }
+
+        int solidSize() {
+            return solidSize;
         }
 
         /** 查询缓存的实心整块判定：-1 未知，0 非整块/空气，1 实心整块。 */
@@ -93,6 +103,9 @@ public final class RagdollWorldInteraction {
         }
 
         void putCachedFullBlock(long key, boolean full) {
+            if ((solidSize + 1) * 4 >= solidKeys.length * 3) {
+                rehashSolid();
+            }
             int cap = solidKeys.length;
             int mask = cap - 1;
             int idx = mix64(key) & mask;
@@ -107,6 +120,9 @@ public final class RagdollWorldInteraction {
                     continue;
                 }
                 idx = (idx + 1) & mask;
+            }
+            if (solidStamps[idx] != solidStamp) {
+                solidSize++;
             }
             solidStamps[idx] = solidStamp;
             solidKeys[idx] = key;
