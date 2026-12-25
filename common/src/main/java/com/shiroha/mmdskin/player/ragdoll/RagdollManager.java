@@ -1003,6 +1003,10 @@ public final class RagdollManager {
                 MmdRenderSnapshot.Context.WORLD);
     }
 
+    static boolean shouldEnableCorpseSoftPhysics(boolean frozen, boolean withinRange, boolean budgetAllowed) {
+        return !frozen && withinRange && budgetAllowed;
+    }
+
     private void advanceCorpseSimulation(Corpse corpse, MmdClientRenderRuntime runtime,
                                          long frameId, float deltaSeconds,
                                          MmdRenderSnapshot snapshot, double distanceSquared) {
@@ -1015,10 +1019,11 @@ public final class RagdollManager {
             float maxPhysDist = ConfigManager.getPhysicsLodMaxDistance();
             boolean withinRange = maxPhysDist <= 0.0F
                     || distanceSquared <= (double) maxPhysDist * maxPhysDist;
-            if (withinRange) {
+            if (withinRange && !corpse.physicsFrozen) {
                 runtime.physicsBudget().record(instance.modelInstanceId(), distanceSquared, false);
             }
-            instance.setPhysicsEnabled(withinRange && runtime.physicsBudget().isAllowed(instance.modelInstanceId()));
+            instance.setPhysicsEnabled(shouldEnableCorpseSoftPhysics(
+                    corpse.physicsFrozen, withinRange, runtime.physicsBudget().isAllowed(instance.modelInstanceId())));
         }
         boolean allowLod = ConfigManager.isRagdollAutoFreezeAndLodEnabled()
                 && corpse.ragdollReady
