@@ -588,13 +588,26 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
      */
     private void writeDrawUniforms(CommandEncoder encoder, List<PreparedDraw> draws,
                                     FrameUniforms uniforms, Matrix4f viewMatrix) {
-        GpuBuffer buffer = ensureUniformBuffer(draws.size());
+        if (draws.isEmpty()) {
+            return;
+        }
+        int stride = uniformStride();
+        int count = draws.size();
+        int totalBytes = Math.multiplyExact(count, stride);
+        GpuBuffer buffer = ensureUniformBuffer(count);
+        if (uniformStaging == null || uniformStaging.capacity() < totalBytes) {
+            int previous = uniformStaging == null ? 0 : uniformStaging.capacity();
+            uniformStaging = ByteBuffer.allocateDirect(Math.max(totalBytes, previous * 2))
+                    .order(ByteOrder.LITTLE_ENDIAN);
+        }
         float[] materialColor = new float[4];
-        for (int index = 0; index < draws.size(); index++) {
+        for (int index = 0; index < count; index++) {
             PreparedDraw draw = draws.get(index);
             NativeDrawCommand command = draw.command();
             materialColor(command.materialColor(), materialColor);
-            uniformStaging.clear();
+            int baseOffset = index * stride;
+            uniformStaging.limit(baseOffset + UNIFORM_BLOCK_BYTES);
+            uniformStaging.position(baseOffset);
             Std140Builder builder = Std140Builder.intoBuffer(uniformStaging);
             boolean guiContext = draw.guiContext();
             builder.putMat4f(draw.modelMatrix())
@@ -615,15 +628,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(guiContext && !draw.transparent() ? 1.0F : 0.0F)
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
                     .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB());
-            // 写回 position 0，让 writeToBuffer 提交完整的 std140 块。
-            // 注意：对齐填充字节（204..207 / 220..223）和尾部（236..239）不会被清零，
-            // 但 GLSL std140 不读这些填充字节，成员偏移已逐项核对过。
-            int stride = uniformStride();
-            uniformStaging.position(0);
-            uniformStaging.limit(stride);
-            encoder.writeToBuffer(
-                    buffer.slice((long) index * stride, stride), uniformStaging);
         }
+        uniformStaging.position(0);
+        uniformStaging.limit(totalBytes);
+        encoder.writeToBuffer(buffer.slice(0L, totalBytes), uniformStaging);
     }
 
     /**
