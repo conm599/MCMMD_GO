@@ -75,8 +75,9 @@ fn main() {
         .cpp(true)
         .include(bullet3_dir)
         .include(wrapper_dir)
+        .define("BT_NO_PROFILE", None)
         .warnings(false)
-        .opt_level(2);
+        .opt_level(3);
 
     // 平台特定设置
     let target = std::env::var("TARGET").unwrap_or_default();

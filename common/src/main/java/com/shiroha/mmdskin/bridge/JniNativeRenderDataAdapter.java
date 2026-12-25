@@ -10,10 +10,15 @@ import java.util.Optional;
 final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
     private static final int MESH_DESCRIPTOR_BYTES = 88;
     private static final int TEXTURE_DESCRIPTOR_BYTES = 16;
+    private static final ThreadLocal<ByteBuffer> MESH_DESCRIPTOR_BUF =
+            ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(MESH_DESCRIPTOR_BYTES).order(ByteOrder.LITTLE_ENDIAN));
+    private static final ThreadLocal<ByteBuffer> TEXTURE_DESCRIPTOR_BUF =
+            ThreadLocal.withInitial(() -> ByteBuffer.allocateDirect(TEXTURE_DESCRIPTOR_BYTES).order(ByteOrder.LITTLE_ENDIAN));
 
     @Override
     public MeshDescription describeMesh(long modelHandle) {
-        ByteBuffer descriptor = directBuffer(MESH_DESCRIPTOR_BYTES);
+        ByteBuffer descriptor = MESH_DESCRIPTOR_BUF.get();
+        descriptor.clear();
         requireWritten("describeMesh", NativeBindings.describeMesh(modelHandle, descriptor), MESH_DESCRIPTOR_BYTES);
         int abi = descriptor.getInt(0);
         if (abi != NativeBridgeBootstrap.REQUIRED_ABI_VERSION) {
@@ -89,7 +94,8 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
         }
         boolean release = true;
         try {
-            ByteBuffer descriptor = directBuffer(TEXTURE_DESCRIPTOR_BYTES);
+            ByteBuffer descriptor = TEXTURE_DESCRIPTOR_BUF.get();
+            descriptor.clear();
             requireWritten("describeTexture", NativeBindings.describeTexture(handle, descriptor), TEXTURE_DESCRIPTOR_BYTES);
             int alphaStatus = NativeBindings.textureHasAlpha(handle);
             if (alphaStatus < 0) {
@@ -119,10 +125,6 @@ final class JniNativeRenderDataAdapter implements NativeRenderDataPort {
     @Override
     public void releaseTexture(long textureHandle) {
         requireSuccess("releaseTexture", NativeBindings.releaseTexture(textureHandle));
-    }
-
-    private static ByteBuffer directBuffer(int capacity) {
-        return ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     private static void requireDirect(ByteBuffer target) {
