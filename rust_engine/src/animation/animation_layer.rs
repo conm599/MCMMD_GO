@@ -652,27 +652,13 @@ impl AnimationLayerManager {
         bone_manager: &mut BoneManager,
         morph_manager: &mut MorphManager,
     ) {
-        // 收集所有活跃层（包括过渡中的层）
-        let active_layers: Vec<usize> = self
-            .layers
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| {
-                l.is_enabled()
-                    && l.animation.is_some()
-                    && (l.effective_weight() > 0.001
-                        || l.state() == AnimationLayerState::Transitioning)
-            })
-            .map(|(i, _)| i)
-            .collect();
-
-        if active_layers.is_empty() {
-            return;
-        }
-
-        // 对每个活跃层进行评估（使用 layer.evaluate 以支持过渡）
-        for layer_idx in active_layers {
-            if let Some(layer) = self.layers.get(layer_idx) {
+        // 直接遍历活跃层（包括过渡中的层），避免每帧分配 Vec<usize>
+        for layer in &self.layers {
+            if layer.is_enabled()
+                && layer.animation.is_some()
+                && (layer.effective_weight() > 0.001
+                    || layer.state() == AnimationLayerState::Transitioning)
+            {
                 layer.evaluate(bone_manager, morph_manager);
             }
         }
