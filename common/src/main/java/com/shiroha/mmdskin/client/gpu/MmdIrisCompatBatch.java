@@ -138,6 +138,45 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     }
 
     /**
+     * 优先使用 Rust rayon 并行展开 56B 退化四边形顶点直写 staging DirectByteBuffer；
+     * 若当前原生库暂未支持或返回错误，则返回 -1 由调用方回退 Java 路径。
+     */
+    int appendCommandNative(
+            NativeRenderDataPort nativeData,
+            long modelHandle,
+            NativeDrawCommand command,
+            int packedLight) {
+        if (nativeData == null || modelHandle <= 0L || command == null) {
+            return -1;
+        }
+        int triCount = command.indexCount() / 3;
+        if (triCount <= 0) {
+            return -1;
+        }
+        int startQuad = totalQuads;
+        int neededBytes = Math.multiplyExact(totalQuads + triCount, 4 * vertexStride);
+        ensureStaging(neededBytes);
+        staging.clear();
+        int writtenQuads = nativeData.copyIrisQuads(
+                modelHandle,
+                command.firstIndex(),
+                command.indexCount(),
+                packedLight,
+                OverlayTexture.NO_OVERLAY,
+                command.materialColor(),
+                command.alpha(),
+                minTriangleAreaSq,
+                vertexStride,
+                startQuad,
+                staging);
+        if (writtenQuads < 0) {
+            return -1;
+        }
+        totalQuads += writtenQuads;
+        return writtenQuads > 0 ? startQuad : -1;
+    }
+
+    /**
      * 将一个 CPU 蒙皮的绘制命令展开为退化四边形并追加到本帧缓冲。
      *
      * @return 成功写入的起始四边形索引；若数据不兼容或无三角形则返回 -1。
