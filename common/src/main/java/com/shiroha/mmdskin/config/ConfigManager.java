@@ -97,12 +97,24 @@ public final class ConfigManager {
         return provider != null ? provider.isToonRenderingEnabled() : false;
     }
 
+    public static int getToonStyle() {
+        return provider != null ? (provider.getToonStyle() == 1 ? 1 : 0) : 0;
+    }
+
+    public static float getModelEmission() {
+        if (provider == null) {
+            return 0.0f;
+        }
+        float v = provider.getModelEmission();
+        return Float.isFinite(v) ? Math.clamp(v, 0.0f, 1.0f) : 0.0f;
+    }
+
     public static int getToonLevels() {
         return provider != null ? provider.getToonLevels() : 4;
     }
 
     public static boolean isToonOutlineEnabled() {
-        return provider != null ? provider.isToonOutlineEnabled() : true;
+        return provider != null ? provider.isToonOutlineEnabled() : false;
     }
 
     public static float getToonOutlineWidth() {

@@ -29,6 +29,8 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public boolean isFrustumCullingEnabled() { return data.frustumCullingEnabled; }
 
     @Override public boolean isToonRenderingEnabled() { return data.toonRenderingEnabled; }
+    @Override public int getToonStyle() { return data.toonStyle == 1 ? 1 : 0; }
+    @Override public float getModelEmission() { return Math.clamp(data.modelEmission, 0.0f, 1.0f); }
     @Override public int getToonLevels() { return data.toonLevels; }
     @Override public boolean isToonOutlineEnabled() { return data.toonOutlineEnabled; }
     @Override public float getToonOutlineWidth() { return data.toonOutlineWidth; }
