@@ -82,6 +82,8 @@ pub struct MMDPhysics {
     /// 子步插值用上一帧骨骼缓存与工作缓存（零每帧堆分配）
     prev_bone_transforms: Vec<Mat4>,
     interp_bone_transforms: Vec<Mat4>,
+    /// 仅包含运动学刚体与代理碰撞体真正读取的骨骼下标，避免每子步插值全身数百根骨骼
+    interp_bone_indices: Vec<usize>,
     leg_work_bone_transforms: Vec<Mat4>,
 
     /// 上一帧模型世界位置（用于计算移动速度实现惯性）
@@ -107,7 +109,8 @@ pub struct MMDPhysics {
     leg_chains: [Option<(usize, usize, Option<usize>, Option<usize>, Mat3)>; 2],
     dynamic_body_meta: Vec<DynamicBodyMeta>,
     dynamic_rb_order: Vec<usize>,
-    cloth_body_set: HashSet<usize>,
+    cloth_body_mask: Vec<bool>,
+    has_cloth_bodies: bool,
     last_soft_solver_enabled: bool,
     last_gravity_y: f32,
     last_effective_fps: f32,
@@ -163,6 +166,7 @@ impl MMDPhysics {
             dynamic_bone_buf: Vec::new(),
             prev_bone_transforms: Vec::new(),
             interp_bone_transforms: Vec::new(),
+            interp_bone_indices: Vec::new(),
             leg_work_bone_transforms: Vec::new(),
             prev_model_position: None,
             prev_kinematic_positions: Vec::new(),
@@ -182,7 +186,8 @@ impl MMDPhysics {
             leg_chains: [None, None],
             dynamic_body_meta: Vec::new(),
             dynamic_rb_order: Vec::new(),
-            cloth_body_set: HashSet::new(),
+            cloth_body_mask: Vec::new(),
+            has_cloth_bodies: false,
             last_soft_solver_enabled: config.soft_solver_enabled,
             last_gravity_y: safe_gravity,
             last_effective_fps: safe_fps,
@@ -330,7 +335,9 @@ impl MMDPhysics {
         // 先记录动态刚体元数据并预分配防抖/运动学缓存，稍后在 init_proxy_colliders 补全标签与代理碰撞体
         self.dynamic_body_meta.clear();
         self.dynamic_rb_order.clear();
-        self.cloth_body_set.clear();
+        self.cloth_body_mask.clear();
+        self.has_cloth_bodies = false;
+        self.interp_bone_indices.clear();
         self.prev_dynamic_transforms.resize(self.rigid_bodies.len(), None);
         self.prev_kinematic_positions.clear();
         for (idx, rb_data) in self.rigid_bodies.iter().enumerate() {
@@ -496,9 +503,9 @@ impl MMDPhysics {
                     continue;
                 }
                 if let Some(ref body) = rb_data.bullet_body {
-                    let mass = body.get_mass();
+                    let mass = rb_data.mass;
                     if mass > 0.0 {
-                        let effective_vel = if self.cloth_body_set.contains(&rb_idx) {
+                        let effective_vel = if self.cloth_body_mask.get(rb_idx).copied().unwrap_or(false) {
                             let h_scale = if config.cloth_leg_collision_enabled {
                                 0.25
                             } else if config.global_collision_enabled {
@@ -856,9 +863,10 @@ impl MMDPhysics {
         for s in 1..=substeps {
             let step_pose: &[Mat4] = if can_interpolate && s < substeps {
                 let alpha = (s as f32) / (substeps as f32);
-                interpolate_bone_transforms(
+                interpolate_bone_transforms_subset(
                     &self.prev_bone_transforms,
                     bone_transforms,
+                    &self.interp_bone_indices,
                     alpha,
                     &mut self.interp_bone_transforms,
                 );
@@ -1232,6 +1240,7 @@ impl MMDPhysics {
         }
         self.initialize_collision_metadata(bone_transforms, bone_manager);
         self.build_calibrated_proxy_colliders(bone_manager, bone_transforms);
+        self.rebuild_interp_bone_indices();
     }
 
     fn update_idle_settled_counter(&mut self, dt: f32, config: &PhysicsConfig) {
@@ -1325,7 +1334,7 @@ impl MMDPhysics {
             }
         }
 
-        if cap_count == 0 || self.cloth_body_set.is_empty() {
+        if cap_count == 0 || !self.has_cloth_bodies {
             return;
         }
 
@@ -1793,12 +1802,17 @@ impl MMDPhysics {
             .iter()
             .map(|m| m.rb_idx)
             .collect();
-        self.cloth_body_set = self
-            .dynamic_body_meta
-            .iter()
-            .filter(|m| m.is_cloth)
-            .map(|m| m.rb_idx)
-            .collect();
+        self.cloth_body_mask.clear();
+        self.cloth_body_mask.resize(self.rigid_bodies.len(), false);
+        self.has_cloth_bodies = false;
+        for m in &self.dynamic_body_meta {
+            if m.is_cloth {
+                if let Some(slot) = self.cloth_body_mask.get_mut(m.rb_idx) {
+                    *slot = true;
+                    self.has_cloth_bodies = true;
+                }
+            }
+        }
     }
 
     fn build_calibrated_proxy_colliders(
@@ -1960,6 +1974,28 @@ impl MMDPhysics {
         }
     }
 
+    fn rebuild_interp_bone_indices(&mut self) {
+        self.interp_bone_indices.clear();
+        for rb_data in &self.rigid_bodies {
+            if rb_data.physics_mode == PhysicsMode::FollowBone && rb_data.bone_index >= 0 {
+                self.interp_bone_indices.push(rb_data.bone_index as usize);
+            }
+        }
+        for proxy in &self.proxy_colliders {
+            match proxy.segment {
+                ProxySegment::BoneToBone { bone_a, bone_b } => {
+                    self.interp_bone_indices.push(bone_a);
+                    self.interp_bone_indices.push(bone_b);
+                }
+                ProxySegment::BoneUpOffset { bone_a, .. } => {
+                    self.interp_bone_indices.push(bone_a);
+                }
+            }
+        }
+        self.interp_bone_indices.sort_unstable();
+        self.interp_bone_indices.dedup();
+    }
+
     fn calibrate_proxy_radius(
         &self,
         a_rest: Vec3,
@@ -2095,6 +2131,42 @@ fn compute_proxy_transform(segment: ProxySegment, bone_transforms: &[Mat4]) -> O
                 Vec3::new(pa_rh.x, pa_rh.y, -pa_rh.z),
                 Vec3::new(pb_rh.x, pb_rh.y, -pb_rh.z),
             )
+        }
+    }
+}
+
+fn interpolate_bone_transforms_subset(
+    prev: &[Mat4],
+    curr: &[Mat4],
+    indices: &[usize],
+    alpha: f32,
+    out: &mut [Mat4],
+) {
+    let len = prev.len().min(curr.len()).min(out.len());
+    if indices.is_empty() {
+        interpolate_bone_transforms(prev, curr, alpha, out);
+        return;
+    }
+    for &i in indices {
+        if i >= len {
+            continue;
+        }
+        let a = prev[i];
+        let b = curr[i];
+        if !a.is_finite() || !b.is_finite() {
+            out[i] = b;
+            continue;
+        }
+        let pos_a = a.w_axis.truncate();
+        let pos_b = b.w_axis.truncate();
+        let rot_a = Quat::from_mat4(&a);
+        let rot_b = Quat::from_mat4(&b);
+        if (pos_b - pos_a).length_squared() < 1e-8 && rot_a.dot(rot_b).abs() > 0.99999 {
+            out[i] = b;
+        } else {
+            let pos = pos_a.lerp(pos_b, alpha);
+            let rot = rot_a.slerp(rot_b, alpha);
+            out[i] = Mat4::from_rotation_translation(rot, pos);
         }
     }
 }
