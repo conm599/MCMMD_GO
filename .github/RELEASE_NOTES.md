@@ -1,15 +1,38 @@
-# MMD GO 1.1.01（Minecraft 26.2）
+# MMD GO 1.1.02（Minecraft 26.2）
 
-> 本次为 **Minecraft 26.2 专属性能优化小版本**（兼容说明：内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容）。
+> 三端统一版本更新（内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容）。
 
 ## 本次更新内容
 
-### 26.2 渲染热路径性能优化（对齐 26.3 / 26.4 低风险高收益优化）
-- **新增 `SubmitState` 渲染状态去重**：在 `MmdGpuDrawDevice` 与 `MmdIrisCompatBatch` 中跳过重复的 `setPipeline`、`DynamicTransforms`、`Sampler0/1/2`、`setVertexBuffer` 与 `setIndexBuffer` 绑定，并一次性缓存 `overlayView` / `lightmapView`，大幅减少多材质高模同屏时的 GL 状态切换开销。
-- **切换管线状态保护与索引类型校验**：在切换 `RenderPipeline` 时自动重置 `lastTransform` / `lastSampler0` / `lastOverlay` / `lastLightmap`，索引去重同时校验 `lastIndexType`，确保多管线与光影混绘安全。
-- **`PreparedDraw` 缓存 `GpuTextureView`**：在 `prepare()` 阶段只解析一次纹理视图，避免每个 draw 在 `submit()` 中重复查询 `textureViews` `IdentityHashMap`。
-- **按需跳过全屏深度快照拷贝**：新增 `lastWorldFrameHadBypassDraws` 判断，在开启「兼容 Iris / Oculus 光影」且上一世界帧没有绕过绘制时，直接跳过 `snapshotPreTranslucentDepth()` 的全屏 `copyTextureToTexture` 与额外 `CommandEncoder.submit()`；关闭兼容开关或存在 `bypassDraws` 时仍照常执行深度快照，避免水下身体被裁切。
+### 1. 全新「二次元（赛璐珞）」3渲2 风格（保留「经典」档）
+- 在卡通渲染设置中新增 **渲染风格** 切换（`经典` / `二次元`），「经典」档 100% 保留原有算法，零回退。
+- `MmdUniforms` 扩展为 **256 字节**（仍在单次 256B UBO 对齐槽内），新增 `vec4 MmdToonLightDir` 传递世界真实太阳/月亮方向与材质风格标记（零额外显存开销）。
+- 二次元分支特性：
+  - 跳过原版 `minecraft_mix_light` 双重方向光叠加，杜绝发灰；
+  - 2 阶干净赛璐珞色块 + 暖/冷暗部色相偏移（`warmShift = (0.76, 0.62, 0.68)`，`coolShift = (0.62, 0.66, 0.82)`）与饱和度补偿；
+  - 交界过渡带采用**乘法暖润染色**，避免浅色皮肤与白衣过曝；
+  - 去掉高光硬切与强制保底、收轻边缘光（直接按滑块强度控制，归 `0` 可关闭），消除大腿/短裤油腻反光条；
+  - 描边支持贴图同色系加深描边与近距屏幕空间补偿。
+- 「色阶数量」滑动条改为仅在「经典」风格下激活（`仅经典生效`），避免在固定 2 阶的二次元模式下误导调节。
+- 描边线（`toonOutlineEnabled`）默认值调整为**关闭**。
+
+### 2. 轻量脸部材质识别（`FLAG_FACE`）
+- 在 `NativeDrawCommand` 中新增 `FLAG_FACE = 1 << 4`，由 Rust 侧 `StaticRenderCache` 在加载模型时一次性按中/日/英常见脸部材质名识别（自动排除发/眼/眉/睫/口/齿等）。
+- 二次元模式下命中脸部材质自动：抬高暗部下限至 `0.80`、柔和阴影过渡、关闭高光并压细描边（`0.45×`），有效避免阴阳脸与鼻翼脏影。
+
+### 3. 全路径「模型自发光 / 夜间补光」
+- 新增 `modelEmission`（`0.0 ~ 1.0`，默认 `0.0`），非光影/3渲2 路径通过 `MmdEmission = max(commandEmission, modelEmission)` 提亮暗处且保留立体色阶；Iris 光影路径通过 `boostPackedLight` 抬高 `blockLight` 下限，并同步纳入 `StaticIrisCorpse` 与 `computeIrisBatchSignature` 缓存失效条件。
+- 设置界面补充提示：建议在开启 Iris 光影时将模型自发光调整为 `0`。
+
+### 4. 昼夜天空亮度与火把立体感联动
+- 修复 MC 原版露天 `skyLight` 夜间仍为 `240` 导致半夜人物如正午般明亮的问题：`lightFactor()` 仅对 `sky` 乘以昼夜系数 `skyBrightness`（白天 `1.0`，深夜 `0.22`），不动火把等 `blockLight`。
+- 暗部底限从 `0.20` 压至 `0.06`，纯黑封闭空间自然融入环境暗度，且 `sunStrength == 0` 时彻底消除幽灵太阳方向分界线。
+- 拆开太阳光与方块光源计算：封闭屋/矿洞/夜晚靠近火把、灯笼等光源时，保留柔和立体明暗（`blockStrength * 0.65`）与稳定顶斜光，不受地下太阳方向影响。
+
+### 5. Iris 光影兼容与设置说明完善
+- 开启「光影时走 Iris 实体管线」且光影激活时，自动停用卡通渲染与描边（不改动用户保存的配置，关闭光影或兼容开关后自动恢复）。
+- 同步在 `光影时走 Iris 实体管线`、`模型自发光 / 夜间补光` 和 `布娃娃世界物理交互`（注明「性能开销极高，请按配置量力开启」）补齐提示说明。
 
 ## 构建产物
-- `MMD-GO-fabric-1.1.01-26.2.jar`
-- `MMD-GO-fabric-1.1.01-26.2-universal.jar`
+- `MMD-GO-fabric-1.1.02-26.2.jar`
+- `MMD-GO-fabric-1.1.02-26.2-universal.jar`
