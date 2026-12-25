@@ -442,7 +442,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ArrayList<Integer> indices = group.getValue();
                     PreparedDraw sample = draws.get(indices.get(0));
                     GpuMesh mesh = sample.mesh();
-                    int packedLight = sample.request().snapshot().packedLight();
+                    int packedLight = boostPackedLight(
+                            sample.request().snapshot().packedLight(), uniforms.modelEmission());
                     StaticIrisCorpse entry = staticIrisCorpses.get(modelId);
                     if (entry == null
                             || entry.vertexRevision != mesh.latestVertexRevision
@@ -540,7 +541,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 bypassDraws = frozenBypass;
             }
             if (!activeIris.isEmpty()) {
-                long sig = computeIrisBatchSignature(activeIris, lod);
+                long sig = computeIrisBatchSignature(activeIris, lod, Math.round(uniforms.modelEmission() * 1000.0F));
                 if (irisBatch.shouldReuse(sig, interval)) {
                     activeIrisRustDraws = lastActiveIrisRustDraws;
                     activeIrisJavaDraws = lastActiveIrisJavaDraws;
@@ -570,7 +571,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     for (ArrayList<Integer> group : activeGroups.values()) {
                         PreparedDraw sample = activeIris.get(group.get(0));
                         long nativeHandle = sample.request().model().nativeHandle();
-                        int packedLight = sample.request().snapshot().packedLight();
+                        int packedLight = boostPackedLight(
+                            sample.request().snapshot().packedLight(), uniforms.modelEmission());
                         ArrayList<NativeDrawCommand> batchCmds = new ArrayList<>(group.size());
                         for (int idx : group) {
                             batchCmds.add(activeIris.get(idx).command());
@@ -596,7 +598,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         nativeData,
                                         nativeHandle,
                                         draw.command(),
-                                        draw.request().snapshot().packedLight());
+                                        packedLight);
                                 if (startQuad >= 0) {
                                     activeIrisRustDraws++;
                                 } else if (startQuad == -1) {
@@ -608,7 +610,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                             draw.mesh().nativeIndexType,
                                             draw.command(),
                                             draw.modelMatrix(),
-                                            draw.request().snapshot().packedLight(),
+                                            packedLight,
                                             matColor);
                                     if (startQuad >= 0) {
                                         activeIrisJavaDraws++;
@@ -825,7 +827,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(uniforms.lightingEnabled()
                             ? (guiContext ? 1.0F : lightFactor(draw.request().snapshot().packedLight())) : 1.0F)
                     .putFloat(draw.outline() ? uniforms.outlineWidth() : 0.0F)
-                    .putFloat(draw.pipeline() == PipelineVariant.GLOWING ? 1.0F : 0.0F)
+                    .putFloat(Math.max(draw.pipeline() == PipelineVariant.GLOWING ? 1.0F : 0.0F,
+                            uniforms.modelEmission()))
                     .putInt(uniforms.toonLevels())
                     .putFloat(uniforms.rimPower())
                     .putFloat(uniforms.rimIntensity())
@@ -905,8 +908,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return slices;
     }
 
-    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod) {
+    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod, int emissionQuantized) {
         long sig = 1469598103934665603L ^ lod;
+        sig = sig * 1099511628211L + emissionQuantized;
         sig = sig * 1099511628211L + draws.size();
         for (int i = 0; i < draws.size(); i++) {
             PreparedDraw d = draws.get(i);
@@ -992,6 +996,16 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         out[1] = (packed >>> 8 & 0xFF) / 255.0F;
         out[2] = (packed >>> 16 & 0xFF) / 255.0F;
         out[3] = (packed >>> 24 & 0xFF) / 255.0F;
+    }
+
+    static int boostPackedLight(int packedLight, float emission) {
+        if (!Float.isFinite(emission) || emission <= 0.0F) {
+            return packedLight;
+        }
+        int block = packedLight & 0xFFFF;
+        int sky = (packedLight >>> 16) & 0xFFFF;
+        int boostedBlock = Math.max(block, Math.round(240.0F * Math.min(emission, 1.0F)));
+        return (sky << 16) | (boostedBlock & 0xFFFF);
     }
 
     private static float lightFactor(int packedLight) {
@@ -1505,7 +1519,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             float rimPower,
             float rimIntensity,
             float specularPower,
-            float specularIntensity) {
+            float specularIntensity,
+            float modelEmission) {
 
         private static FrameUniforms capture() {
             return new FrameUniforms(
@@ -1522,7 +1537,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     ConfigManager.getToonRimPower(),
                     ConfigManager.getToonRimIntensity(),
                     ConfigManager.getToonSpecularPower(),
-                    ConfigManager.getToonSpecularIntensity());
+                    ConfigManager.getToonSpecularIntensity(),
+                    ConfigManager.getModelEmission());
         }
     }
 }
