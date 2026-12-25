@@ -403,6 +403,7 @@ public final class MmdSettingsScreen extends Screen {
             int tw = font.width(p.label());
             g.text(font, p.label(), bx + (44 - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
             addContentClick(bx, sy, 44, 20, () -> {
+                cancelNumberEdit();
                 SettingsPresets.applyQualityPreset(workingData, p);
                 showToast("已切换全局质量为「" + p.label() + "」");
             });
@@ -570,6 +571,7 @@ public final class MmdSettingsScreen extends Screen {
         g.text(font, "重置", rx + (resetW - font.width("重置")) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
         if (mod) {
             addContentClick(rx, cy, resetW, 18, () -> {
+                cancelNumberEdit();
                 item.set(workingData, item.defaultValue);
                 showToast("「" + item.label + "」已恢复默认值");
             });
@@ -613,7 +615,12 @@ public final class MmdSettingsScreen extends Screen {
                         on ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
                 if (active) {
                     String nextVal = opt.value();
-                    addContentClick(ox, cy, widths[i], 18, () -> item.set(workingData, nextVal));
+                    addContentClick(ox, cy, widths[i], 18, () -> {
+                        if ("lodPreset".equals(item.key)) {
+                            cancelNumberEdit();
+                        }
+                        item.set(workingData, nextVal);
+                    });
                 }
                 ox += widths[i];
             }
@@ -858,6 +865,7 @@ public final class MmdSettingsScreen extends Screen {
                     return;
                 }
                 resetArmed = false;
+                cancelNumberEdit();
                 for (SettingItem item : allItems) {
                     item.set(workingData, item.defaultValue);
                 }
@@ -1186,7 +1194,7 @@ public final class MmdSettingsScreen extends Screen {
                 }
                 return true;
             }
-            if (cp == '.' && !editingBuffer.contains(".")) {
+            if (cp == '.' && editingItem.decimals > 0 && !editingBuffer.contains(".")) {
                 if (editingBuffer.length() < 16) {
                     editingBuffer += '.';
                 }
