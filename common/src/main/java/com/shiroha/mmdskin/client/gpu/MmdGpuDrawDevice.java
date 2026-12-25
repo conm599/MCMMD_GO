@@ -153,6 +153,38 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         pendingWorldBatch = prepareBatch(orderedRequests);
     }
 
+    private final SubmitState submitState = new SubmitState();
+
+    static final class SubmitState {
+        CompiledRenderPipeline lastPipeline;
+        GpuTextureView lastSampler0;
+        GpuTextureView lastOverlay;
+        GpuTextureView lastLightmap;
+        GpuBuffer lastVertexBuffer;
+        GpuBuffer lastIndexBuffer;
+        com.mojang.renderpearl.api.buffers.GpuBufferSlice lastTransform;
+        GpuTextureView cachedOverlayView;
+        GpuTextureView cachedLightmapView;
+
+        void reset() {
+            lastPipeline = null;
+            lastSampler0 = null;
+            lastOverlay = null;
+            lastLightmap = null;
+            lastVertexBuffer = null;
+            lastIndexBuffer = null;
+            lastTransform = null;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.gameRenderer != null) {
+                cachedOverlayView = mc.gameRenderer.overlayTexture().getTextureView();
+                cachedLightmapView = mc.gameRenderer.lightmap();
+            } else {
+                cachedOverlayView = null;
+                cachedLightmapView = null;
+            }
+        }
+    }
+
     /** 在实体与水体之间把已预准备的绘制命令录制进当前打开的主 RenderPass。 */
     public boolean recordPreparedWorldBatch(RenderPass pass) {
         RenderSystem.assertOnRenderThread();
@@ -160,6 +192,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         if (closed || batch == null || batch.recorded || pass == null || batch.draws.isEmpty()) {
             return false;
         }
+        submitState.reset();
         RenderSystem.bindDefaultUniforms(pass);
         for (int index = 0; index < batch.draws.size(); index++) {
             submit(pass, batch.draws.get(index), index, batch.fallbackView, batch.sampler, batch.irisMode);
@@ -586,6 +619,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 java.util.Optional.empty(),
                 passDepth,
                 java.util.OptionalDouble.empty())) {
+            submitState.reset();
             RenderSystem.bindDefaultUniforms(pass);
             for (int index = 0; index < draws.size(); index++) {
                 submit(pass, draws.get(index), index, fallbackView, boundSampler, irisMode);
@@ -673,18 +707,31 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     }
 
     /**
-     * 把每个 draw 的 MmdUniforms uniform block 写进本帧共享的 uniform buffer。
-     * 26.3 不再支持逐值的 uniform 写入，只能整块上传。
+     * 把整帧所有 draw 的 MmdUniforms uniform block 连续打包进 staging buffer，
+     * 整帧仅提交 1 次 {@code encoder.writeToBuffer(...)}（避免逐 draw 细碎提交）。
      */
     private void writeDrawUniforms(CommandEncoder encoder, List<PreparedDraw> draws,
                                     FrameUniforms uniforms, Matrix4f viewMatrix) {
-        GpuBuffer buffer = ensureUniformBuffer(draws.size());
+        if (draws.isEmpty()) {
+            return;
+        }
+        int stride = uniformStride();
+        int count = draws.size();
+        int totalBytes = Math.multiplyExact(count, stride);
+        GpuBuffer buffer = ensureUniformBuffer(count);
+        if (uniformStaging == null || uniformStaging.capacity() < totalBytes) {
+            int previous = uniformStaging == null ? 0 : uniformStaging.capacity();
+            uniformStaging = ByteBuffer.allocateDirect(Math.max(totalBytes, previous * 2))
+                    .order(ByteOrder.LITTLE_ENDIAN);
+        }
         float[] materialColor = new float[4];
-        for (int index = 0; index < draws.size(); index++) {
+        for (int index = 0; index < count; index++) {
             PreparedDraw draw = draws.get(index);
             NativeDrawCommand command = draw.command();
             materialColor(command.materialColor(), materialColor);
-            uniformStaging.clear();
+            int baseOffset = index * stride;
+            uniformStaging.limit(baseOffset + UNIFORM_BLOCK_BYTES);
+            uniformStaging.position(baseOffset);
             Std140Builder builder = Std140Builder.intoBuffer(uniformStaging);
             boolean guiContext = draw.guiContext();
             builder.putMat4f(draw.modelMatrix())
@@ -705,15 +752,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     .putFloat(guiContext && !draw.transparent() ? 1.0F : 0.0F)
                     .putVec3(uniforms.outlineR(), uniforms.outlineG(), uniforms.outlineB())
                     .putVec3(uniforms.shadowR(), uniforms.shadowG(), uniforms.shadowB());
-            // 写回 position 0，让 writeToBuffer 提交完整的 std140 块。
-            // 注意：对齐填充字节（204..207 / 220..223）和尾部（236..239）不会被清零，
-            // 但 GLSL std140 不读这些填充字节，成员偏移已逐项核对过。
-            int stride = uniformStride();
-            uniformStaging.position(0);
-            uniformStaging.limit(stride);
-            encoder.writeToBuffer(
-                    buffer.slice((long) index * stride, stride), uniformStaging);
         }
+        uniformStaging.position(0);
+        uniformStaging.limit(totalBytes);
+        encoder.writeToBuffer(buffer.slice(0L, totalBytes), uniformStaging);
     }
 
     /**
@@ -807,12 +849,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 StaticIrisCorpse entry = staticIrisCorpses.get(draw.request().model().modelInstanceId());
                 if (entry != null) {
                     entry.batch.submit(pass, draw.pipeline(), draw.transparent(),
-                            0, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler);
+                            0, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler, submitState);
                 }
                 return;
             }
             irisBatch.submit(pass, draw.pipeline(), draw.transparent(),
-                    slot, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler);
+                    slot, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler, submitState);
             return;
         }
         CompiledRenderPipeline pipeline = MmdRenderPipelines.compiledPipeline(draw.pipeline(), mesh.gpuSkinning);
@@ -821,7 +863,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             MmdRenderPipelines.logMissingPipeline(draw.pipeline(), mesh.gpuSkinning);
             return;
         }
-        pass.setPipeline(pipeline);
+        if (submitState.lastPipeline != pipeline) {
+            pass.setPipeline(pipeline);
+            submitState.lastPipeline = pipeline;
+        }
         int stride = uniformStride();
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK,
                 uniformBuffer.slice((long) slot * stride, stride));
@@ -831,11 +876,19 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
         GpuTextureView view = draw.textureView() == null || draw.textureView().isClosed()
                 ? fallbackView : draw.textureView();
-        if (view != null && !view.isClosed()) {
+        if (view != null && !view.isClosed() && submitState.lastSampler0 != view) {
             pass.setUniform("Sampler0", view, boundSampler);
+            submitState.lastSampler0 = view;
         }
-        pass.setVertexBuffer(0, mesh.vertexBuffer.slice());
-        pass.setIndexBuffer(draw.outline() ? mesh.outlineIndexBuffer : mesh.indexBuffer, mesh.indexType);
+        if (submitState.lastVertexBuffer != mesh.vertexBuffer) {
+            pass.setVertexBuffer(0, mesh.vertexBuffer.slice());
+            submitState.lastVertexBuffer = mesh.vertexBuffer;
+        }
+        GpuBuffer targetIdx = draw.outline() ? mesh.outlineIndexBuffer : mesh.indexBuffer;
+        if (submitState.lastIndexBuffer != targetIdx) {
+            pass.setIndexBuffer(targetIdx, mesh.indexType);
+            submitState.lastIndexBuffer = targetIdx;
+        }
         pass.drawIndexed(command.indexCount(), 1, command.firstIndex(), 0, 0);
     }
 
