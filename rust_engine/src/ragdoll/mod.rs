@@ -138,6 +138,85 @@ struct RagdollJoint {
     constraint: Option<BulletConstraint>,
 }
 
+/// 静态模型布娃娃分析模板（跨同款尸体共享，消除 TNT 群体暴毙时的全顶点重复扫描）
+struct RagdollTemplate {
+    bbox_height: f32,
+    height_m: f32,
+    matched: spec::BoneMatch,
+    base_measured: [f32; BODY_COUNT],
+    radius_scale: f32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct RagdollTemplateKey {
+    vertex_count: usize,
+    bone_count: usize,
+    name_hash: u64,
+}
+
+fn ragdoll_template_cache() -> &'static Mutex<std::collections::HashMap<RagdollTemplateKey, Arc<RagdollTemplate>>> {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<RagdollTemplateKey, Arc<RagdollTemplate>>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn hash_str(s: &str) -> u64 {
+    let mut h: u64 = 1469598103934665603;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
+fn resolve_ragdoll_template(model: &crate::model::MmdModel) -> Arc<RagdollTemplate> {
+    let bones = &model.bone_manager;
+    let bone_count = bones.bone_count();
+    let vertex_count = model.vertices.len();
+    let key = RagdollTemplateKey {
+        vertex_count,
+        bone_count,
+        name_hash: hash_str(&model.name),
+    };
+    if let Ok(guard) = ragdoll_template_cache().lock() {
+        if let Some(cached) = guard.get(&key) {
+            return Arc::clone(cached);
+        }
+    }
+
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    for v in &model.vertices {
+        min_y = min_y.min(v.position.y);
+        max_y = max_y.max(v.position.y);
+    }
+    let bbox_height = if max_y > min_y { max_y - min_y } else { 20.0 };
+    let height_m = bbox_height * UNIT_TO_M;
+    let radius_scale = (height_m / 1.7).max(0.25);
+
+    let vertex_counts = count_dominant_vertices(&model.weights, bone_count);
+    let matched = match_mmd_bones(bones, &vertex_counts, bbox_height);
+    let base_measured = if model.vertices.is_empty() {
+        [0.0f32; BODY_COUNT]
+    } else {
+        measure_radii(bones, &matched, &model.vertices, &model.weights, radius_scale)
+    };
+    let tpl = Arc::new(RagdollTemplate {
+        bbox_height,
+        height_m,
+        matched,
+        base_measured,
+        radius_scale,
+    });
+    if let Ok(mut guard) = ragdoll_template_cache().lock() {
+        if guard.len() > 64 {
+            guard.clear();
+        }
+        guard.insert(key, Arc::clone(&tpl));
+    }
+    tpl
+}
+
 /// 布娃娃实例
 pub struct MmdRagdoll {
     world: Option<BulletWorld>,
@@ -158,6 +237,7 @@ pub struct MmdRagdoll {
     fps: f32,
     max_substeps: i32,
     shared_min_world_y: f32,
+    frozen: bool,
 }
 
 fn is_core_stack_part(part_index: usize) -> bool {
@@ -195,30 +275,15 @@ impl MmdRagdoll {
             return None;
         }
 
-        // 包围盒高度（模型单位）→ lab 参数缩放比（1.7m 标定）
-        let mut min_y = f32::MAX;
-        let mut max_y = f32::MIN;
-        for v in &model.vertices {
-            min_y = min_y.min(v.position.y);
-            max_y = max_y.max(v.position.y);
-        }
-        let bbox_height = if max_y > min_y { max_y - min_y } else { 20.0 };
-        let height_m = bbox_height * UNIT_TO_M;
-        let radius_scale = (height_m / 1.7).max(0.25);
-
-        // 1. 骨骼匹配（顶点主导权重 + 位置守卫）
-        let vertex_counts = count_dominant_vertices(&model.weights, bone_count);
-        let matched = match_mmd_bones(bones, &vertex_counts, bbox_height);
-
-        // 2. 实测半径（缺顶点时 fallback 解剖学表，在 build_spec 内处理）
-        let measured = if model.vertices.is_empty() {
-            [0.0f32; BODY_COUNT]
-        } else {
-            measure_radii(bones, &matched, &model.vertices, &model.weights, radius_scale)
-        };
+        let tpl = resolve_ragdoll_template(model);
+        let bbox_height = tpl.bbox_height;
+        let height_m = tpl.height_m;
+        let radius_scale = tpl.radius_scale;
+        let matched = &tpl.matched;
+        let measured = tpl.base_measured;
 
         // 3. 构建规格 + 腿部重叠收缩
-        let mut spec = build_spec(bones, &matched, radius_scale, &measured, params.arm_limit);
+        let mut spec = build_spec(bones, matched, radius_scale, &measured, params.arm_limit);
         auto_fit_legs(&mut spec, 0.45);
 
         let built_count = spec.iter().flatten().count();
@@ -629,11 +694,28 @@ impl MmdRagdoll {
             fps: 60.0,
             max_substeps: 5,
             shared_min_world_y,
+            frozen: false,
         })
+    }
+
+    /// 设置冻结状态；冻结后未唤醒时 step() 直接短路沿用上一帧骨骼矩阵。
+    pub fn set_frozen(&mut self, frozen: bool) {
+        self.frozen = frozen;
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
     }
 
     /// 步进 + 回写骨骼（每帧调用，在 update_node_animation(false) 之前）
     pub fn step(&mut self, bones: &mut BoneManager, delta_time: f32) {
+        if self.frozen {
+            if self.shared_world.is_some() && self.is_shared_woken() {
+                self.frozen = false;
+            } else {
+                return;
+            }
+        }
         let unit_to_m = if self.params.unit_to_m.is_finite() && self.params.unit_to_m > 1e-6 {
             self.params.unit_to_m
         } else {
@@ -659,13 +741,14 @@ impl MmdRagdoll {
 
         for b in &self.bodies {
             if let Some(ref body) = b.bullet_body {
-                let v = body.get_linear_velocity();
+                let mut v = body.get_linear_velocity();
                 let sq = v.length_squared();
                 if !v.is_finite() {
+                    v = Vec3::ZERO;
                     body.set_linear_velocity(0.0, 0.0, 0.0);
                 } else if sq > max_lin_sq {
-                    let c = v * (max_lin / sq.sqrt());
-                    body.set_linear_velocity(c.x, c.y, c.z);
+                    v *= max_lin / sq.sqrt();
+                    body.set_linear_velocity(v.x, v.y, v.z);
                 }
                 let mut w = body.get_angular_velocity();
                 let w_sq = w.length_squared();
@@ -677,16 +760,15 @@ impl MmdRagdoll {
                     body.set_angular_velocity(w.x, w.y, w.z);
                 }
 
-                // 倒地静置防微抖：消除极限角度接触约束在地面摩擦下的持续微震
-                let cur_v = body.get_linear_velocity();
-                let v_sq = cur_v.length_squared();
+                // 倒地静置防微抖：直接复用上面已更新的局部变量 v，省去重复 FFI 往返
+                let v_sq = v.length_squared();
                 let cur_w_sq = w.length_squared();
-                if cur_v.is_finite() && cur_w_sq.is_finite() {
+                if v.is_finite() && cur_w_sq.is_finite() {
                     if v_sq < settle_lin_sq && cur_w_sq < 0.06 {
                         body.set_linear_velocity(0.0, 0.0, 0.0);
                         body.set_angular_velocity(0.0, 0.0, 0.0);
                     } else if v_sq < damp_lin_sq && cur_w_sq < 1.0 {
-                        body.set_linear_velocity(cur_v.x * 0.85, cur_v.y * 0.85, cur_v.z * 0.85);
+                        body.set_linear_velocity(v.x * 0.85, v.y * 0.85, v.z * 0.85);
                         body.set_angular_velocity(w.x * 0.85, w.y * 0.85, w.z * 0.85);
                     }
                 }
