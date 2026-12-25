@@ -4,7 +4,7 @@ mod animation_handle;
 mod error;
 mod model_handle;
 mod native_bindings;
-mod render_data;
+pub(crate) mod render_data;
 mod runtime;
 mod runtime_bindings;
 mod texture_handle;

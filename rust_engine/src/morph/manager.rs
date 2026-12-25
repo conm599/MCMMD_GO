@@ -269,20 +269,17 @@ fn accumulate_effective_weight(
 
     match morph.morph_type {
         MorphType::Group => {
-            let subs: Vec<(usize, f32)> = morph
-                .group_offsets
-                .iter()
-                .filter_map(|sub| {
-                    let sub_idx = sub.morph_index as usize;
-                    if sub_idx < morphs.len() && sub_idx != morph_idx {
-                        Some((sub_idx, effective_weight * sub.influence))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for (sub_idx, sub_weight) in subs {
-                accumulate_effective_weight(morphs, sub_idx, sub_weight, out, depth + 1);
+            for sub in &morph.group_offsets {
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    accumulate_effective_weight(
+                        morphs,
+                        sub_idx,
+                        effective_weight * sub.influence,
+                        out,
+                        depth + 1,
+                    );
+                }
             }
         }
         MorphType::Flip => {
@@ -341,29 +338,20 @@ fn apply_single_morph(
             apply_bone_morph(&morph.bone_offsets, effective_weight, bone_manager);
         }
         MorphType::Group => {
-            let subs: Vec<(usize, f32)> = morph
-                .group_offsets
-                .iter()
-                .filter_map(|sub| {
-                    let sub_idx = sub.morph_index as usize;
-                    if sub_idx < morphs.len() && sub_idx != morph_idx {
-                        Some((sub_idx, effective_weight * sub.influence))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for (sub_idx, sub_weight) in subs {
-                apply_single_morph(
-                    morphs,
-                    material_morph_results,
-                    uv_morph_deltas,
-                    sub_idx,
-                    sub_weight,
-                    bone_manager,
-                    positions,
-                    depth + 1,
-                );
+            for sub in &morph.group_offsets {
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    apply_single_morph(
+                        morphs,
+                        material_morph_results,
+                        uv_morph_deltas,
+                        sub_idx,
+                        effective_weight * sub.influence,
+                        bone_manager,
+                        positions,
+                        depth + 1,
+                    );
+                }
             }
         }
         MorphType::Flip => {
