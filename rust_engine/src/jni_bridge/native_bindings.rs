@@ -9,8 +9,8 @@ use jni::JNIEnv;
 use crate::texture::load_texture;
 
 use super::render_data::{
-    copy_bone_palette_matrices, copy_draw_commands, copy_frame_vertices, copy_indices, copy_matrix,
-    copy_mesh_description, copy_texture_pixels,
+    copy_bone_palette_matrices, copy_draw_commands, copy_frame_vertices, copy_indices,
+    copy_iris_quads, copy_matrix, copy_mesh_description, copy_texture_pixels,
 };
 use super::{
     catch_bridge, AnimationHandle, BridgeError, BridgeResult, ModelHandle, TextureHandle,
@@ -87,6 +87,47 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyDrawCo
         let model = model.lock()?;
         with_direct_buffer(&env, &buffer, |destination| {
             copy_draw_commands(&model, destination)
+        })
+    })
+}
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQuads(
+    env: JNIEnv,
+    _class: JClass,
+    raw_model: jlong,
+    first_index: jint,
+    index_count: jint,
+    packed_light: jint,
+    overlay: jint,
+    packed_mat_color: jint,
+    alpha: f32,
+    min_area_sq: f32,
+    vertex_stride: jint,
+    dst_quad_offset: jint,
+    buffer: JByteBuffer,
+) -> jint {
+    render_buffer_call(|| {
+        if first_index < 0 || index_count < 0 || vertex_stride < 36 || dst_quad_offset < 0 {
+            return Err(BridgeError::InvalidData("invalid copyIrisQuads arguments".to_owned()));
+        }
+        let model = NATIVE_RUNTIME.model(ModelHandle::from_raw(raw_model)?)?;
+        let model = model.lock()?;
+        with_direct_buffer(&env, &buffer, |destination| {
+            copy_iris_quads(
+                &model,
+                first_index as usize,
+                index_count as usize,
+                packed_light,
+                overlay,
+                packed_mat_color,
+                alpha,
+                min_area_sq,
+                vertex_stride as usize,
+                dst_quad_offset as usize,
+                destination,
+            )
         })
     })
 }

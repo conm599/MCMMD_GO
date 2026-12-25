@@ -188,6 +188,19 @@ final class NativeBindings {
 
     static native int copyBonePaletteMatrices(long modelHandle, ByteBuffer destination);
 
+    static native int copyIrisQuads(
+            long modelHandle,
+            int firstIndex,
+            int indexCount,
+            int packedLight,
+            int overlay,
+            int packedMatColor,
+            float alpha,
+            float minAreaSq,
+            int vertexStride,
+            int dstQuadOffset,
+            ByteBuffer destination);
+
     static native int copyHandMatrix(long modelHandle, int hand, ByteBuffer destination);
 
     static native String getTexturePath(long modelHandle, int textureIndex);
