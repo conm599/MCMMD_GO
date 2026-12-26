@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.asset.catalog.AnimationInfo;
+import com.shiroha.mmdskin.ui.settings.SettingsI18n;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -193,12 +194,20 @@ public class ActionWheelConfig {
         }
 
         public String getSourceDescription() {
-            if (source == null) return "未知";
+            if (source == null) {
+                return SettingsI18n.resolve("gui.mmdskin.action_wheel.source.unknown", "未知");
+            }
             switch (source) {
-                case "DEFAULT": return "默认动画";
-                case "CUSTOM": return "自定义动画";
-                case "MODEL": return modelName != null ? "模型专属 (" + modelName + ")" : "模型专属";
-                default: return source;
+                case "DEFAULT":
+                    return SettingsI18n.resolve("gui.mmdskin.action_wheel.source.default", "默认动画");
+                case "CUSTOM":
+                    return SettingsI18n.resolve("gui.mmdskin.action_wheel.source.custom", "自定义动画");
+                case "MODEL":
+                    return modelName != null
+                            ? SettingsI18n.format("gui.mmdskin.action_wheel.source.model_named", "模型专属 (%s)", modelName)
+                            : SettingsI18n.resolve("gui.mmdskin.action_wheel.source.model", "模型专属");
+                default:
+                    return source;
             }
         }
     }

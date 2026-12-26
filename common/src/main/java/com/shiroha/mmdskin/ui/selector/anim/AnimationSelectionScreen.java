@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.config.anim.AnimationSlotRule;
 import com.shiroha.mmdskin.config.anim.AnimationSlotSource;
 import com.shiroha.mmdskin.config.anim.SprintVariant;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
+import com.shiroha.mmdskin.ui.settings.SettingsI18n;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -582,13 +583,13 @@ public final class AnimationSelectionScreen extends Screen {
             return "[Ragdoll] " + token.substring("ragdoll:".length());
         }
         if (token.startsWith("new:")) {
-            return "[新] " + token.substring("new:".length());
+            return SettingsI18n.resolve("gui.mmdskin.anim_select.prefix.new", "[新] ") + token.substring("new:".length());
         }
         if (token.startsWith("old:")) {
-            return "[旧] " + token.substring("old:".length());
+            return SettingsI18n.resolve("gui.mmdskin.anim_select.prefix.old", "[旧] ") + token.substring("old:".length());
         }
         if (token.startsWith("custom:")) {
-            return "[自定义] " + token.substring("custom:".length());
+            return SettingsI18n.resolve("gui.mmdskin.anim_select.prefix.custom", "[自定义] ") + token.substring("custom:".length());
         }
         return token;
     }

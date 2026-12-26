@@ -317,8 +317,14 @@ fn apply_single_arm_rest(
         None => return,
     };
 
-    let upper_pos = bone_set.get_bone(upper_idx).unwrap().initial_position;
-    let lower_pos = bone_set.get_bone(lower_idx).unwrap().initial_position;
+    let Some(upper_bone) = bone_set.get_bone(upper_idx) else {
+        return;
+    };
+    let Some(lower_bone) = bone_set.get_bone(lower_idx) else {
+        return;
+    };
+    let upper_pos = upper_bone.initial_position;
+    let lower_pos = lower_bone.initial_position;
 
     let diff = lower_pos - upper_pos;
     let horizontal_len = (diff.x * diff.x + diff.z * diff.z).sqrt();
@@ -363,8 +369,11 @@ fn propagate_parent_rest_rotation(bone_set: &mut BoneSet) {
             continue;
         }
         let pi = parent_idx as usize;
-        let parent_accumulated = bone_set.get_bone(pi).unwrap().parent_rest_rotation;
-        let parent_rest = bone_set.get_bone(pi).unwrap().rest_rotation;
+        let Some(parent_bone) = bone_set.get_bone(pi) else {
+            continue;
+        };
+        let parent_accumulated = parent_bone.parent_rest_rotation;
+        let parent_rest = parent_bone.rest_rotation;
         let accumulated = parent_accumulated * parent_rest;
 
         if accumulated != Quat::IDENTITY {
