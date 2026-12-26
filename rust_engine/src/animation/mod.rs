@@ -25,6 +25,6 @@ pub use motion_track::{
     BoneFrameTransform, BoneMotionTrack, CameraFrameTransform, CameraMotionTrack, MorphMotionTrack,
     MotionTrack,
 };
-pub use vmd_loader::{VmdAnimation, VmdFile};
+pub use vmd_loader::{VmdAnimation, VmdFile, VmdTrackBinding};
 pub use vmd_writer::write_vmd;
 pub use vpd_file::{VpdBone, VpdFile, VpdMorph};

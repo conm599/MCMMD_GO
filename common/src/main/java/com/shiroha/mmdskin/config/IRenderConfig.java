@@ -60,4 +60,6 @@ public interface IRenderConfig {
     default boolean isDebugHudEnabled() { return false; }
 
     default int getTextureCacheBudgetMB() { return 256; }
+
+    default boolean isSimpleTextMode() { return true; }
 }

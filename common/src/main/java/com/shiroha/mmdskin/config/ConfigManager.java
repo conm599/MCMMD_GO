@@ -275,6 +275,10 @@ public final class ConfigManager {
         return provider != null ? provider.getTextureCacheBudgetMB() : 256;
     }
 
+    public static boolean isSimpleTextMode() {
+        return provider == null || provider.isSimpleTextMode();
+    }
+
     public static boolean isDebugHudEnabled() {
         return provider != null ? provider.isDebugHudEnabled() : false;
     }
@@ -379,6 +383,26 @@ public final class ConfigManager {
 
     public static boolean isRagdollForceCreateOnDeath() {
         return provider != null && provider.isRagdollForceCreateOnDeath();
+    }
+
+    public static float getRagdollFriction() {
+        return provider != null ? provider.getRagdollFriction() : 0.70f;
+    }
+
+    public static float getRagdollRestitution() {
+        return provider != null ? provider.getRagdollRestitution() : 0.04f;
+    }
+
+    public static float getRagdollLinearDamping() {
+        return provider != null ? provider.getRagdollLinearDamping() : 0.22f;
+    }
+
+    public static float getRagdollAngularDamping() {
+        return provider != null ? provider.getRagdollAngularDamping() : 0.55f;
+    }
+
+    public static float getRagdollGravityMultiplier() {
+        return provider != null ? provider.getRagdollGravityMultiplier() : 1.00f;
     }
 
     public interface IConfigProvider extends IRenderConfig, IToonConfig, IPhysicsConfig, IVRConfig, IRagdollConfig {

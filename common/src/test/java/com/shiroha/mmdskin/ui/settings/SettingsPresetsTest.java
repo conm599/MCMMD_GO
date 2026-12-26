@@ -80,4 +80,55 @@ class SettingsPresetsTest {
             assertTrue(found.experimental, key + " 必须标注为实验");
         }
     }
+
+    @Test
+    void ultraPresetKeepsFrustumCullingEnabled() {
+        ConfigData data = new ConfigData();
+        SettingsPresets.applyQualityPreset(data, QualityPreset.ULTRA);
+        assertTrue(data.frustumCullingEnabled, "ULTRA 预设应保持视锥体剔除开启");
+        assertEquals(QualityPreset.ULTRA, SettingsPresets.detectQualityPreset(data));
+    }
+
+    @Test
+    void informationArchitectureAndRagdollFiveParamsAndSimpleRigorousCopy() {
+        List<SettingItem> all = SettingsSchema.allItems(SettingsSchema.buildTabs());
+
+        // 普通模式应包含玩家最关心的视觉/好玩开关与文案风格开关
+        for (String key : List.of(
+                "simpleTextMode",
+                "toonOutlineEnabled",
+                "toonOutlineWidth",
+                "corpseKeepMode",
+                "ragdollRandomPoseEnabled",
+                "ragdollCloseEyesOnDeath")) {
+            SettingItem item = all.stream().filter(i -> i.key.equals(key)).findFirst().orElseThrow();
+            assertTrue(item.basic, key + " 应属于普通模式");
+        }
+
+        // 高级模式应容纳工程术语项与新增的 5 个布娃娃物理参数
+        for (String key : List.of(
+                "gpuSkinningEnabled",
+                "highPrecisionModelLimitEnabled",
+                "frustumCullingEnabled",
+                "lodPreset",
+                "irisShaderEntityCompatEnabled",
+                "ragdollFriction",
+                "ragdollRestitution",
+                "ragdollLinearDamping",
+                "ragdollAngularDamping",
+                "ragdollGravityMultiplier")) {
+            SettingItem item = all.stream().filter(i -> i.key.equals(key)).findFirst().orElseThrow();
+            assertFalse(item.basic, key + " 应属于高级模式");
+        }
+
+        // 临时压测字段应已隐藏
+        assertTrue(all.stream().noneMatch(i -> "debugRapidDeathCount".equals(i.key)),
+                "debugRapidDeathCount 不应再暴露在设置界面");
+
+        // 简易与严谨双文案回退均非空且能区分
+        SettingItem gpu = all.stream().filter(i -> "gpuSkinningEnabled".equals(i.key)).findFirst().orElseThrow();
+        assertNotEquals(gpu.displayLabel(true), gpu.displayLabel(false));
+        assertFalse(gpu.displayHint(true).isEmpty());
+        assertFalse(gpu.displayHint(false).isEmpty());
+    }
 }

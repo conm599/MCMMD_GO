@@ -7,11 +7,16 @@ import com.shiroha.mmdskin.client.firstperson.FirstPersonCamera;
 import com.shiroha.mmdskin.client.model.ModelKey;
 import com.shiroha.mmdskin.player.animation.PlayerAnimationIntentExtractor;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
+import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 
 public final class MmdSnapshotFactory {
+    static final float ENTITY_WALK_SPEED_THRESHOLD = 0.05F;
+    private static final String HURT_ANIMATION = "hurt";
+
     private MmdSnapshotFactory() {
     }
 
@@ -46,7 +51,11 @@ public final class MmdSnapshotFactory {
                 state.pose);
         MmdAnimationIntent animationIntent = entity instanceof AbstractClientPlayer player
                 ? PlayerAnimationIntentExtractor.capture(player)
-                : MmdAnimationIntent.none();
+                : resolveEntityAnimationIntent(
+                        pose,
+                        entity.isSprinting(),
+                        entity.isPassenger(),
+                        entity.getHealth() > 0.0F ? Math.max(0, entity.hurtTime) : 0);
         MmdModelMotion motion = new MmdModelMotion(
                 (float) state.x,
                 (float) state.y,
@@ -73,6 +82,57 @@ public final class MmdSnapshotFactory {
                 Math.max(0.0D, state.distanceToCameraSq),
                 context,
                 ridingSeatAnchorY);
+    }
+
+    public static MmdAnimationIntent resolveEntityAnimationIntent(MmdEntityPose pose) {
+        return resolveEntityAnimationIntent(pose, false, false, 0);
+    }
+
+    public static MmdAnimationIntent resolveEntityAnimationIntent(MmdEntityPose pose,
+                                                                boolean sprinting,
+                                                                boolean passenger,
+                                                                int hurtTime) {
+        if (pose == null) {
+            return MmdAnimationIntent.none();
+        }
+        String base = resolveEntityBaseAnimation(pose, sprinting, passenger);
+        String posture = pose.pose() == Pose.CROUCHING
+                ? EntityAnimState.State.Sneak.propertyName
+                : null;
+        int effectiveHurtTime = EntityAnimState.State.Die.propertyName.equals(base)
+                ? 0
+                : Math.max(0, hurtTime);
+        return new MmdAnimationIntent(
+                base,
+                MmdAnimationIntent.Action.clear(),
+                posture,
+                HURT_ANIMATION,
+                false,
+                effectiveHurtTime);
+    }
+
+    private static String resolveEntityBaseAnimation(MmdEntityPose pose, boolean sprinting, boolean passenger) {
+        if (pose.deathTime() > 0.0F || pose.pose() == Pose.DYING) {
+            return EntityAnimState.State.Die.propertyName;
+        }
+        if (pose.pose() == Pose.FALL_FLYING) {
+            return EntityAnimState.State.ElytraFly.propertyName;
+        }
+        if (pose.pose() == Pose.SLEEPING) {
+            return EntityAnimState.State.Sleep.propertyName;
+        }
+        if (passenger) {
+            return EntityAnimState.State.Ride.propertyName;
+        }
+        if (pose.pose() == Pose.SWIMMING || (pose.inWater() && pose.walkSpeed() > ENTITY_WALK_SPEED_THRESHOLD)) {
+            return EntityAnimState.State.Swim.propertyName;
+        }
+        if (pose.walkSpeed() > ENTITY_WALK_SPEED_THRESHOLD) {
+            return sprinting && pose.pose() != Pose.CROUCHING
+                    ? EntityAnimState.State.Sprint.propertyName
+                    : EntityAnimState.State.Walk.propertyName;
+        }
+        return EntityAnimState.State.Idle.propertyName;
     }
 
     static ModelKey.Usage usageFor(MmdRenderSnapshot.Context context) {

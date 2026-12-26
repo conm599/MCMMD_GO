@@ -8,7 +8,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OutlineIndexBuilderTest {
     @Test
@@ -47,5 +52,42 @@ class OutlineIndexBuilderTest {
         ByteBuffer source = ByteBuffer.allocateDirect(4);
         assertThrows(IllegalArgumentException.class, () -> OutlineIndexBuilder.reverseTriangles(
                 source, 2, NativeRenderDataPort.IndexType.SHORT));
+    }
+
+    @Test
+    void shouldBuildLazilyOnlyWhenRequested() {
+        ByteBuffer source = ByteBuffer.allocateDirect(6).order(ByteOrder.LITTLE_ENDIAN);
+        source.putShort((short) 0).putShort((short) 1).putShort((short) 2);
+
+        OutlineIndexBuilder.Lazy lazy = new OutlineIndexBuilder.Lazy();
+        assertFalse(lazy.isBuilt());
+        assertEquals(0, lazy.buildCount());
+        assertNull(lazy.get());
+
+        lazy.reset(source, 0, NativeRenderDataPort.IndexType.SHORT);
+        assertNull(lazy.get());
+        assertEquals(0, lazy.buildCount());
+
+        lazy.reset(source, 3, NativeRenderDataPort.IndexType.SHORT);
+        assertFalse(lazy.isBuilt());
+        assertEquals(0, lazy.buildCount());
+
+        ByteBuffer first = lazy.get();
+        assertNotNull(first);
+        assertTrue(lazy.isBuilt());
+        assertEquals(1, lazy.buildCount());
+        assertSame(first, lazy.get());
+        assertEquals(1, lazy.buildCount());
+        assertEquals(0, first.getShort(0));
+        assertEquals(2, first.getShort(2));
+        assertEquals(1, first.getShort(4));
+
+        ByteBuffer taken = lazy.take();
+        assertSame(first, taken);
+        assertFalse(lazy.isBuilt());
+
+        lazy.clear();
+        assertNull(lazy.get());
+        assertEquals(1, lazy.buildCount());
     }
 }

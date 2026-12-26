@@ -13,6 +13,8 @@ import java.util.List;
 
 public abstract class AbstractWheelScreen extends Screen {
     protected static final float CENTER_SAFE_RADIUS_RATIO = 0.72f;
+    protected static final float OUTER_HOVER_RADIUS_RATIO = 1.45f;
+    private static final double MIN_OUTER_HOVER_PADDING = 36.0;
 
     public record WheelStyle(
             float screenRatio,
@@ -105,6 +107,10 @@ public abstract class AbstractWheelScreen extends Screen {
         this.innerRadius = (int) (this.outerRadius * style.innerRatio());
     }
 
+    static double resolveOuterHoverRadius(int outerRadius) {
+        return Math.max(outerRadius * OUTER_HOVER_RADIUS_RATIO, outerRadius + MIN_OUTER_HOVER_PADDING);
+    }
+
     protected void updateSelectedSlot(int mouseX, int mouseY) {
         int count = getSlotCount();
         if (count <= 0) {
@@ -116,7 +122,8 @@ public abstract class AbstractWheelScreen extends Screen {
         int dy = mouseY - centerY;
         double distance = Math.sqrt(dx * dx + dy * dy);
         double minRadius = innerRadius * CENTER_SAFE_RADIUS_RATIO;
-        if (distance < minRadius || distance > outerRadius + 50.0) {
+        double maxRadius = resolveOuterHoverRadius(outerRadius);
+        if (distance < minRadius || distance > maxRadius) {
             selectedSlot = -1;
             return;
         }

@@ -148,6 +148,55 @@ class FirstPersonCameraTest {
                 FirstPersonCamera.isAimingUseAnimation(net.minecraft.world.item.ItemUseAnimation.NONE));
     }
 
+    @Test
+    void fallsBackSafelyOnNonFiniteQuaternionAndGimbalLock() {
+        Quaternionf nanQuat = new Quaternionf(Float.NaN, 0.0F, 0.0F, 1.0F);
+        assertVector(new Vec3(0.0D, 0.0D, 1.0D), FirstPersonCamera.viewVector(nanQuat));
+
+        Quaternionf infQuat = new Quaternionf(0.0F, Float.POSITIVE_INFINITY, 0.0F, 1.0F);
+        assertVector(new Vec3(0.0D, 0.0D, 1.0D), FirstPersonCamera.viewVector(infQuat));
+
+        Quaternionf lookStraightUp = new Quaternionf().rotationX((float) Math.toRadians(90.0));
+        float[] upAngles = FirstPersonCamera.extractYawPitchDegrees(lookStraightUp, 42.5F, 12.0F);
+        assertEquals(42.5F, upAngles[0], 1.0E-4F);
+        assertEquals(-90.0F, upAngles[1], 1.0E-3F);
+
+        Quaternionf lookStraightDown = new Quaternionf().rotationX((float) Math.toRadians(-90.0));
+        float[] downAngles = FirstPersonCamera.extractYawPitchDegrees(lookStraightDown, -15.0F, 0.0F);
+        assertEquals(-15.0F, downAngles[0], 1.0E-4F);
+        assertEquals(90.0F, downAngles[1], 1.0E-3F);
+    }
+
+    @Test
+    void computesRollAndFullRotationEquivalence() {
+        assertEquals(0.0F, FirstPersonCamera.rollDegrees(new Quaternionf()), 1.0E-4F);
+        assertEquals(90.0F, FirstPersonCamera.rollDegrees(
+                new Quaternionf().rotationZ((float) Math.toRadians(90.0))), 0.1F);
+        assertEquals(45.0F, FirstPersonCamera.rollDegrees(
+                new Quaternionf().rotationZ((float) Math.toRadians(-45.0))), 0.1F);
+
+        Vec3 origin = new Vec3(2.0D, 3.0D, 4.0D);
+        Vec3 offset = new Vec3(0.3D, 0.5D, -0.7D);
+        assertVector(
+                FirstPersonCamera.rotateEyeOffset(origin, 0.0F, offset),
+                FirstPersonCamera.rotateEyeOffset(origin, 360.0F, offset));
+        assertVector(
+                origin.add(-offset.x, offset.y, -offset.z),
+                FirstPersonCamera.rotateEyeOffset(origin, 180.0F, offset));
+    }
+
+    @Test
+    void cameraPoseRejectsNullPositionAndDefensivelyCopiesOrientation() {
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> new FirstPersonCamera.CameraPose(null, 0.0F, 0.0F, true));
+
+        Quaternionf source = new Quaternionf().rotationY(0.5F);
+        FirstPersonCamera.CameraPose pose = new FirstPersonCamera.CameraPose(Vec3.ZERO, 0.0F, 0.0F, true, source);
+        float expectedX = source.y;
+        source.identity();
+        assertEquals(expectedX, pose.orientation().y, 1.0E-6F);
+    }
+
     private static void assertVector(Vec3 expected, Vec3 actual) {
         assertEquals(expected.x, actual.x, 1.0E-6D);
         assertEquals(expected.y, actual.y, 1.0E-6D);
