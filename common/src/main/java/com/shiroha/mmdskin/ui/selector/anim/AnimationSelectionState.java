@@ -57,6 +57,8 @@ public final class AnimationSelectionState {
             new SlotDescriptor("place", Category.COMBAT, "mmdskin.anim.slot.place", true),
             new SlotDescriptor("swingRight", Category.COMBAT, "mmdskin.anim.slot.swingRight", false),
             new SlotDescriptor("swingLeft", Category.COMBAT, "mmdskin.anim.slot.swingLeft", true),
+            new SlotDescriptor("itemActive_minecraft.iron_sword_Right_swinging", Category.COMBAT, "mmdskin.anim.slot.ironSwordSwing", true),
+            new SlotDescriptor("itemActive_minecraft.bow_Left_using", Category.COMBAT, "mmdskin.anim.slot.bowUsing", true),
 
             new SlotDescriptor("hurt", Category.HURT, "mmdskin.anim.slot.hurt", true),
 
@@ -67,7 +69,8 @@ public final class AnimationSelectionState {
             new SlotDescriptor("onClimbableUp", Category.OTHER, "mmdskin.anim.slot.onClimbableUp", false),
             new SlotDescriptor("onClimbableDown", Category.OTHER, "mmdskin.anim.slot.onClimbableDown", false),
             new SlotDescriptor("ride", Category.OTHER, "mmdskin.anim.slot.ride", false),
-            new SlotDescriptor("onHorse", Category.OTHER, "mmdskin.anim.slot.onHorse", false)
+            new SlotDescriptor("onHorse", Category.OTHER, "mmdskin.anim.slot.onHorse", false),
+            new SlotDescriptor("Drink", Category.OTHER, "mmdskin.anim.slot.drink", true)
     );
 
     private AnimationPackMode mode;

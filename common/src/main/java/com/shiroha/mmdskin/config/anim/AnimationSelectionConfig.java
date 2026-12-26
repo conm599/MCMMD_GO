@@ -119,6 +119,9 @@ public final class AnimationSelectionConfig {
         rules.put("onHorse", AnimationSlotRule.of(AnimationSlotSource.OLD));
         rules.put("swingRight", AnimationSlotRule.of(AnimationSlotSource.OLD));
         rules.put("swingLeft", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("itemActive_minecraft.iron_sword_Right_swinging", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("itemActive_minecraft.bow_Left_using", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("Drink", AnimationSlotRule.of(AnimationSlotSource.NEW));
         return rules;
     }
 
