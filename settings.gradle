@@ -39,7 +39,7 @@ dependencyResolutionManagement {
 
 rootProject.name = 'mmdskin'
 
-// 26.3 移植版：两个平台模块（Fabric / NeoForge）。
+// 26.4 移植版：两个平台模块（Fabric / NeoForge）。
 // 原本的 common 模块不再作为独立 Gradle 模块构建，它的源码/资源目录直接挂到
 // fabric / neoforge 模块的 sourceSet 上（见各自的 build.gradle），这样既避免
 // Architectury 的 SRG/transform 链路（mcp_config:26.3 在 Mojang 侧不存在），
