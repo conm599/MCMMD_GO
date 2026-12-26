@@ -37,6 +37,19 @@ final class RagdollPhysicsParamsHelper {
         return (float) (1 + rng.nextInt(MAX_EXACT_FLOAT_SEED - 1));
     }
 
+    /** 将 {@code params[10]} 幂等重置为未乘倍率的基准重力（模型单位/s²）。 */
+    static void resetBaseGravity(float[] params, float gravityMetersPerSec2, float fallbackUnitToMeter) {
+        if (params == null || params.length <= 10) {
+            return;
+        }
+        float unitToMeter = params.length > 14 && Float.isFinite(params[14]) && params[14] > 0.0f
+                ? params[14]
+                : fallbackUnitToMeter;
+        if (Float.isFinite(unitToMeter) && unitToMeter > 0.0f) {
+            params[10] = gravityMetersPerSec2 / unitToMeter;
+        }
+    }
+
     /**
      * 使用默认区间（0.20 ~ 1.70）随机化单次死亡的布娃娃物理参数。
      */

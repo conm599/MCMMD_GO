@@ -970,11 +970,8 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
         .collect();
     let tri_count = model.indices.len() / 3;
     let base_vertices = model.vertices.as_slice();
-    let update_uvs = model.update_uvs.as_slice();
     let max_vertex = base_vertices.len();
-    let read_uv = |vi: usize| -> glam::Vec2 {
-        update_uvs.get(vi).copied().unwrap_or(base_vertices[vi].uv)
-    };
+    // 始终从静态 base_vertices 读取 UV，避免首次建缓存时被激活的 UV Morph 永久污染只读缓存
     let tri_uv_data: Vec<StaticTriUvData> = (0..tri_count)
         .map(|t| {
             let base = t * 3;
@@ -982,7 +979,11 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
             let i1 = model.indices[base + 1] as usize;
             let i2 = model.indices[base + 2] as usize;
             if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
-                compute_static_tri_uv(read_uv(i0), read_uv(i1), read_uv(i2))
+                compute_static_tri_uv(
+                    base_vertices[i0].uv,
+                    base_vertices[i1].uv,
+                    base_vertices[i2].uv,
+                )
             } else {
                 compute_static_tri_uv(glam::Vec2::ZERO, glam::Vec2::ZERO, glam::Vec2::ZERO)
             }
@@ -1673,6 +1674,9 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(0.0, 1.0, 0.0),
         ];
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
         model.update_uvs = vec![
             Vec2::new(0.0, 0.0),
             Vec2::new(1.0, 0.0),
@@ -1998,5 +2002,38 @@ mod tests {
         // indices[1..4] = [1, 2, 3] => u=(1+0+1)/3=2/3, v=(0+1+1)/3=2/3
         assert!((read_f32(&buf, 44) - 2.0 / 3.0).abs() < 1e-6);
         assert!((read_f32(&buf, 48) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn static_render_cache_should_ignore_dynamic_update_uvs_during_first_build() {
+        let mut model = model_with_vertices(3);
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        model.indices = vec![0, 1, 2];
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        // 首次建缓存时故意模拟 UV Morph 偏移已写入 update_uvs
+        model.uv_morph_active = true;
+        model.update_uvs = vec![
+            Vec2::new(0.9, 0.9),
+            Vec2::new(0.95, 0.9),
+            Vec2::new(0.9, 0.95),
+        ];
+
+        let cache = static_render_cache(&model);
+        assert!((cache.tri_uv_data[0].mid_u - 1.0 / 3.0).abs() < 1e-6);
+        assert!((cache.tri_uv_data[0].mid_v - 1.0 / 3.0).abs() < 1e-6);
+
+        // Morph 归零后切回静态缓存，必须得到原始 base_vertices UV 的 mid_uv
+        model.uv_morph_active = false;
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        let mut buf = vec![0_u8; 4 * 56];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf).unwrap(), 1);
+        assert!((read_f32(&buf, 44) - 1.0 / 3.0).abs() < 1e-6);
+        assert!((read_f32(&buf, 48) - 1.0 / 3.0).abs() < 1e-6);
     }
 }
