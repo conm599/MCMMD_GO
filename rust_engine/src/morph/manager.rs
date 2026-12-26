@@ -5,9 +5,12 @@
 
 use glam::{Vec2, Vec3, Vec4};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{MaterialMorphOffset, Morph, MorphType};
 use crate::skeleton::BoneManager;
+
+static NEXT_MORPH_MANAGER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Morph 权重阈值，低于此值视为不活跃
 const MORPH_WEIGHT_EPSILON: f32 = 0.001;
@@ -110,6 +113,7 @@ impl MaterialMorphResult {
 
 /// Morph 管理器
 pub struct MorphManager {
+    id: u64,
     morphs: Vec<Morph>,
     name_to_index: HashMap<String, usize>,
     material_morph_results: Vec<MaterialMorphResult>,
@@ -121,6 +125,7 @@ pub struct MorphManager {
 impl MorphManager {
     pub fn new() -> Self {
         Self {
+            id: NEXT_MORPH_MANAGER_ID.fetch_add(1, Ordering::Relaxed),
             morphs: Vec::new(),
             name_to_index: HashMap::new(),
             material_morph_results: Vec::new(),
@@ -128,6 +133,10 @@ impl MorphManager {
             uv_morph_deltas: Vec::new(),
             vertex_count: 0,
         }
+    }
+
+    pub fn instance_id(&self) -> u64 {
+        self.id
     }
 
     pub fn set_material_count(&mut self, count: usize) {
