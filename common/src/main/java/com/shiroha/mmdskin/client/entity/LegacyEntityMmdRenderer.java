@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
 import com.shiroha.mmdskin.client.frame.MmdEntityPose;
 import com.shiroha.mmdskin.client.frame.MmdModelMotion;
 import com.shiroha.mmdskin.client.frame.MmdRenderSnapshot;
+import com.shiroha.mmdskin.client.frame.MmdSnapshotFactory;
 import com.shiroha.mmdskin.client.frame.ModelTransform;
 import com.shiroha.mmdskin.client.model.ModelKey;
 import java.io.File;
@@ -20,7 +21,10 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.EntityType;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -85,16 +89,64 @@ public final class LegacyEntityMmdRenderer<T extends Entity>
     @Override
     public void extractRenderState(T entity, State state, float partialTick) {
         super.extractRenderState(entity, state, partialTick);
+        boolean moved = entity.getX() != entity.xo || entity.getZ() != entity.zo;
+        float walkSpeed = moved ? 0.5F : 0.0F;
+        boolean inWater = entity.isInWater();
+        boolean sprinting = entity.isSprinting();
+        boolean passenger = entity.isPassenger();
+        float bodyYaw = entity.getYRot();
+        float headYaw = 0.0F;
+        float pitch = entity.getXRot();
+        float ageInTicks = entity.tickCount + partialTick;
+        float deathTime = 0.0F;
+        int hurtTime = 0;
+        Pose entityPose = entity.isShiftKeyDown() ? Pose.CROUCHING : Pose.STANDING;
+
+        if (entity instanceof LivingEntity living) {
+            bodyYaw = Mth.rotLerp(partialTick, living.yBodyRotO, living.yBodyRot);
+            headYaw = Mth.wrapDegrees(living.yHeadRot - bodyYaw);
+            boolean dead = living.getHealth() <= 0.0F;
+            deathTime = dead ? 1.0F : 0.0F;
+            hurtTime = dead ? 0 : Math.max(0, living.hurtTime);
+            if (dead) {
+                entityPose = Pose.DYING;
+            } else if (living.isFallFlying()) {
+                entityPose = Pose.FALL_FLYING;
+            } else if (living.isSleeping()) {
+                entityPose = Pose.SLEEPING;
+            } else if (living.isSwimming()) {
+                entityPose = Pose.SWIMMING;
+            } else if (living.isShiftKeyDown()) {
+                entityPose = Pose.CROUCHING;
+            } else {
+                entityPose = Pose.STANDING;
+            }
+        }
+
+        MmdEntityPose pose = new MmdEntityPose(
+                bodyYaw,
+                headYaw,
+                pitch,
+                ageInTicks,
+                0.0F,
+                walkSpeed,
+                deathTime,
+                false,
+                inWater,
+                false,
+                entityPose);
+        MmdAnimationIntent intent = MmdSnapshotFactory.resolveEntityAnimationIntent(
+                pose, sprinting, passenger, hurtTime);
         state.snapshot = new MmdRenderSnapshot(
                 entity.getUUID(),
                 new ModelKey(modelName, entity.getStringUUID(), ModelKey.Usage.ENTITY),
-                MmdEntityPose.standing(),
-                MmdAnimationIntent.none(),
+                pose,
+                intent,
                 new MmdModelMotion(
                         (float) state.x,
                         (float) state.y,
                         (float) state.z,
-                        0.0F,
+                        (float) Math.toRadians(bodyYaw),
                         true),
                 ModelTransform.identity(),
                 state.isInvisible ? MmdRenderSnapshot.Visibility.HIDDEN : MmdRenderSnapshot.Visibility.OPAQUE,

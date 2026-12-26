@@ -7,6 +7,8 @@ import net.neoforged.fml.loading.FMLPaths;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
@@ -15,12 +17,41 @@ import java.nio.file.Path;
  */
 public final class MmdSkinConfig extends AbstractMmdSkinConfig {
     private static final Logger logger = LogManager.getLogger();
+    private static final String CONFIG_DIR_NAME = "mmdskin";
+    private static final String LEGACY_CONFIG_DIR_NAME = "MmdSkin";
     private static MmdSkinConfig instance;
     private static Path configPath;
 
     private MmdSkinConfig() {
-        super(ConfigData.load(FMLPaths.CONFIGDIR.get().resolve("MmdSkin")));
-        configPath = FMLPaths.CONFIGDIR.get().resolve("MmdSkin");
+        this(resolveConfigPath(FMLPaths.CONFIGDIR.get()));
+    }
+
+    private MmdSkinConfig(Path resolvedPath) {
+        super(ConfigData.load(resolvedPath));
+        configPath = resolvedPath;
+    }
+
+    private static Path resolveConfigPath(Path configRoot) {
+        Path newDir = configRoot.resolve(CONFIG_DIR_NAME);
+        Path legacyDir = configRoot.resolve(LEGACY_CONFIG_DIR_NAME);
+        if (!Files.isDirectory(legacyDir)) {
+            return newDir;
+        }
+        try {
+            if (Files.exists(newDir)) {
+                if (Files.isSameFile(legacyDir, newDir)) {
+                    // 大小写不敏感文件系统（如 Windows）：两者指向同一目录，直接使用小写路径
+                    return newDir;
+                }
+                return newDir;
+            }
+            Files.move(legacyDir, newDir);
+            logger.info("[MmdSkinConfig] 已将旧配置目录 {} 迁移至 {}", legacyDir, newDir);
+            return newDir;
+        } catch (IOException e) {
+            logger.warn("[MmdSkinConfig] 迁移旧配置目录 {} 至 {} 失败，将兼容读取旧目录", legacyDir, newDir, e);
+            return legacyDir;
+        }
     }
 
     public static void init() {

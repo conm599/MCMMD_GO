@@ -1,7 +1,6 @@
 /* 文件职责：注册 Fabric 客户端生命周期、HUD 与按键运行时钩子。 */
 package com.shiroha.mmdskin.fabric.register;
 
-import com.shiroha.mmdskin.bonesync.BoneSyncManager;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.client.gpu.MmdRenderPipelines;
@@ -154,7 +153,6 @@ final class FabricClientRuntimeHooks {
 
         MmdClientRenderRuntime.current().tick();
         StageAnimSyncHelper.tickPending();
-        BoneSyncManager.tickLocal();
         PlayerViewpointSyncService.tickClient(
                 minecraft,
                 () -> ClientPlayNetworking.canSend(MmdSkinPayload.TYPE),
@@ -176,7 +174,7 @@ final class FabricClientRuntimeHooks {
 
         // 26.3 把当前界面挪到了 Minecraft.gui 上（Minecraft.screen 字段已删除）。
         if (minecraft.gui.screen() == null || minecraft.gui.screen() instanceof ConfigWheelScreen) {
-            boolean keyDown = keyConfigWheel.isDown();
+            boolean keyDown = !keyConfigWheel.isUnbound() && keyConfigWheel.isDown();
             if (keyDown && !configWheelKeyWasDown) {
                 minecraft.gui.setScreen(new ConfigWheelScreen(keyConfigWheel));
             }
@@ -187,6 +185,9 @@ final class FabricClientRuntimeHooks {
 
         if (minecraft.gui.screen() == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {
+                if (keyQuickModels[i].isUnbound()) {
+                    continue;
+                }
                 while (keyQuickModels[i].consumeClick()) {
                     QuickModelSwitcher.switchToSlot(i);
                 }
@@ -218,7 +219,6 @@ final class FabricClientRuntimeHooks {
         PlayerViewpointSyncService.onDisconnect();
         PlayerModelSyncManager.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();
-        BoneSyncManager.onDisconnect();
         StageSessionService.getInstance().onDisconnect();
     }
 }

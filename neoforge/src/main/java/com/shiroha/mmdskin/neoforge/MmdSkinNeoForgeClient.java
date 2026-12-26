@@ -6,16 +6,19 @@ import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.MmdSkinClient;
 import com.shiroha.mmdskin.client.gpu.MmdRenderPipelines;
 import com.shiroha.mmdskin.neoforge.config.MmdSkinConfig;
+import com.shiroha.mmdskin.neoforge.config.ModConfigScreen;
 import com.shiroha.mmdskin.neoforge.register.MmdSkinRegisterClient;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.AddClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
 /**
  * NeoForge 客户端入口。
@@ -82,5 +85,8 @@ public final class MmdSkinNeoForgeClient {
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MmdSkinRegisterClient.Register();
+        ModList.get().getModContainerById(MmdSkin.MOD_ID).ifPresent(container ->
+                container.registerExtensionPoint(IConfigScreenFactory.class,
+                        (modContainer, parent) -> ModConfigScreen.create(parent)));
     }
 }

@@ -9,6 +9,19 @@ final class RagdollPhysicsParamsHelper {
     private static final int MAX_EXACT_FLOAT_SEED = 0x0080_0000;
     static final float DEFAULT_RANDOM_PHYSICS_MIN = 0.20f;
     static final float DEFAULT_RANDOM_PHYSICS_MAX = 1.70f;
+    static final float DEFAULT_FRICTION = 0.70f;
+    static final float DEFAULT_RESTITUTION = 0.04f;
+    static final float DEFAULT_LINEAR_DAMPING = 0.22f;
+    static final float DEFAULT_ANGULAR_DAMPING = 0.55f;
+    static final float DEFAULT_GRAVITY_MULTIPLIER = 1.00f;
+    static final float MIN_FRICTION = 0.0f;
+    static final float MAX_FRICTION = 2.0f;
+    static final float MIN_RESTITUTION = 0.0f;
+    static final float MAX_RESTITUTION = 1.0f;
+    static final float MIN_DAMPING = 0.0f;
+    static final float MAX_DAMPING = 0.99f;
+    static final float MIN_GRAVITY_MULTIPLIER = 0.0f;
+    static final float MAX_GRAVITY_MULTIPLIER = 3.0f;
     private static final float MIN_ALLOWED_RANDOM_VALUE = 0.0f;
     private static final float MAX_ALLOWED_RANDOM_VALUE = 5.0f;
     private static final float MIN_EFFECTIVE_JOINT_STRENGTH = 0.05f;
@@ -67,6 +80,84 @@ final class RagdollPhysicsParamsHelper {
         }
         float drawn = (safeMax - safeMin) <= 1e-6f ? safeMin : randomRange(rng, safeMin, safeMax);
         params[11] = Math.max(MIN_EFFECTIVE_JOINT_STRENGTH, drawn);
+    }
+
+    /**
+     * 将玩家配置的 5 个布娃娃底层物理参数（摩擦/弹性/线性阻尼/角阻尼/重力倍率）
+     * 安全钳制后直接写入 {@code params[6..10]}。
+     */
+    static void applyPhysicsBaseParams(
+            float[] params,
+            float friction,
+            float restitution,
+            float linearDamping,
+            float angularDamping,
+            float gravityMultiplier) {
+        if (params == null || params.length < 11) {
+            return;
+        }
+        params[6] = clampFinite(friction, MIN_FRICTION, MAX_FRICTION, DEFAULT_FRICTION);
+        params[7] = clampFinite(restitution, MIN_RESTITUTION, MAX_RESTITUTION, DEFAULT_RESTITUTION);
+        params[8] = clampFinite(linearDamping, MIN_DAMPING, MAX_DAMPING, DEFAULT_LINEAR_DAMPING);
+        params[9] = clampFinite(angularDamping, MIN_DAMPING, MAX_DAMPING, DEFAULT_ANGULAR_DAMPING);
+        if (Float.isFinite(params[10]) && params[10] != 0.0f) {
+            float safeGravityMult = clampFinite(
+                    gravityMultiplier, MIN_GRAVITY_MULTIPLIER, MAX_GRAVITY_MULTIPLIER, DEFAULT_GRAVITY_MULTIPLIER);
+            params[10] *= safeGravityMult;
+        }
+    }
+
+    /**
+     * 在玩家指定关节强度区间与 5 个底层物理基准值的基础上，围绕基准值施加小幅自然随机扰动。
+     * 当 5 个基准值保持默认值时，随机范围与默认行为完全一致。
+     */
+    static void applyRandomPhysicsParams(
+            float[] params,
+            Random rng,
+            float minStrength,
+            float maxStrength,
+            float baseFriction,
+            float baseRestitution,
+            float baseLinearDamping,
+            float baseAngularDamping,
+            float baseGravityMultiplier) {
+        if (params == null || params.length < 12 || rng == null) {
+            return;
+        }
+        float safeFriction = clampFinite(baseFriction, MIN_FRICTION, MAX_FRICTION, DEFAULT_FRICTION);
+        float safeRestitution = clampFinite(baseRestitution, MIN_RESTITUTION, MAX_RESTITUTION, DEFAULT_RESTITUTION);
+        float safeLinear = clampFinite(baseLinearDamping, MIN_DAMPING, MAX_DAMPING, DEFAULT_LINEAR_DAMPING);
+        float safeAngular = clampFinite(baseAngularDamping, MIN_DAMPING, MAX_DAMPING, DEFAULT_ANGULAR_DAMPING);
+        float safeGravityMult = clampFinite(
+                baseGravityMultiplier, MIN_GRAVITY_MULTIPLIER, MAX_GRAVITY_MULTIPLIER, DEFAULT_GRAVITY_MULTIPLIER);
+
+        params[6] = clampFinite(safeFriction + randomRange(rng, -0.20f, 0.20f), MIN_FRICTION, MAX_FRICTION, DEFAULT_FRICTION);
+        params[7] = clampFinite(safeRestitution + randomRange(rng, -0.03f, 0.06f), MIN_RESTITUTION, MAX_RESTITUTION, DEFAULT_RESTITUTION);
+        params[8] = clampFinite(safeLinear + randomRange(rng, -0.10f, 0.12f), MIN_DAMPING, MAX_DAMPING, DEFAULT_LINEAR_DAMPING);
+        params[9] = clampFinite(safeAngular + randomRange(rng, -0.17f, 0.17f), MIN_DAMPING, MAX_DAMPING, DEFAULT_ANGULAR_DAMPING);
+        if (Float.isFinite(params[10]) && params[10] != 0.0f) {
+            params[10] *= safeGravityMult * randomRange(rng, 0.90f, 1.12f);
+        }
+        float safeMin = Float.isFinite(minStrength)
+                ? Math.max(MIN_ALLOWED_RANDOM_VALUE, Math.min(MAX_ALLOWED_RANDOM_VALUE, minStrength))
+                : DEFAULT_RANDOM_PHYSICS_MIN;
+        float safeMax = Float.isFinite(maxStrength)
+                ? Math.max(MIN_ALLOWED_RANDOM_VALUE, Math.min(MAX_ALLOWED_RANDOM_VALUE, maxStrength))
+                : DEFAULT_RANDOM_PHYSICS_MAX;
+        if (safeMin > safeMax) {
+            float tmp = safeMin;
+            safeMin = safeMax;
+            safeMax = tmp;
+        }
+        float drawn = (safeMax - safeMin) <= 1e-6f ? safeMin : randomRange(rng, safeMin, safeMax);
+        params[11] = Math.max(MIN_EFFECTIVE_JOINT_STRENGTH, drawn);
+    }
+
+    private static float clampFinite(float value, float min, float max, float fallback) {
+        if (!Float.isFinite(value)) {
+            return fallback;
+        }
+        return Math.max(min, Math.min(max, value));
     }
 
     /**

@@ -5,9 +5,15 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 public final class IrisCompatibility {
     private static final Logger LOGGER = LogManager.getLogger();
+    private static final AtomicBoolean warnedApiDetect = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedShadowDetect = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedShaderActiveInvoke = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedShadowInvoke = new AtomicBoolean(false);
     private static volatile Detection detection;
 
     private IrisCompatibility() {
@@ -18,12 +24,22 @@ public final class IrisCompatibility {
         if (current.apiInstance() == null || current.shaderPackMethod() == null) {
             return false;
         }
-        return invokeBoolean(current.shaderPackMethod(), current.apiInstance());
+        return invokeBoolean(
+                current.shaderPackMethod(),
+                current.apiInstance(),
+                warnedShaderActiveInvoke,
+                exception -> LOGGER.warn("[IrisCompatibility] 调用 Iris API isShaderPackInUse 失败", exception)
+        );
     }
 
     public static boolean isShadowPass() {
         Method shadowMethod = detection().shadowMethod();
-        return shadowMethod != null && invokeBoolean(shadowMethod, null);
+        return shadowMethod != null && invokeBoolean(
+                shadowMethod,
+                null,
+                warnedShadowInvoke,
+                exception -> LOGGER.warn("[IrisCompatibility] 调用 Iris ShadowRenderingState 失败", exception)
+        );
     }
 
     private static Detection detection() {
@@ -49,7 +65,8 @@ public final class IrisCompatibility {
         } catch (ClassNotFoundException ignored) {
             return new Detection(null, null, null);
         } catch (ReflectiveOperationException exception) {
-            LOGGER.warn("Iris API 探测失败，将使用原版回退", exception);
+            warnOnce(warnedApiDetect, () ->
+                    LOGGER.warn("[IrisCompatibility] Iris API 探测失败，将使用原版回退", exception));
         }
 
         Method shadow = null;
@@ -59,17 +76,33 @@ public final class IrisCompatibility {
             try {
                 shadow = Class.forName(className).getMethod("areShadowsCurrentlyBeingRendered");
                 break;
-            } catch (ReflectiveOperationException ignored) {
+            } catch (ClassNotFoundException ignored) {
+                // 未安装 Iris 或该版本阴影类包名不同，继续尝试下一个候选名
+            } catch (ReflectiveOperationException exception) {
+                warnOnce(warnedShadowDetect, () ->
+                        LOGGER.warn("[IrisCompatibility] 探测 {} 阴影状态方法失败", className, exception));
             }
         }
         return new Detection(api, shaderPack, shadow);
     }
 
-    private static boolean invokeBoolean(Method method, Object receiver) {
+    static boolean invokeBoolean(Method method, Object receiver, AtomicBoolean warnedFlag,
+                                 Consumer<ReflectiveOperationException> onError) {
         try {
             return Boolean.TRUE.equals(method.invoke(receiver));
         } catch (ReflectiveOperationException exception) {
+            warnOnce(warnedFlag, () -> {
+                if (onError != null) {
+                    onError.accept(exception);
+                }
+            });
             return false;
+        }
+    }
+
+    static void warnOnce(AtomicBoolean warnedFlag, Runnable warnAction) {
+        if (warnedFlag != null && warnAction != null && warnedFlag.compareAndSet(false, true)) {
+            warnAction.run();
         }
     }
 

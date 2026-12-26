@@ -1,14 +1,14 @@
 //! 负责多层动画的播放、混合与过渡。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use glam::{Quat, Vec3};
 
 use crate::morph::MorphManager;
 use crate::skeleton::BoneManager;
 
-use super::VmdAnimation;
+use super::{VmdAnimation, VmdTrackBinding};
 
 /// 单个骨骼的姿态数据
 #[derive(Clone, Debug)]
@@ -102,10 +102,21 @@ impl Default for AnimationLayerConfig {
     }
 }
 
+#[derive(Clone, Debug)]
+struct CachedTrackBinding {
+    bone_mgr_addr: usize,
+    morph_mgr_addr: usize,
+    bone_count: usize,
+    morph_count: usize,
+    ik_solver_count: usize,
+    binding: Arc<VmdTrackBinding>,
+}
+
 pub struct AnimationLayer {
     pub id: usize,
     pub name: String,
     animation: Option<Arc<VmdAnimation>>,
+    cached_binding: Mutex<Option<CachedTrackBinding>>,
     current_frame: f32,
     state: AnimationLayerState,
     config: AnimationLayerConfig,
@@ -128,6 +139,7 @@ impl AnimationLayer {
             id,
             name: name.into(),
             animation: None,
+            cached_binding: Mutex::new(None),
             current_frame: 0.0,
             state: AnimationLayerState::Stopped,
             config: AnimationLayerConfig::default(),
@@ -145,6 +157,7 @@ impl AnimationLayer {
     /// 设置动画（无过渡，直接替换）
     pub fn set_animation(&mut self, animation: Option<Arc<VmdAnimation>>) {
         self.animation = animation;
+        *self.cached_binding.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.current_frame = 0.0;
         self.state = AnimationLayerState::Stopped;
         self.effective_weight = 0.0;
@@ -166,6 +179,7 @@ impl AnimationLayer {
 
         // 设置新动画
         self.animation = animation;
+        *self.cached_binding.lock().unwrap_or_else(|p| p.into_inner()) = None;
         self.current_frame = 0.0;
 
         if transition_time > 0.0 && !snapshot.is_empty() {
@@ -359,6 +373,44 @@ impl AnimationLayer {
         }
     }
 
+    fn get_or_compile_binding(
+        &self,
+        animation: &VmdAnimation,
+        bone_manager: &BoneManager,
+        morph_manager: &MorphManager,
+    ) -> Arc<VmdTrackBinding> {
+        let key = (
+            bone_manager as *const BoneManager as usize,
+            morph_manager as *const MorphManager as usize,
+            bone_manager.bone_count(),
+            morph_manager.morph_count(),
+            bone_manager.ik_solver_count(),
+        );
+        let mut guard = self.cached_binding.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(ref cached) = *guard {
+            if (
+                cached.bone_mgr_addr,
+                cached.morph_mgr_addr,
+                cached.bone_count,
+                cached.morph_count,
+                cached.ik_solver_count,
+            ) == key
+            {
+                return Arc::clone(&cached.binding);
+            }
+        }
+        let binding = Arc::new(animation.compile_binding(bone_manager, morph_manager));
+        *guard = Some(CachedTrackBinding {
+            bone_mgr_addr: key.0,
+            morph_mgr_addr: key.1,
+            bone_count: key.2,
+            morph_count: key.3,
+            ik_solver_count: key.4,
+            binding: Arc::clone(&binding),
+        });
+        binding
+    }
+
     /// 评估动画并应用到骨骼管理器
     pub fn evaluate(&self, bone_manager: &mut BoneManager, morph_manager: &mut MorphManager) {
         if !self.enabled {
@@ -400,9 +452,11 @@ impl AnimationLayer {
             self.evaluate_transition(bone_manager, morph_manager);
         } else if let Some(ref animation) = self.animation {
             if self.effective_weight > 0.001 {
-                animation.evaluate_with_weight(
+                let binding = self.get_or_compile_binding(animation, bone_manager, morph_manager);
+                animation.evaluate_with_binding(
                     self.current_frame,
                     self.effective_weight,
+                    &binding,
                     bone_manager,
                     morph_manager,
                 );
@@ -431,9 +485,11 @@ impl AnimationLayer {
 
         // 先应用新动画（权重 = 1.0，获取完整的新动画姿态）
         if let Some(ref animation) = self.animation {
-            animation.evaluate_with_weight(
+            let binding = self.get_or_compile_binding(animation, bone_manager, morph_manager);
+            animation.evaluate_with_binding(
                 self.current_frame,
                 self.effective_weight,
+                &binding,
                 bone_manager,
                 morph_manager,
             );

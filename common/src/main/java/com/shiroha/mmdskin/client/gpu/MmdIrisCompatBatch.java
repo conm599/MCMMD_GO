@@ -27,9 +27,11 @@ import org.joml.Matrix4f;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class MmdIrisCompatBatch implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
+    private static final AtomicBoolean WARNED_IRIS_STRIDE = new AtomicBoolean(false);
     static final int IRIS_ENTITY_VERTEX_BYTES = 56;
     private static final int CPU_VERTEX_BYTES = NativeRenderDataPort.INTERLEAVED_VERTEX_STRIDE; // 28
 
@@ -80,7 +82,12 @@ final class MmdIrisCompatBatch implements AutoCloseable {
                     return size;
                 }
             }
-        } catch (ReflectiveOperationException ignored) {
+        } catch (ClassNotFoundException ignored) {
+            // 未安装 Iris，静默回退默认步长，避免打印误导性堆栈告警
+        } catch (ReflectiveOperationException e) {
+            if (WARNED_IRIS_STRIDE.compareAndSet(false, true)) {
+                LOGGER.warn("读取 IrisVertexFormats.ENTITY 顶点步长失败，回退默认值 {} 字节", IRIS_ENTITY_VERTEX_BYTES, e);
+            }
         }
         return IRIS_ENTITY_VERTEX_BYTES;
     }
@@ -450,7 +457,8 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     void submit(RenderPass pass, PipelineVariant variant, boolean transparent,
                 int drawIndex, int startQuad, int quadCount,
-                GpuTextureView albedoView, GpuSampler sampler) {
+                GpuTextureView albedoView, GpuSampler sampler,
+                MmdGpuDrawDevice.SubmitState state) {
         if (quadCount <= 0 || !hasGeometry()) {
             return;
         }
@@ -471,9 +479,15 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             }
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
-        GpuTextureView overlayView = mc.gameRenderer.overlayTexture().getTextureView();
-        GpuTextureView lightmapView = mc.gameRenderer.lightmap();
+        GpuTextureView overlayView = state.cachedOverlayView;
+        GpuTextureView lightmapView = state.cachedLightmapView;
+        if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
+            Minecraft mc = Minecraft.getInstance();
+            overlayView = mc.gameRenderer.overlayTexture().getTextureView();
+            lightmapView = mc.gameRenderer.lightmap();
+            state.cachedOverlayView = overlayView;
+            state.cachedLightmapView = lightmapView;
+        }
         if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
             return;
         }
@@ -482,15 +496,39 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         int indexCount = quadCount * 6;
         GpuBuffer indexBuf = quadIndices.getBuffer(Math.max((startQuad + quadCount) * 6, 6));
 
-        pass.setPipeline(compiled);
-        pass.setUniform("DynamicTransforms", transform);
-        if (albedoView != null && !albedoView.isClosed()) {
-            pass.setUniform("Sampler0", albedoView, sampler);
+        if (state.lastPipeline != compiled) {
+            pass.setPipeline(compiled);
+            state.lastPipeline = compiled;
+            state.lastTransform = null;
+            state.lastSampler0 = null;
+            state.lastOverlay = null;
+            state.lastLightmap = null;
         }
-        pass.setUniform("Sampler1", overlayView, sampler);
-        pass.setUniform("Sampler2", lightmapView, sampler);
-        pass.setVertexBuffer(0, vertexBuffer.slice());
-        pass.setIndexBuffer(indexBuf, quadIndices.type());
+        if (state.lastTransform != transform) {
+            pass.setUniform("DynamicTransforms", transform);
+            state.lastTransform = transform;
+        }
+        if (albedoView != null && !albedoView.isClosed() && state.lastSampler0 != albedoView) {
+            pass.setUniform("Sampler0", albedoView, sampler);
+            state.lastSampler0 = albedoView;
+        }
+        if (state.lastOverlay != overlayView) {
+            pass.setUniform("Sampler1", overlayView, sampler);
+            state.lastOverlay = overlayView;
+        }
+        if (state.lastLightmap != lightmapView) {
+            pass.setUniform("Sampler2", lightmapView, sampler);
+            state.lastLightmap = lightmapView;
+        }
+        if (state.lastVertexBuffer != vertexBuffer) {
+            pass.setVertexBuffer(0, vertexBuffer.slice());
+            state.lastVertexBuffer = vertexBuffer;
+        }
+        if (state.lastIndexBuffer != indexBuf || state.lastIndexType != quadIndices.type()) {
+            pass.setIndexBuffer(indexBuf, quadIndices.type());
+            state.lastIndexBuffer = indexBuf;
+            state.lastIndexType = quadIndices.type();
+        }
         pass.drawIndexed(indexCount, 1, startQuad * 6, 0, 0);
     }
 

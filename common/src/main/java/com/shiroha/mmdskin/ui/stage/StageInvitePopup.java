@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.ui.stage;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.shiroha.mmdskin.stage.client.playback.StageGuestFeedback;
 import com.shiroha.mmdskin.stage.client.viewmodel.StageLobbyViewModel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -47,8 +48,20 @@ public class StageInvitePopup extends Screen {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
 
+        String entityName = null;
         var host = mc.level.getPlayerByUUID(hostUUID);
-        String name = host != null ? host.getName().getString() : hostUUID.toString().substring(0, 8);
+        if (host != null) {
+            entityName = host.getName().getString();
+        }
+        String playerInfoName = null;
+        if (entityName == null && mc.getConnection() != null) {
+            var playerInfo = mc.getConnection().getPlayerInfo(hostUUID);
+            if (playerInfo != null && playerInfo.getProfile() != null) {
+                playerInfoName = playerInfo.getProfile().name();
+            }
+        }
+        String name = StageGuestFeedback.resolveHostDisplayName(
+                hostUUID, entityName, playerInfoName, StageGuestFeedback.mcResolver());
 
         Runnable openPopup = () -> mc.gui.setScreen(new StageInvitePopup(name));
         if (mc.isSameThread()) {
