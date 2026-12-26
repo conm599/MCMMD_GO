@@ -102,6 +102,7 @@ public final class MmdSettingsScreen extends Screen {
     private SettingItem editingItem = null;
     private String editingBuffer = "";
     private boolean keepEditAfterClick = false;
+    private boolean ignoreNextSlashChar = false;
 
     private EditBox searchBox;
     private String lastQuery = "";
@@ -1362,6 +1363,12 @@ public final class MmdSettingsScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
+        if (ignoreNextSlashChar) {
+            ignoreNextSlashChar = false;
+            if (event.codepoint() == '/') {
+                return true;
+            }
+        }
         if (editingItem != null) {
             int cp = event.codepoint();
             if (cp >= '0' && cp <= '9') {
@@ -1415,6 +1422,7 @@ public final class MmdSettingsScreen extends Screen {
         }
         if (advancedMode && event.key() == InputConstants.KEY_SLASH
                 && (searchBox == null || !searchBox.isFocused())) {
+            ignoreNextSlashChar = true;
             setFocused(searchBox);
             return true;
         }
