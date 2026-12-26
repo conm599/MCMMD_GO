@@ -79,17 +79,18 @@ void main() {
     if (isAnime) {
         // 2 阶干净赛璐珞：压实暗部冷暖色相偏移 + 乘法染色交界过渡 + 随 sunStrength 收轻夜间/室内对比
         float shadowBand = isFace
-            ? smoothstep(0.38, 0.62, halfLambert)
+            ? smoothstep(0.43, 0.57, halfLambert)
             : smoothstep(0.47, 0.53, halfLambert);
         float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
         vec3 satAlbedo = clamp(mix(vec3(luma), albedo, 1.16), 0.0, 1.0);
         float warmth = clamp((albedo.r - albedo.b) * 2.0 + 0.5, 0.0, 1.0);
-        vec3 warmShift = vec3(0.76, 0.62, 0.68);
-        vec3 coolShift = vec3(0.62, 0.66, 0.82);
+        vec3 warmShift = vec3(0.82, 0.70, 0.66);
+        vec3 coolShift = vec3(0.68, 0.72, 0.84);
         vec3 shadowTint = mix(coolShift, warmShift, warmth)
             * mix(vec3(1.0), MmdToonShadowColor, 0.25);
+        // 脸部与身体共用同一套暗部色相，只轻轻提亮 14%，避免背光时出现“白脸贴在暗身体上”的断层
         vec3 shadowFloor = isFace
-            ? max(mix(vec3(1.0), shadowTint, 0.35), vec3(0.80))
+            ? mix(shadowTint, vec3(1.0), 0.14)
             : shadowTint;
         // 晒不到太阳（室内/矿洞/深夜）时 sunStrength 归 0，彻底消除太阳方向分界线
         vec3 effectiveShadow = mix(vec3(1.0), shadowFloor, sunStrength);
@@ -100,7 +101,7 @@ void main() {
         float tDelta = (halfLambert - 0.50) / 0.065;
         float terminator = exp(-tDelta * tDelta);
         shaded *= mix(vec3(1.0), vec3(1.0, 0.84, 0.78),
-            terminator * (isFace ? 0.22 : 0.35) * sunStrength);
+            terminator * (isFace ? 0.26 : 0.35) * sunStrength);
 
         // 边缘光直接按滑块强度走（归 0 可关），并随白天露天程度衰减
         float rimMask = smoothstep(0.35, 0.75, halfLambert);
