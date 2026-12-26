@@ -88,14 +88,11 @@ public final class IrisCompatibility {
                         LOGGER.warn("[IrisCompatibility] 探测 {} 阴影状态方法失败", className, exception));
             }
         }
-        boolean undoReverseZThree = false;
-        try {
-            Class.forName("net.irisshaders.iris.mixin.UndoReverseZThree", false,
-                    IrisCompatibility.class.getClassLoader());
-            undoReverseZThree = true;
-        } catch (ClassNotFoundException ignored) {
-            // 新版 Iris 已移除 UndoReverseZThree（保持 reversed-Z），无需切换标准 Z 管线
-        }
+        // 不能用 Class.forName 加载 net.irisshaders.iris.mixin.*（会触发 Mixin IllegalClassLoadError），
+        // 改为只探测类文件资源是否存在。
+        ClassLoader loader = IrisCompatibility.class.getClassLoader();
+        boolean undoReverseZThree = loader != null
+                && loader.getResource("net/irisshaders/iris/mixin/UndoReverseZThree.class") != null;
         return new Detection(api, shaderPack, shadow, undoReverseZThree);
     }
 
