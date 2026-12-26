@@ -178,20 +178,35 @@ struct BW_World {
 };
 
 BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
-    BW_TRY
-    BW_World* w = new BW_World();
-    w->config     = new btDefaultCollisionConfiguration();
-    w->dispatcher = new btCollisionDispatcher(w->config);
-    w->broadphase = new btDbvtBroadphase();
-    w->solver     = new btSequentialImpulseConstraintSolver();
-    w->world      = new btDiscreteDynamicsWorld(
-        w->dispatcher, w->broadphase, w->solver, w->config);
-    w->world->setGravity(btVector3(gravity_x, gravity_y, gravity_z));
-    w->collisionFilter = new MMDCollisionFilter();
-    w->world->getPairCache()->setOverlapFilterCallback(w->collisionFilter);
-    g_alloc_worlds.fetch_add(1, std::memory_order_relaxed);
-    return w;
-    BW_CATCH_NULL
+    BW_World* w = nullptr;
+    try {
+        w = new BW_World();
+        w->config     = new btDefaultCollisionConfiguration();
+        w->dispatcher = new btCollisionDispatcher(w->config);
+        w->broadphase = new btDbvtBroadphase();
+        w->solver     = new btSequentialImpulseConstraintSolver();
+        w->world      = new btDiscreteDynamicsWorld(
+            w->dispatcher, w->broadphase, w->solver, w->config);
+        w->world->setGravity(btVector3(gravity_x, gravity_y, gravity_z));
+        w->collisionFilter = new MMDCollisionFilter();
+        w->world->getPairCache()->setOverlapFilterCallback(w->collisionFilter);
+        g_alloc_worlds.fetch_add(1, std::memory_order_relaxed);
+        return w;
+    } catch (...) {
+        if (w) {
+            if (w->world && w->world->getPairCache()) {
+                w->world->getPairCache()->setOverlapFilterCallback(nullptr);
+            }
+            delete w->collisionFilter;
+            delete w->world;
+            delete w->solver;
+            delete w->broadphase;
+            delete w->dispatcher;
+            delete w->config;
+            delete w;
+        }
+        return nullptr;
+    }
 }
 
 void bw_world_destroy(BW_World* w) {
@@ -371,17 +386,27 @@ BW_RigidBody* bw_rigid_body_create(const BW_RigidBodyInfo* info) {
         shape->calculateLocalInertia(mass, localInertia);
     }
     
-    btDefaultMotionState* motionState = new btDefaultMotionState(startTransform);
-    g_alloc_motion_states.fetch_add(1, std::memory_order_relaxed);
-    
-    btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, motionState, shape, localInertia);
-    rbInfo.m_linearDamping = info->linear_damping;
-    rbInfo.m_angularDamping = info->angular_damping;
-    rbInfo.m_friction = info->friction;
-    rbInfo.m_restitution = info->restitution;
-    rbInfo.m_additionalDamping = info->additional_damping;
-    
-    btRigidBody* body = new btRigidBody(rbInfo);
+    btDefaultMotionState* motionState = nullptr;
+    btRigidBody* body = nullptr;
+    try {
+        motionState = new btDefaultMotionState(startTransform);
+        g_alloc_motion_states.fetch_add(1, std::memory_order_relaxed);
+
+        btRigidBody::btRigidBodyConstructionInfo rbInfo(mass, motionState, shape, localInertia);
+        rbInfo.m_linearDamping = info->linear_damping;
+        rbInfo.m_angularDamping = info->angular_damping;
+        rbInfo.m_friction = info->friction;
+        rbInfo.m_restitution = info->restitution;
+        rbInfo.m_additionalDamping = info->additional_damping;
+
+        body = new btRigidBody(rbInfo);
+    } catch (...) {
+        if (motionState) {
+            delete motionState;
+            g_alloc_motion_states.fetch_sub(1, std::memory_order_relaxed);
+        }
+        return nullptr;
+    }
     
     if (info->is_kinematic) {
         body->setCollisionFlags(

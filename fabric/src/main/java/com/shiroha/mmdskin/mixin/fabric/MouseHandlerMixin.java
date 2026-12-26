@@ -97,13 +97,17 @@ public abstract class MouseHandlerMixin {
         }
 
         MMDCameraController controller = MMDCameraController.getInstance();
-        if (!controller.shouldBlockInput()) return;
+        if (!controller.shouldBlockInput() || minecraft.gui.screen() != null) return;
 
-        // 舞台播放期间按右键切换鼠标捕获
+        // 舞台播放期间按右键切换鼠标捕获；已释放鼠标时允许正常点击界面
         if (action == 1 && button.button() == InputConstants.MOUSE_BUTTON_RIGHT && controller.isPlaying()) {
             controller.toggleMouseGrab();
+            ci.cancel();
+            return;
         }
-        ci.cancel();
+        if (!controller.isMouseReleased()) {
+            ci.cancel();
+        }
     }
 
     /**
