@@ -1846,6 +1846,9 @@ impl MmdModel {
 
     /// 设置头部角度
     pub fn set_head_angle(&mut self, x: f32, y: f32, z: f32) {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return;
+        }
         self.head_angle_x = x;
         self.head_angle_y = y;
         self.head_angle_z = z;
@@ -1903,6 +1906,9 @@ impl MmdModel {
 
     /// 设置眼球追踪角度（会自动限制在最大角度内）
     pub fn set_eye_angle(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
         // 限制在最大角度范围内
         self.eye_angle_x = x.clamp(-self.eye_max_angle, self.eye_max_angle);
         self.eye_angle_y = y.clamp(-self.eye_max_angle, self.eye_max_angle);
@@ -1910,6 +1916,9 @@ impl MmdModel {
 
     /// 设置眼球最大转动角度（弧度）
     pub fn set_eye_max_angle(&mut self, max_angle: f32) {
+        if !max_angle.is_finite() {
+            return;
+        }
         self.eye_max_angle = max_angle.clamp(0.1, 1.0); // 约 5.7° - 57°
     }
 
@@ -2673,6 +2682,7 @@ impl MmdModel {
                 self.bone_manager
                     .set_ragdoll_bone_indices(ragdoll.ragdoll_bone_indices());
                 self.ragdoll = Some(ragdoll);
+                self.ragdoll_frozen = false;
                 true
             }
             None => false,
@@ -2684,6 +2694,7 @@ impl MmdModel {
         if self.ragdoll.take().is_some() {
             self.bone_manager.clear_ragdoll_bone_indices();
         }
+        self.ragdoll_frozen = false;
     }
 
     /// 布娃娃是否激活

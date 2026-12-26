@@ -22,5 +22,10 @@ public final class NetworkOpCode {
                 || opCode == STAGE_MULTI || opCode == VIEWPOINT_SYNC;
     }
 
+    public static boolean isRelayBroadcastAllowed(int opCode) {
+        return opCode == CUSTOM_ANIM || opCode == RESET_PHYSICS
+                || opCode == MODEL_SELECT || opCode == MORPH_SYNC;
+    }
+
     private NetworkOpCode() {}
 }

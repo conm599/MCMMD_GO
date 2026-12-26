@@ -409,6 +409,9 @@ pub fn copy_iris_quads_batch(
             return Err(BridgeError::InvalidData("iris batch index range out of bounds".to_owned()));
         }
         let (r_u8, g_u8, b_u8) = unpack_mat_color_rgb(packed_mat_color);
+        if !alpha.is_finite() {
+            return Err(BridgeError::InvalidData("iris batch alpha is not finite".to_owned()));
+        }
         let a_u8 = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         total_tris = total_tris
             .checked_add(tri_count)
@@ -713,7 +716,8 @@ pub fn copy_iris_quads(
                 let e1 = read_pos(i1) - p0;
                 let e2 = read_pos(i2) - p0;
                 let cross = e1.cross(e2);
-                if cross.length_squared() < min_area_sq {
+                let area_sq = cross.length_squared();
+                if !area_sq.is_finite() || area_sq < min_area_sq {
                     return None;
                 }
                 Some((base, i0, i1, i2))
@@ -2035,5 +2039,32 @@ mod tests {
         assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf).unwrap(), 1);
         assert!((read_f32(&buf, 44) - 1.0 / 3.0).abs() < 1e-6);
         assert!((read_f32(&buf, 48) - 1.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn iris_quads_should_reject_nan_alpha_in_batch_and_cull_nan_area() {
+        let mut model = model_with_vertices(3);
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        model.indices = vec![0, 1, 2];
+        model.update_positions = vec![
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+
+        let mut buf = vec![0_u8; 4 * 56];
+        // 微面剔除开启时，NaN 面积三角形必须被剔除
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 1e-6, 56, 0, &mut buf).unwrap(), 0);
+
+        // batch 模式遇到 NaN alpha 必须返回错误而非静默写成 0
+        let mut cmd_meta = vec![0_u8; 16];
+        cmd_meta[0..4].copy_from_slice(&0_i32.to_le_bytes());
+        cmd_meta[4..8].copy_from_slice(&3_i32.to_le_bytes());
+        cmd_meta[8..12].copy_from_slice(&0_i32.to_le_bytes());
+        cmd_meta[12..16].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(copy_iris_quads_batch(&model, &cmd_meta, 1, 0, 0, 56, 0, &mut buf).is_err());
     }
 }

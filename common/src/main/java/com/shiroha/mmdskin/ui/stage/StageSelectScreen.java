@@ -299,7 +299,8 @@ public class StageSelectScreen extends Screen {
     private void updateLayout() {
         leftPanelX = PANEL_MARGIN;
         leftPanelY = PANEL_MARGIN;
-        leftPanelHeight = Math.max(220, this.height - PANEL_MARGIN * 2);
+        int availableHeight = Math.max(80, this.height - PANEL_MARGIN * 2);
+        leftPanelHeight = Math.min(Math.max(220, availableHeight), availableHeight);
 
         int footerHeight = facade.isSessionMember() ? GUEST_FOOTER_HEIGHT : HOST_FOOTER_HEIGHT;
         footerTop = leftPanelY + leftPanelHeight - footerHeight;
@@ -352,13 +353,13 @@ public class StageSelectScreen extends Screen {
         hoveredCancel = isRectHovered(mouseX, mouseY, footerSecondaryX, footerButtonY, footerButtonWidth, BUTTON_HEIGHT);
         hoveredMergeAll = false;
 
-        hoveredPackIndex = resolveHoveredIndex(mouseX, mouseY, packListTop, packScroll, state.stagePacks().size());
+        hoveredPackIndex = resolveHoveredIndex(mouseX, mouseY, packListTop, packListBottom, packScroll, state.stagePacks().size());
         if (!facade.isSessionMember() && state.selectedPack() != null
                 && isRectHovered(mouseX, mouseY, leftPanelX + 10, motionListTop, LEFT_PANEL_WIDTH - 20, LIST_ROW_HEIGHT)) {
             hoveredMergeAll = true;
         }
         int motionRowTop = motionListTop + (!facade.isSessionMember() && state.selectedPack() != null ? LIST_ROW_HEIGHT + ROW_GAP : 0);
-        hoveredMotionIndex = resolveHoveredIndex(mouseX, mouseY, motionRowTop, motionScroll, collectMotionFiles().size());
+        hoveredMotionIndex = resolveHoveredIndex(mouseX, mouseY, motionRowTop, motionListBottom, motionScroll, collectMotionFiles().size());
     }
 
     private void drawHeader(GuiGraphicsExtractor graphics) {
@@ -606,8 +607,9 @@ public class StageSelectScreen extends Screen {
         return top + index * (LIST_ROW_HEIGHT + ROW_GAP) - Math.round(scroll);
     }
 
-    private int resolveHoveredIndex(int mouseX, int mouseY, int top, float scroll, int size) {
-        if (mouseX < leftPanelX + 10 || mouseX > leftPanelX + LEFT_PANEL_WIDTH - 10 || mouseY < top || size <= 0) {
+    private int resolveHoveredIndex(int mouseX, int mouseY, int top, int bottom, float scroll, int size) {
+        if (mouseX < leftPanelX + 10 || mouseX > leftPanelX + LEFT_PANEL_WIDTH - 10
+                || mouseY < top || mouseY > bottom || bottom <= top || size <= 0) {
             return -1;
         }
         float localY = (float) mouseY - top + scroll;

@@ -46,6 +46,8 @@ public class ActionWheelScreen extends AbstractWheelScreen {
     @Override
     protected void init() {
         super.init();
+        actionSlots.clear();
+        initActionSlots();
         initWheelLayout();
         this.addRenderableWidget(createWheelIconButton(Component.literal("⚙"), btn ->
                 this.minecraft.gui.setScreen(new ActionWheelConfigScreen(this))));

@@ -296,11 +296,12 @@ impl SharedRagdollWorldInner {
         let count = entities_flat.len() / 8;
         let mask = GROUP_RAGDOLL_CORE | GROUP_RAGDOLL_MINOR;
 
+        let safe_dim = |v: f32| if v.is_finite() { v.clamp(0.15, 2.5) } else { 0.3 };
         let mut same_shapes = self.entity_bodies.len() == count;
         if same_shapes {
             for (i, eb) in self.entity_bodies.iter().enumerate() {
-                let r = entities_flat[i * 8 + 3].clamp(0.15, 2.5);
-                let hh = entities_flat[i * 8 + 4].clamp(0.15, 2.5);
+                let r = safe_dim(entities_flat[i * 8 + 3]);
+                let hh = safe_dim(entities_flat[i * 8 + 4]);
                 if (eb.radius - r).abs() > 0.04 || (eb.half_height - hh).abs() > 0.04 {
                     same_shapes = false;
                     break;
@@ -315,8 +316,8 @@ impl SharedRagdollWorldInner {
             for i in 0..count {
                 let base = i * 8;
                 let (cx, cy, cz) = (entities_flat[base], entities_flat[base + 1], -entities_flat[base + 2]);
-                let r = entities_flat[base + 3].clamp(0.15, 2.5);
-                let hh = entities_flat[base + 4].clamp(0.15, 2.5);
+                let r = safe_dim(entities_flat[base + 3]);
+                let hh = safe_dim(entities_flat[base + 4]);
                 let (vx, vy, vz) = (
                     entities_flat[base + 5],
                     entities_flat[base + 6],

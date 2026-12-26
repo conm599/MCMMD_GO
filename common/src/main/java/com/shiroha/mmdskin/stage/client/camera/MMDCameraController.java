@@ -235,12 +235,17 @@ public class MMDCameraController {
         if (cameraAnim != 0 && STAGE.hasCameraData(cameraAnim)) {
             this.cameraAnimHandle = cameraAnim;
             hasCameraData = true;
-        } else if (motionAnim != 0 && STAGE.hasCameraData(motionAnim)) {
-            this.cameraAnimHandle = motionAnim;
-            hasCameraData = true;
         } else {
-            logger.warn("[舞台模式] 没有可用的相机数据，将以无相机模式继续");
-            this.cameraAnimHandle = 0;
+            if (cameraAnim != 0 && cameraAnim != motionAnim) {
+                ANIMATIONS.deleteAnimation(cameraAnim);
+            }
+            if (motionAnim != 0 && STAGE.hasCameraData(motionAnim)) {
+                this.cameraAnimHandle = motionAnim;
+                hasCameraData = true;
+            } else {
+                logger.warn("[舞台模式] 没有可用的相机数据，将以无相机模式继续");
+                this.cameraAnimHandle = 0;
+            }
         }
 
         if (hasCameraData) {

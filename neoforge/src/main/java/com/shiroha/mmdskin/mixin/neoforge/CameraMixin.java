@@ -157,7 +157,7 @@ public abstract class CameraMixin {
                 : 0.0F;
         if (!detached && entity instanceof LocalPlayer) {
             var corpsePose = RagdollManager.getInstance()
-                    .resolveFirstPersonCorpseCameraPose(entity, runtime.frameId() + 1L, deltaSeconds);
+                    .resolveFirstPersonCorpseCameraPose(entity, runtime.frameId(), deltaSeconds);
             if (corpsePose.isPresent()) {
                 mmd$applyCameraPose(corpsePose.get());
                 return;
@@ -168,7 +168,7 @@ public abstract class CameraMixin {
                     Minecraft.getInstance(),
                     partialTick,
                     deltaTicks,
-                    runtime.frameId() + 1L,
+                    runtime.frameId(),
                     YsmCompat.isYsmActive(localPlayer));
         }
         runtime.firstPerson().camera()

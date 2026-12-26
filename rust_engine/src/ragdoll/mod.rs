@@ -964,9 +964,15 @@ impl MmdRagdoll {
             let v = body.get_linear_velocity();
             if v.is_finite() {
                 let nv = Vec3::new(v.x + dvx, v.y + dvy, v.z + dvz);
+                if !nv.is_finite() {
+                    continue;
+                }
                 let max_v = 18.0;
-                let clamped = if nv.length_squared() > max_v * max_v {
-                    nv.normalize() * max_v
+                let len = nv.length();
+                let clamped = if !len.is_finite() {
+                    Vec3::ZERO
+                } else if len > max_v {
+                    nv * (max_v / len)
                 } else {
                     nv
                 };
@@ -1025,8 +1031,14 @@ impl MmdRagdoll {
             body.force_activation_state(ACTIVE_TAG);
             let cur_v = body.get_linear_velocity();
             let next_v = if cur_v.is_finite() { cur_v + impulse_v } else { impulse_v };
-            let capped = if next_v.length_squared() > 24.0 * 24.0 {
-                next_v.normalize() * 24.0
+            if !next_v.is_finite() {
+                continue;
+            }
+            let len = next_v.length();
+            let capped = if !len.is_finite() {
+                Vec3::ZERO
+            } else if len > 24.0 {
+                next_v * (24.0 / len)
             } else {
                 next_v
             };
