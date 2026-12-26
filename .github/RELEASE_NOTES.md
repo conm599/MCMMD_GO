@@ -1,38 +1,38 @@
-# MMD GO 1.1.02（Minecraft 26.4）
+# MMD GO 1.2.0（Minecraft 26.4）
 
-> 三端统一版本更新（内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容）。
+> 三端统一大版本更新（内部 Mod ID 仍保持 `mmdskin`，原有配置、模型目录与存档完全兼容）。
 
 ## 本次更新内容
 
-### 1. 全新「二次元（赛璐珞）」3渲2 风格（保留「经典」档）
-- 在卡通渲染设置中新增 **渲染风格** 切换（`经典` / `二次元`），「经典」档 100% 保留原有算法，零回退。
-- `MmdUniforms` 扩展为 **256 字节**（仍在单次 256B UBO 对齐槽内），新增 `vec4 MmdToonLightDir` 传递世界真实太阳/月亮方向与材质风格标记（零额外显存开销）。
-- 二次元分支特性：
-  - 跳过原版 `minecraft_mix_light` 双重方向光叠加，杜绝发灰；
-  - 2 阶干净赛璐珞色块 + 暖/冷暗部色相偏移（`warmShift = (0.76, 0.62, 0.68)`，`coolShift = (0.62, 0.66, 0.82)`）与饱和度补偿；
-  - 交界过渡带采用**乘法暖润染色**，避免浅色皮肤与白衣过曝；
-  - 去掉高光硬切与强制保底、收轻边缘光（直接按滑块强度控制，归 `0` 可关闭），消除大腿/短裤油腻反光条；
-  - 描边支持贴图同色系加深描边与近距屏幕空间补偿。
-- 「色阶数量」滑动条改为仅在「经典」风格下激活（`仅经典生效`），避免在固定 2 阶的二次元模式下误导调节。
-- 描边线（`toonOutlineEnabled`）默认值调整为**关闭**。
+### 1. 界面体验、品牌统一与国际化
+- 统一 `MMD GO` 品牌名称（包含键位说明等文档文案），设置界面与轮盘视觉风格统一收口。
+- 补齐 `zh_cn.json` / `en_us.json` 完整对称国际化（共 **1145** 条键位），清理 `ActionWheelConfig` 与 `AnimationSelectionScreen` 残留硬编码中文。
+- 新增文案模式切换（**简易 / 严谨**），重排普通 / 高级设置分区，并在高级模式中开放 5 项布娃娃物理参数供进阶调整。
+- 补齐 NeoForge `IConfigScreenFactory` 入口，统一两端配置目录为小写 `mmdskin`（NeoForge 兼容读取旧 `MmdSkin` 目录并在双目录并存时输出警告日志）。
+- 补齐 **3 个内置新动作选择槽位**：`铁剑挥砍`（`itemActive_minecraft.iron_sword_Right_swinging`）、`拉弓`（`itemActive_minecraft.bow_Left_using`）与 `饮用`（`Drink`），默认规则指向 `NEW` 内置动作。
+- 修复设置界面滑块/列表 scissor 裁剪抢点击、`/` 聚焦搜索框误输字符、`MaterialVisibilityScreen` 窄屏底栏溢出，以及 `ConfigWheelScreen` 打开表情轮盘时的按键串台问题。
+- 修复 `SettingsPresets.ULTRA` 误关视锥体剔除的问题（恢复为开启）。
 
-### 2. 轻量脸部材质识别（`FLAG_FACE`）
-- 在 `NativeDrawCommand` 中新增 `FLAG_FACE = 1 << 4`，由 Rust 侧 `StaticRenderCache` 在加载模型时一次性按中/日/英常见脸部材质名识别（自动排除发/眼/眉/睫/口/齿等）。
-- 二次元模式下命中脸部材质自动：抬高暗部下限至 `0.80`、柔和阴影过渡、关闭高光并压细描边（`0.45×`），有效避免阴阳脸与鼻翼脏影。
+### 2. 玩法补齐与安全性加固
+- 生物模型替换补齐动画意图驱动，不再僵直滑行；`applyModelConfig` 补齐 `hiddenMaterials` 与眼球追踪参数持久化并同步至第一人称实例。
+- 动作轮盘新增「停止动作 / 恢复站立」槽位并接通 `syncAnimStop`，补齐独立未绑定快捷键与动态重载；修正外圈悬停判定半径。
+- 多人舞台缺包时提示明确缺失清单、房主不在渲染距离内优化名称兜底，并收紧舞台邀请/中继安全白名单。
+- `RagdollSharedWorldSync` 的 8 处空 `catch (Throwable ignored)` 收窄为 `catch (RuntimeException | LinkageError)` 并增加单次限流告警日志；`RagdollManager.enableRagdollOn` 幂等重置基准重力，避免二次启用累乘或锁死为 `0`。
+- 并发与原生安全加固：修复 `static_render_cache` 静态 UV 污染、`AnimationLayer` 缓存键裸指针 ABA 风险（改为递增唯一 `instance_id`）、`ModelRepository` 锁与回收、GPU/Iris `ByteBuffer` 身份校验与调色板溢出防护、`TextureRepository` 上传前显存预算驱逐、`NeoForgeClientRuntimeHooks` 服务端线程与 `CameraMixin` 双重更新修复，以及 Rust 多处 `.unwrap()` / `is_finite` / 空指针 / 异常回滚加固。
 
-### 3. 全路径「模型自发光 / 夜间补光」
-- 新增 `modelEmission`（`0.0 ~ 1.0`，默认 `0.0`），非光影/3渲2 路径通过 `MmdEmission = max(commandEmission, modelEmission)` 提亮暗处且保留立体色阶；Iris 光影路径通过 `boostPackedLight` 抬高 `blockLight` 下限，并同步纳入 `StaticIrisCorpse` 与 `computeIrisBatchSignature` 缓存失效条件。
-- 设置界面补充提示：建议在开启 Iris 光影时将模型自发光调整为 `0`。
+### 3. 性能优化
+- 不透明绘制按管线/状态排序减少切换，骨骼调色板按模型合批上传，纹理上传增加单帧预算。
+- 描边索引按需懒构建，`Iris` 批量复用签名补齐 `materialRevision` 与 `packedLight`（保留隔帧复用收益）。
+- Rust 侧 `copy_frame_vertices` 与 VRM 贴图导出并行化，VMD 预编译 `track -> bone index`，缓存静态 `mid_uv` 与 UV 导数。
 
-### 4. 昼夜天空亮度与火把立体感联动
-- 修复 MC 原版露天 `skyLight` 夜间仍为 `240` 导致半夜人物如正午般明亮的问题：`lightFactor()` 仅对 `sky` 乘以昼夜系数 `skyBrightness`（白天 `1.0`，深夜 `0.22`），不动火把等 `blockLight`。
-- 暗部底限从 `0.20` 压至 `0.06`，纯黑封闭空间自然融入环境暗度，且 `sunStrength == 0` 时彻底消除幽灵太阳方向分界线。
-- 拆开太阳光与方块光源计算：封闭屋/矿洞/夜晚靠近火把、灯笼等光源时，保留柔和立体明暗（`blockStrength * 0.65`）与稳定顶斜光，不受地下太阳方向影响。
+### 4. CI、代码卫生与开源合规
+- 整理 CI 发布工作流：`build-java-neoforge` 移除无用 Rust 工具链安装并补齐 `android-arm64` 原生库拷贝；`build-java` 清理无效 NeoForge 上传步骤；`build-java-universal` 补上 NeoForge 通用版构建（`continue-on-error: true`）。
+- 清理 6 个零引用死文件（`IrisCompat`、`VRHandRenderer`、`StagePlaybackPlan`、`AssetsUtil`、`BoneSyncManager`、`BoneSyncNetworkHandler`）及对应无效网络发送器绑定。
+- 同步 `NOTICE` 至 Bullet3，并在 `THIRD_PARTY_LICENSES.md` 补齐 `JLayer`（LGPL-2.1）、`Cloth Config`（LGPL-3.0）、`babylon-mmd` 与 DDS 说明，去重设计参考条目。
 
-### 5. Iris 光影兼容与设置说明完善
-- 开启「光影时走 Iris 实体管线」且光影激活时，自动停用卡通渲染与描边（不改动用户保存的配置，关闭光影或兼容开关后自动恢复）。
-- 同步在 `光影时走 Iris 实体管线`、`模型自发光 / 夜间补光` 和 `布娃娃世界物理交互`（注明「性能开销极高，请按配置量力开启」）补齐提示说明。
+### 5. 自动测试
+- Java 单测：**295/295** 通过；Rust 单测：**169/169** 通过。
 
 ## 构建产物
-- `MMD-GO-fabric-1.1.02-26.4.jar` / `MMD-GO-fabric-1.1.02-26.4-universal.jar`
-- `MMD-GO-neoforge-1.1.02-26.4.jar` / `MMD-GO-neoforge-1.1.02-26.4-universal.jar`
+- `MMD-GO-fabric-1.2.0-26.4.jar` / `MMD-GO-fabric-1.2.0-26.4-universal.jar`
+- `MMD-GO-neoforge-1.2.0-26.4.jar` / `MMD-GO-neoforge-1.2.0-26.4-universal.jar`
