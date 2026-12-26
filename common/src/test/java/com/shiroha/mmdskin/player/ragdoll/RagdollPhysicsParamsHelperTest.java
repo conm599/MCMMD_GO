@@ -124,4 +124,29 @@ class RagdollPhysicsParamsHelperTest {
             assertTrue(custom[11] >= 0.50f - 1e-4f && custom[11] <= 1.50f + 1e-4f);
         }
     }
+
+    @Test
+    void resetBaseGravityMakesRepeatedEnableIdempotentIncludingZeroMultiplier() {
+        float[] params = new float[20];
+        params[14] = 0.09f;
+
+        // 首次启用：正常 2.0x 倍率
+        RagdollPhysicsParamsHelper.resetBaseGravity(params, -9.81f, 0.09f);
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(params, 0.70f, 0.04f, 0.22f, 0.55f, 2.0f);
+        assertEquals((-9.81f / 0.09f) * 2.0f, params[10], 1e-3f);
+
+        // 二次启用（仍为 2.0x）：不得累乘成 4.0x
+        RagdollPhysicsParamsHelper.resetBaseGravity(params, -9.81f, 0.09f);
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(params, 0.70f, 0.04f, 0.22f, 0.55f, 2.0f);
+        assertEquals((-9.81f / 0.09f) * 2.0f, params[10], 1e-3f);
+
+        // 设为 0x 后再切回 1.5x：不得永久锁死在 0
+        RagdollPhysicsParamsHelper.resetBaseGravity(params, -9.81f, 0.09f);
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(params, 0.70f, 0.04f, 0.22f, 0.55f, 0.0f);
+        assertEquals(0.0f, params[10], 1e-5f);
+
+        RagdollPhysicsParamsHelper.resetBaseGravity(params, -9.81f, 0.09f);
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(params, 0.70f, 0.04f, 0.22f, 0.55f, 1.5f);
+        assertEquals((-9.81f / 0.09f) * 1.5f, params[10], 1e-3f);
+    }
 }

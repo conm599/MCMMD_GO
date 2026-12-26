@@ -829,6 +829,8 @@ public final class RagdollManager {
         boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
         lastCloseEyesOnDeath = closeEyesOnDeath;
         safeSetCloseEyesOnDeath(closeEyesOnDeath);
+        // 重置基准重力与关节强度，保证同一具 Corpse 二次启物理或重算时完全幂等（避免 params[10] 累乘或被 0 锁死）
+        RagdollPhysicsParamsHelper.resetBaseGravity(params, GRAVITY_METERS_PER_SEC2, MODEL_SCALE);
         params[11] = ConfigManager.getRagdollJointStrength();
         float baseFriction = ConfigManager.getRagdollFriction();
         float baseRestitution = ConfigManager.getRagdollRestitution();
