@@ -42,11 +42,6 @@ public final class IrisCompatibility {
         );
     }
 
-    /** 探测 Iris 26.2 是否存在 UndoReverseZThree（决定退出 LevelRenderer 后需切回标准 Z 深度比较）。 */
-    public static boolean hasUndoReverseZThree() {
-        return detection().hasUndoReverseZThree();
-    }
-
     private static Detection detection() {
         Detection current = detection;
         if (current != null) {
@@ -68,7 +63,7 @@ public final class IrisCompatibility {
             api = irisApi.getMethod("getInstance").invoke(null);
             shaderPack = irisApi.getMethod("isShaderPackInUse");
         } catch (ClassNotFoundException ignored) {
-            return new Detection(null, null, null, false);
+            return new Detection(null, null, null);
         } catch (ReflectiveOperationException exception) {
             warnOnce(warnedApiDetect, () ->
                     LOGGER.warn("[IrisCompatibility] Iris API 探测失败，将使用原版回退", exception));
@@ -88,12 +83,7 @@ public final class IrisCompatibility {
                         LOGGER.warn("[IrisCompatibility] 探测 {} 阴影状态方法失败", className, exception));
             }
         }
-        // 不能用 Class.forName 加载 net.irisshaders.iris.mixin.*（会触发 Mixin IllegalClassLoadError），
-        // 改为只探测类文件资源是否存在。
-        ClassLoader loader = IrisCompatibility.class.getClassLoader();
-        boolean undoReverseZThree = loader != null
-                && loader.getResource("net/irisshaders/iris/mixin/UndoReverseZThree.class") != null;
-        return new Detection(api, shaderPack, shadow, undoReverseZThree);
+        return new Detection(api, shaderPack, shadow);
     }
 
     static boolean invokeBoolean(Method method, Object receiver, AtomicBoolean warnedFlag,
@@ -116,8 +106,7 @@ public final class IrisCompatibility {
         }
     }
 
-    private record Detection(Object apiInstance, Method shaderPackMethod, Method shadowMethod,
-                             boolean hasUndoReverseZThree) {
+    private record Detection(Object apiInstance, Method shaderPackMethod, Method shadowMethod) {
     }
 }
 
