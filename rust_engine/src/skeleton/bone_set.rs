@@ -633,17 +633,25 @@ impl BoneSet {
         }
     }
 
-    /// 按名称设置 IK 启用状态
-    pub fn set_ik_enabled_by_name(&mut self, ik_name: &str, enabled: bool) {
-        // 先找到匹配的 IK 解算器索引
-        let solver_idx = self.ik_solvers.iter().position(|solver| {
+    /// 按名称查找 IK 解算器索引（用于预编译动画轨道绑定，避免每帧线性扫字符串）
+    pub fn find_ik_solver_by_name(&self, ik_name: &str) -> Option<usize> {
+        self.ik_solvers.iter().position(|solver| {
             self.links
                 .get(solver.bone_index)
                 .map(|bone| bone.name == ik_name)
                 .unwrap_or(false)
-        });
+        })
+    }
 
-        if let Some(idx) = solver_idx {
+    /// 获取 IK 解算器数量
+    #[inline]
+    pub fn ik_solver_count(&self) -> usize {
+        self.ik_solvers.len()
+    }
+
+    /// 按名称设置 IK 启用状态
+    pub fn set_ik_enabled_by_name(&mut self, ik_name: &str, enabled: bool) {
+        if let Some(idx) = self.find_ik_solver_by_name(ik_name) {
             self.ik_solvers[idx].enabled = enabled;
         }
     }

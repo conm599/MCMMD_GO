@@ -156,7 +156,9 @@ pub struct MmdModel {
     pub update_uvs_raw: Vec<f32>,
     /// UV 变化脏标记：无 UV Morph 变动时跳过每帧 rayon UV 拷写
     uvs_raw_dirty: bool,
-    /// render_data 静态缓存（indices 校验 / should_outline / submesh_centers）
+    /// 当前是否仍有非零 UV Morph 偏移（用于 render_data 安全决定是否复用静态 UV 缓存）
+    pub(crate) uv_morph_active: bool,
+    /// render_data 静态缓存（indices 校验 / should_outline / submesh_centers / static tri UV）
     pub(crate) render_data_cache: Mutex<Option<Arc<crate::jni_bridge::render_data::StaticRenderCache>>>,
 
     // 子系统
@@ -336,6 +338,7 @@ impl MmdModel {
             update_normals_raw: Vec::new(),
             update_uvs_raw: Vec::new(),
             uvs_raw_dirty: true,
+            uv_morph_active: false,
             render_data_cache: Mutex::new(None),
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
@@ -1479,11 +1482,17 @@ impl MmdModel {
         // 将 UV Morph 偏移应用到 UV 缓冲区
         let uv_deltas = self.morph_manager.get_uv_morph_deltas();
         if !uv_deltas.is_empty() && (active || self.had_active_morph) {
+            let mut any_uv_delta = false;
             for (i, vertex) in self.vertices.iter().enumerate() {
                 if i < self.update_uvs.len() && i < uv_deltas.len() {
-                    self.update_uvs[i] = vertex.uv + uv_deltas[i];
+                    let delta = uv_deltas[i];
+                    if delta != Vec2::ZERO {
+                        any_uv_delta = true;
+                    }
+                    self.update_uvs[i] = vertex.uv + delta;
                 }
             }
+            self.uv_morph_active = any_uv_delta;
             self.uvs_raw_dirty = true;
         }
         self.refresh_morph_revisions();

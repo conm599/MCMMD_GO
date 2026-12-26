@@ -7,10 +7,12 @@ import com.shiroha.mmdskin.mixin.neoforge.KeyMappingAccessor;
 import com.shiroha.mmdskin.neoforge.config.ModConfigScreen;
 import com.shiroha.mmdskin.neoforge.render.NeoForgeRenderAdapter;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import com.shiroha.mmdskin.ui.wheel.WheelHotkeyDispatcher;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.apache.logging.log4j.LogManager;
@@ -37,12 +39,34 @@ public final class MmdSkinRegisterClient {
         KEY_CATEGORY
     );
 
+    static final KeyMapping KEY_ACTION_WHEEL = new KeyMapping(
+        "key.mmdskin.action_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_MORPH_WHEEL = new KeyMapping(
+        "key.mmdskin.morph_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_STOP_ACTION = new KeyMapping(
+        "key.mmdskin.stop_action",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
     static final KeyMapping[] KEY_QUICK_MODELS = new KeyMapping[4];
 
     private static final NeoForgeClientNetworkBindings NETWORK_BINDINGS = new NeoForgeClientNetworkBindings();
     private static final NeoForgeClientRuntimeHooks RUNTIME_HOOKS =
         new NeoForgeClientRuntimeHooks(KEY_CONFIG_WHEEL, KEY_QUICK_MODELS);
     private static final NeoForgeRenderAdapter RENDER_ADAPTER = new NeoForgeRenderAdapter();
+    private static final WheelHotkeyDispatcher WHEEL_HOTKEYS = WheelHotkeyDispatcher.createDefault();
 
     static {
         for (int i = 0; i < KEY_QUICK_MODELS.length; i++) {
@@ -76,12 +100,17 @@ public final class MmdSkinRegisterClient {
         //   这里直接用实例注册最直观。）
         NeoForge.EVENT_BUS.register(RUNTIME_HOOKS);
         NeoForge.EVENT_BUS.register(RENDER_ADAPTER);
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class,
+            event -> WHEEL_HOTKEYS.tick(KEY_ACTION_WHEEL, KEY_MORPH_WHEEL, KEY_STOP_ACTION));
     }
 
     /** 按键注册走 NeoForge 的 mod 总线事件（1.21.x 是 RegisterKeyMappingsEvent，26.x 依然有）。 */
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.registerCategory(KEY_CATEGORY);
         event.register(KEY_CONFIG_WHEEL);
+        event.register(KEY_ACTION_WHEEL);
+        event.register(KEY_MORPH_WHEEL);
+        event.register(KEY_STOP_ACTION);
         for (KeyMapping keyQuickModel : KEY_QUICK_MODELS) {
             event.register(keyQuickModel);
         }

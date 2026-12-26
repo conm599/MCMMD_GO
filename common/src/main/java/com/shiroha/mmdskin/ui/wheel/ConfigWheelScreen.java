@@ -129,7 +129,8 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
     }
 
     private void openMorphWheel() {
-        Minecraft.getInstance().gui.setScreen(new MorphWheelScreen(monitoredKey));
+        // 不透传配置轮盘的 monitoredKey，避免松开配置轮盘键时误触发/关闭表情轮盘
+        Minecraft.getInstance().gui.setScreen(new MorphWheelScreen(null));
     }
 
     private void openMaterialVisibility() {

@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.stage.application.port.StageLocalPlayerContextPort;
 import com.shiroha.mmdskin.stage.application.port.StagePlaybackPreferencesPort;
 import com.shiroha.mmdskin.stage.application.port.StageSessionOutboundPort;
 import com.shiroha.mmdskin.stage.client.DefaultStageLocalPlayerContext;
+import com.shiroha.mmdskin.stage.client.playback.StageGuestFeedback;
 import com.shiroha.mmdskin.stage.client.playback.StagePlaybackStartRequest;
 import com.shiroha.mmdskin.stage.client.playback.DefaultStagePlaybackPreferencesPort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackBroadcastPort;
@@ -103,7 +104,9 @@ class StagePlaybackCoordinatorTest {
         runtime.guestStartResult = StagePlaybackRuntimePort.GuestStartResult.failed();
         FakeBroadcast broadcast = new FakeBroadcast();
         FakeUi ui = new FakeUi();
+        List<StageGuestFeedback.Diagnostic> failures = new ArrayList<>();
         coordinator.setCollaboratorsForTesting(runtime, broadcast, ui, DefaultStageCameraSessionPort.INSTANCE);
+        coordinator.setFailureNotifierForTesting(failures::add);
 
         StagePlaybackStartRequest request = new StagePlaybackStartRequest(
                 new StageDescriptor("host_pack", List.of("dance.vmd"), null, null),
@@ -117,6 +120,9 @@ class StagePlaybackCoordinatorTest {
         assertEquals(0, ui.startedAndClosedCount);
         assertEquals(1, ui.openSelectionCount);
         assertEquals(List.of(true), runtime.waitingForHostFlags);
+        assertEquals(1, failures.size());
+        assertEquals("host_pack", failures.get(0).packName());
+        assertEquals(StageGuestFeedback.IssueKind.RUNTIME_ERROR, failures.get(0).kind());
     }
 
     @Test

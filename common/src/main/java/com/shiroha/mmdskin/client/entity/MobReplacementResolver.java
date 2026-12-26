@@ -4,6 +4,8 @@ package com.shiroha.mmdskin.client.entity;
 import com.shiroha.mmdskin.asset.catalog.ModelInfo;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.UIConstants;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityTypes;
@@ -21,10 +23,25 @@ public final class MobReplacementResolver {
         if (id == null) {
             return null;
         }
-        String modelName = ConfigManager.getMobModelReplacement(id.toString());
+        return resolveModelName(
+                id.toString(),
+                false,
+                ConfigManager::getMobModelReplacement,
+                name -> ModelInfo.findByFolderName(name) != null);
+    }
+
+    static String resolveModelName(
+            String entityTypeId,
+            boolean isPlayer,
+            Function<String, String> configLookup,
+            Predicate<String> modelExists) {
+        if (isPlayer || entityTypeId == null || entityTypeId.isBlank()) {
+            return null;
+        }
+        String modelName = configLookup.apply(entityTypeId);
         if (modelName == null || modelName.isBlank() || UIConstants.DEFAULT_MODEL_NAME.equals(modelName)) {
             return null;
         }
-        return ModelInfo.findByFolderName(modelName) == null ? null : modelName;
+        return modelExists.test(modelName) ? modelName : null;
     }
 }

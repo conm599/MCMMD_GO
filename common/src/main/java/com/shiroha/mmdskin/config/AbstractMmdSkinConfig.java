@@ -94,8 +94,14 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public String getRagdollWorldInteractionTier() { return data.ragdollWorldInteractionTier; }
     @Override public boolean isRagdollBetaReloadPreserveEnabled() { return data.ragdollBetaReloadPreserve; }
     @Override public boolean isRagdollForceCreateOnDeath() { return data.ragdollForceCreateOnDeath; }
+    @Override public float getRagdollFriction() { return data.ragdollFriction; }
+    @Override public float getRagdollRestitution() { return data.ragdollRestitution; }
+    @Override public float getRagdollLinearDamping() { return data.ragdollLinearDamping; }
+    @Override public float getRagdollAngularDamping() { return data.ragdollAngularDamping; }
+    @Override public float getRagdollGravityMultiplier() { return data.ragdollGravityMultiplier; }
     @Override public boolean isDebugHudEnabled() { return data.debugHudEnabled; }
     @Override public int getTextureCacheBudgetMB() { return data.textureCacheBudgetMB; }
+    @Override public boolean isSimpleTextMode() { return data.simpleTextMode; }
     @Override public String getMobModelReplacement(String entityTypeId) {
         return data.mobModelReplacements.getOrDefault(entityTypeId, "");
     }

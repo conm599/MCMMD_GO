@@ -1042,7 +1042,7 @@ pub fn apply_arm_retarget_correction_with_reference(
         );
 
         let is_shoulder = fallback_target.is_none() && max_correction_deg <= 70.0;
-        if let Some(track) = animation.motion_mut().bone_tracks.get_mut(upper) {
+        if let Some(track) = animation.get_bone_track_mut(upper) {
             for kf in track.keyframes.values_mut() {
                 // 抬手/下压幅度越大，肩骨校正权重越高，减少上下端误差。
                 let frame_correction = if is_shoulder {

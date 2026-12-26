@@ -365,7 +365,7 @@ public final class FirstPersonSession implements AutoCloseable {
         ridingSeatOffsetY = 0.0F;
     }
 
-    private static boolean isValidHeadCameraPose(float[] pose) {
+    static boolean isValidHeadCameraPose(float[] pose) {
         return pose.length >= 8
                 && pose[7] > 0.5F
                 && Float.isFinite(pose[0]) && Float.isFinite(pose[1]) && Float.isFinite(pose[2])
@@ -391,7 +391,7 @@ public final class FirstPersonSession implements AutoCloseable {
                 && minecraft.player.getUUID().equals(player.getUUID());
     }
 
-    private static boolean isNonZeroFinite(float[] value) {
+    static boolean isNonZeroFinite(float[] value) {
         return Float.isFinite(value[0]) && Float.isFinite(value[1]) && Float.isFinite(value[2])
                 && (value[0] != 0.0F || value[1] != 0.0F || value[2] != 0.0F);
     }
