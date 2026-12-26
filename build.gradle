@@ -1,4 +1,4 @@
-// MC-MMD-rust —— Minecraft 26.2 Fabric 版
+// MMD GO —— Minecraft 26.2 移植版（Fabric 单模块）
 //
 // 相对 1.20.1 的关键变化（官方 Fabric 26.1 移植指南 + 实测）：
 //   * Loom 插件 id：fabric-loom  -> net.fabricmc.fabric-loom
