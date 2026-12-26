@@ -3,9 +3,12 @@ package com.shiroha.mmdskin.player.ragdoll;
 import com.shiroha.mmdskin.bridge.runtime.NativeRagdollPort;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 共享布娃娃物理世界的锚点、地形缓存、实体推挤、水流冲量与爆炸同步辅助类。
@@ -13,6 +16,8 @@ import java.util.Set;
  * <p>集中管理所有复用的临时缓冲与 JNI 安全兜底调用，避免 {@link RagdollManager} 膨胀。
  */
 final class RagdollSharedWorldSync {
+    private static final Logger LOGGER = LogManager.getLogger();
+    private static final AtomicBoolean WARNED_SYNC_ERROR = new AtomicBoolean(false);
     private static final long TERRAIN_PERIODIC_RECHECK_MS = 400L;
 
     private final NativeRagdollPort ragdollPort;
@@ -172,28 +177,32 @@ final class RagdollSharedWorldSync {
         lastStepFrameId = frameId;
         try {
             ragdollPort.stepSharedWorld(deltaSeconds);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("stepSharedWorld", e);
         }
     }
 
     void safeConfigure(boolean enabled, int tierIndex, float minWorldY) {
         try {
             ragdollPort.configureSharedWorld(enabled, tierIndex, minWorldY);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("configureSharedWorld", e);
         }
     }
 
     void safeApplyImpulses(long handle, float[] impulses) {
         try {
             ragdollPort.applySharedWorldBodyImpulses(handle, impulses);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("applySharedWorldBodyImpulses", e);
         }
     }
 
     void safeApplyExplosion(long handle, float cx, float cy, float cz, float radius, int tierIndex) {
         try {
             ragdollPort.applySharedWorldExplosion(handle, cx, cy, cz, radius, tierIndex);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("applySharedWorldExplosion", e);
         }
     }
 
@@ -238,29 +247,39 @@ final class RagdollSharedWorldSync {
     private void safeSyncTerrain(float[] aabbs) {
         try {
             ragdollPort.syncSharedTerrain(aabbs);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("syncSharedTerrain", e);
         }
     }
 
     private void safeSyncEntities(float[] entities) {
         try {
             ragdollPort.syncSharedEntities(entities);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("syncSharedEntities", e);
         }
     }
 
     private void safeClear() {
         try {
             ragdollPort.clearSharedWorld();
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("clearSharedWorld", e);
         }
     }
 
     private int safeProbeBodies(long handle, float[] outPartPos4) {
         try {
             return ragdollPort.probeSharedWorldBodies(handle, outPartPos4);
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            warnFirstSyncError("probeSharedWorldBodies", e);
             return 0;
+        }
+    }
+
+    private static void warnFirstSyncError(String operation, Throwable error) {
+        if (WARNED_SYNC_ERROR.compareAndSet(false, true)) {
+            LOGGER.warn("[共享布娃娃] 原生调用 {} 失败（后续同类异常不再刷屏）", operation, error);
         }
     }
 }

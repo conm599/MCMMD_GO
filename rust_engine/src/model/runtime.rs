@@ -2834,7 +2834,9 @@ impl MmdModel {
         let model_transform = self.model_transform;
 
         // 拆分借用：先取出 physics 避免同时借用 self
-        let mut physics = self.physics.take().unwrap();
+        let Some(mut physics) = self.physics.take() else {
+            return;
+        };
 
         // 1+2. 统一物理步进（子步插值跟骨 + Bullet 原生代理胶囊 + 6DOF 关节同轮次收敛）
         physics.step_physics_with_bones(
