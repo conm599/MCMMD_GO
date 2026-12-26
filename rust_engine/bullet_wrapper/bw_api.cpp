@@ -15,9 +15,11 @@
  * On other platforms (-fno-exceptions), OOM will abort.
  */
 #if defined(_MSC_VER) || defined(__cpp_exceptions) || defined(__EXCEPTIONS)
+  #define BW_HAS_EXCEPTIONS 1
   #define BW_TRY try {
   #define BW_CATCH_NULL } catch (...) { return nullptr; }
 #else
+  #define BW_HAS_EXCEPTIONS 0
   #define BW_TRY
   #define BW_CATCH_NULL
 #endif
@@ -179,7 +181,9 @@ struct BW_World {
 
 BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
     BW_World* w = nullptr;
+#if BW_HAS_EXCEPTIONS
     try {
+#endif
         w = new BW_World();
         w->config     = new btDefaultCollisionConfiguration();
         w->dispatcher = new btCollisionDispatcher(w->config);
@@ -192,6 +196,7 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
         w->world->getPairCache()->setOverlapFilterCallback(w->collisionFilter);
         g_alloc_worlds.fetch_add(1, std::memory_order_relaxed);
         return w;
+#if BW_HAS_EXCEPTIONS
     } catch (...) {
         if (w) {
             if (w->world && w->world->getPairCache()) {
@@ -207,6 +212,7 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
         }
         return nullptr;
     }
+#endif
 }
 
 void bw_world_destroy(BW_World* w) {
@@ -388,7 +394,9 @@ BW_RigidBody* bw_rigid_body_create(const BW_RigidBodyInfo* info) {
     
     btDefaultMotionState* motionState = nullptr;
     btRigidBody* body = nullptr;
+#if BW_HAS_EXCEPTIONS
     try {
+#endif
         motionState = new btDefaultMotionState(startTransform);
         g_alloc_motion_states.fetch_add(1, std::memory_order_relaxed);
 
@@ -400,6 +408,7 @@ BW_RigidBody* bw_rigid_body_create(const BW_RigidBodyInfo* info) {
         rbInfo.m_additionalDamping = info->additional_damping;
 
         body = new btRigidBody(rbInfo);
+#if BW_HAS_EXCEPTIONS
     } catch (...) {
         if (motionState) {
             delete motionState;
@@ -407,6 +416,7 @@ BW_RigidBody* bw_rigid_body_create(const BW_RigidBodyInfo* info) {
         }
         return nullptr;
     }
+#endif
     
     if (info->is_kinematic) {
         body->setCollisionFlags(
