@@ -435,6 +435,20 @@ class ConfigDataTest {
         assertEquals("NEARBY", fromMinimal.corpseKeepMode);
     }
 
+    @Test
+    void shouldPreserveOtherFieldsWhenMigrationIntFieldsAreMalformed(@TempDir Path tempDir) throws IOException {
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile,
+                "{\"schemaVersion\":\"oops\",\"ragdollPhysicsKeepSeconds\":\"bad\",\"maxCorpses\":22,\"lightingEnabled\":false}",
+                StandardCharsets.UTF_8);
+
+        ConfigData loaded = ConfigData.load(tempDir);
+        assertEquals(ConfigData.CURRENT_SCHEMA_VERSION, loaded.schemaVersion);
+        assertEquals(5, loaded.ragdollPhysicsKeepSeconds);
+        assertEquals(22, loaded.maxCorpses);
+        assertFalse(loaded.lightingEnabled);
+    }
+
     private static void invokeNormalize(ConfigData data) throws Exception {
         Method method = ConfigData.class.getDeclaredMethod("normalize");
         method.setAccessible(true);

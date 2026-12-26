@@ -530,6 +530,9 @@ impl MMDPhysics {
                         let mut force = effective_vel * mass / dt;
                         let max_force = max_accel * mass;
                         let force_sq = force.length_squared();
+                        if !force.is_finite() || !force_sq.is_finite() {
+                            continue;
+                        }
                         if force_sq > max_force * max_force {
                             force *= max_force / force_sq.sqrt();
                         }

@@ -19,15 +19,12 @@ import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
-import java.util.UUID;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 final class NeoForgeClientRuntimeHooks {
     private final KeyMapping keyConfigWheel;
@@ -64,6 +61,13 @@ final class NeoForgeClientRuntimeHooks {
                 minecraft.player.connection.sendCommand("kill @s");
             }
         });
+
+        if (!minecraft.player.isAlive()) {
+            MMDCameraController controller = MMDCameraController.getInstance();
+            if (controller.isInStageMode()) {
+                controller.exitStageMode();
+            }
+        }
 
         // 26.3 把当前界面挪到了 Minecraft.gui 上（Minecraft.screen 字段已删除）。
         if (minecraft.gui.screen() == null || minecraft.gui.screen() instanceof ConfigWheelScreen) {
@@ -126,16 +130,6 @@ final class NeoForgeClientRuntimeHooks {
         StageSessionService.getInstance().onDisconnect();
     }
 
-    @SubscribeEvent
-    public void onPlayerDeath(LivingDeathEvent event) {
-        exitStageModeIfLocalPlayer(event.getEntity().getUUID());
-    }
-
-    @SubscribeEvent
-    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
-        exitStageModeIfLocalPlayer(event.getEntity().getUUID());
-    }
-
     /**
      * 26.3 的 HUD 绘制：NeoForge 的 {@code RenderGuiEvent.Post} 在原版 HUD 画完之后触发，
      * 对应 Fabric 端的 {@code HudElementRegistry.addLast}。
@@ -144,16 +138,5 @@ final class NeoForgeClientRuntimeHooks {
     @SubscribeEvent
     public void onRenderGui(RenderGuiEvent.Post event) {
         PerformanceHud.render(event.getGuiGraphics());
-    }
-
-    private void exitStageModeIfLocalPlayer(UUID playerId) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || !playerId.equals(minecraft.player.getUUID())) {
-            return;
-        }
-        MMDCameraController controller = MMDCameraController.getInstance();
-        if (controller.isInStageMode()) {
-            controller.exitStageMode();
-        }
     }
 }

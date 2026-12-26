@@ -365,8 +365,23 @@ public class ConfigData {
         return Math.max(min, Math.min(max, value));
     }
 
+    private static int readIntOrDefault(JsonObject root, String key, int fallback) {
+        if (!root.has(key)) {
+            return fallback;
+        }
+        var el = root.get(key);
+        if (el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+            try {
+                return el.getAsInt();
+            } catch (RuntimeException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
     private static boolean migrate(JsonObject root) {
-        int previousVersion = root.has("schemaVersion") ? root.get("schemaVersion").getAsInt() : 1;
+        int previousVersion = readIntOrDefault(root, "schemaVersion", 1);
         boolean changed = previousVersion != CURRENT_SCHEMA_VERSION;
         if (!root.has("lightingEnabled") && root.has("openGLEnableLighting")) {
             root.add("lightingEnabled", root.get("openGLEnableLighting"));
@@ -456,11 +471,12 @@ public class ConfigData {
             root.addProperty("ragdollGravityMultiplier", 1.00);
             changed = true;
         }
-        if (previousVersion < 4 && (!root.has("ragdollPhysicsKeepSeconds")
-                || root.get("ragdollPhysicsKeepSeconds").getAsInt() == 60
-                || root.get("ragdollPhysicsKeepSeconds").getAsInt() < 5)) {
-            root.addProperty("ragdollPhysicsKeepSeconds", 5);
-            changed = true;
+        if (previousVersion < 4) {
+            int keepSeconds = readIntOrDefault(root, "ragdollPhysicsKeepSeconds", -1);
+            if (!root.has("ragdollPhysicsKeepSeconds") || keepSeconds == 60 || keepSeconds < 5) {
+                root.addProperty("ragdollPhysicsKeepSeconds", 5);
+                changed = true;
+            }
         }
         changed |= root.remove("autoDownloadNearbyModels") != null;
         changed |= root.remove("autoDownloadRadius") != null;
