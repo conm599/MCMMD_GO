@@ -112,14 +112,8 @@ public final class MmdRenderPipelines {
             .withShaderDefine("MMD_GPU_SKINNING")
             .buildSnippet();
 
-    private static final Map<PipelineVariant, RenderPipeline> CPU_PIPELINES = createPipelines(false, false);
-    private static final Map<PipelineVariant, RenderPipeline> GPU_PIPELINES = createPipelines(true, false);
-    // Iris 1.11.4+mc26.2 启用 UndoReverseZFour/Three 把世界投影与深度缓冲翻成标准 Z（0 近 1 远），
-    // 但仅在 ImmediateState.isRenderingLevel==true 时把 GEQUAL 翻成 LEQUAL。
-    // 玩家关闭 Iris 实体渲染后，MMD 推迟到 LevelRenderer.render 返回后绘制（此时 isRenderingLevel 已为 false），
-    // 必须使用独立的标准 Z（LESS_THAN_OR_EQUAL）管线，否则前后深度遮挡完全反转。
-    private static final Map<PipelineVariant, RenderPipeline> CPU_STD_Z_PIPELINES = createPipelines(false, true);
-    private static final Map<PipelineVariant, RenderPipeline> GPU_STD_Z_PIPELINES = createPipelines(true, true);
+    private static final Map<PipelineVariant, RenderPipeline> CPU_PIPELINES = createPipelines(false);
+    private static final Map<PipelineVariant, RenderPipeline> GPU_PIPELINES = createPipelines(true);
     /**
      * 当前可用的已编译管线快照。
      *
@@ -140,14 +134,7 @@ public final class MmdRenderPipelines {
     }
 
     public static RenderPipeline pipeline(PipelineVariant variant, boolean gpuSkinning) {
-        return pipeline(variant, gpuSkinning, false);
-    }
-
-    public static RenderPipeline pipeline(PipelineVariant variant, boolean gpuSkinning, boolean standardZ) {
-        Map<PipelineVariant, RenderPipeline> map = standardZ
-                ? (gpuSkinning ? GPU_STD_Z_PIPELINES : CPU_STD_Z_PIPELINES)
-                : (gpuSkinning ? GPU_PIPELINES : CPU_PIPELINES);
-        RenderPipeline pipeline = map.get(variant);
+        RenderPipeline pipeline = (gpuSkinning ? GPU_PIPELINES : CPU_PIPELINES).get(variant);
         if (pipeline == null) {
             throw new IllegalArgumentException("unsupported MMD pipeline variant: " + variant);
         }
@@ -161,19 +148,8 @@ public final class MmdRenderPipelines {
      * （26.3 才改成收已编译对象），未编译成功时返回 {@code null}，调用方应跳过该次绘制。
      */
     public static RenderPipeline compiledPipeline(PipelineVariant variant, boolean gpuSkinning) {
-        return compiledPipeline(variant, gpuSkinning, false);
-    }
-
-    public static RenderPipeline compiledPipeline(PipelineVariant variant, boolean gpuSkinning, boolean standardZ) {
-        RenderPipeline pipeline = pipeline(variant, gpuSkinning, standardZ);
-        if (compiledPipelines.containsKey(pipeline)) {
-            return pipeline;
-        }
-        if (standardZ) {
-            RenderPipeline fallback = pipeline(variant, gpuSkinning, false);
-            return compiledPipelines.containsKey(fallback) ? fallback : null;
-        }
-        return null;
+        RenderPipeline pipeline = pipeline(variant, gpuSkinning);
+        return compiledPipelines.containsKey(pipeline) ? pipeline : null;
     }
 
     /**
@@ -203,13 +179,6 @@ public final class MmdRenderPipelines {
                 && compile(device, shaderSource, CPU_PIPELINES.values(), compiled);
         boolean validGpu = shaderSource != null
                 && compile(device, shaderSource, GPU_PIPELINES.values(), compiled);
-        if (shaderSource != null) {
-            boolean stdZOk = compile(device, shaderSource, CPU_STD_Z_PIPELINES.values(), compiled)
-                    && compile(device, shaderSource, GPU_STD_Z_PIPELINES.values(), compiled);
-            if (!stdZOk) {
-                LOGGER.warn("MMD 标准 Z（Iris 延迟回退）管线部分编译失败，将在必要时回退默认管线");
-            }
-        }
         // 先原子发布新快照，再让渲染线程看到：反过来的话渲染线程可能拿到半更新状态。
         compiledPipelines = Map.copyOf(compiled);
         ready = valid;
@@ -293,57 +262,53 @@ public final class MmdRenderPipelines {
         return valid;
     }
 
-    private static Map<PipelineVariant, RenderPipeline> createPipelines(boolean gpu, boolean standardZ) {
-        CompareOp depthCompare = standardZ ? CompareOp.LESS_THAN_OR_EQUAL : CompareOp.GREATER_THAN_OR_EQUAL;
-        String suffix = standardZ ? "_stdz" : "";
+    private static Map<PipelineVariant, RenderPipeline> createPipelines(boolean gpu) {
         EnumMap<PipelineVariant, RenderPipeline> pipelines = new EnumMap<>(PipelineVariant.class);
-        pipelines.put(PipelineVariant.OPAQUE, build("opaque" + suffix, true, true, true, gpu, depthCompare));
-        pipelines.put(PipelineVariant.OPAQUE_DOUBLE_SIDED, build("opaque_double_sided" + suffix, false, true, true, gpu, depthCompare));
-        pipelines.put(PipelineVariant.TRANSLUCENT, build("translucent" + suffix, true, true, false, gpu, depthCompare));
-        pipelines.put(PipelineVariant.TRANSLUCENT_DOUBLE_SIDED, build("translucent_double_sided" + suffix, false, true, false, gpu, depthCompare));
-        pipelines.put(PipelineVariant.TOON, buildToon("toon" + suffix, true, true, true, gpu, depthCompare));
-        pipelines.put(PipelineVariant.TOON_DOUBLE_SIDED, buildToon("toon_double_sided" + suffix, false, true, true, gpu, depthCompare));
-        pipelines.put(PipelineVariant.TOON_TRANSLUCENT, buildToon("toon_translucent" + suffix, true, true, false, gpu, depthCompare));
+        pipelines.put(PipelineVariant.OPAQUE, build("opaque", true, true, true, gpu));
+        pipelines.put(PipelineVariant.OPAQUE_DOUBLE_SIDED, build("opaque_double_sided", false, true, true, gpu));
+        pipelines.put(PipelineVariant.TRANSLUCENT, build("translucent", true, true, false, gpu));
+        pipelines.put(PipelineVariant.TRANSLUCENT_DOUBLE_SIDED, build("translucent_double_sided", false, true, false, gpu));
+        pipelines.put(PipelineVariant.TOON, buildToon("toon", true, true, true, gpu));
+        pipelines.put(PipelineVariant.TOON_DOUBLE_SIDED, buildToon("toon_double_sided", false, true, true, gpu));
+        pipelines.put(PipelineVariant.TOON_TRANSLUCENT, buildToon("toon_translucent", true, true, false, gpu));
         pipelines.put(PipelineVariant.TOON_TRANSLUCENT_DOUBLE_SIDED,
-                buildToon("toon_translucent_double_sided" + suffix, false, true, false, gpu, depthCompare));
+                buildToon("toon_translucent_double_sided", false, true, false, gpu));
         RenderPipeline.Snippet base = gpu ? GPU_BASE : CPU_BASE;
         String prefix = gpu ? "mmd_gpu_" : "mmd_";
         pipelines.put(PipelineVariant.TOON_OUTLINE, RenderPipeline.builder(base)
-                .withLocation(id("pipeline/" + prefix + "toon_outline" + suffix))
+                .withLocation(id("pipeline/" + prefix + "toon_outline"))
                 .withShaderDefine("MMD_OUTLINE")
                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                 .withCull(true)
-                .withDepthStencilState(new DepthStencilState(depthCompare, false))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
                 .build());
         pipelines.put(PipelineVariant.GLOWING, RenderPipeline.builder(base)
-                .withLocation(id("pipeline/" + prefix + "glowing" + suffix))
+                .withLocation(id("pipeline/" + prefix + "glowing"))
                 .withShaderDefine("MMD_EMISSIVE")
                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                 .withCull(false)
-                .withDepthStencilState(new DepthStencilState(depthCompare, false))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
                 .build());
         return pipelines;
     }
 
-    private static RenderPipeline build(String name, boolean cull, boolean blend, boolean depthWrite,
-                                        boolean gpu, CompareOp depthCompare) {
+    private static RenderPipeline build(String name, boolean cull, boolean blend, boolean depthWrite, boolean gpu) {
         RenderPipeline.Builder builder = RenderPipeline.builder(gpu ? GPU_BASE : CPU_BASE)
                 .withLocation(id("pipeline/" + (gpu ? "mmd_gpu_" : "mmd_") + name))
                 .withCull(cull)
-                .withDepthStencilState(new DepthStencilState(depthCompare, depthWrite))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, depthWrite))
                 .withColorTargetState(blend
                         ? new ColorTargetState(BlendFunction.TRANSLUCENT)
                         : ColorTargetState.DEFAULT);
         return builder.build();
     }
 
-    private static RenderPipeline buildToon(String name, boolean cull, boolean blend, boolean depthWrite,
-                                            boolean gpu, CompareOp depthCompare) {
+    private static RenderPipeline buildToon(String name, boolean cull, boolean blend, boolean depthWrite, boolean gpu) {
         RenderPipeline.Builder builder = RenderPipeline.builder(gpu ? GPU_BASE : CPU_BASE)
                 .withLocation(id("pipeline/" + (gpu ? "mmd_gpu_" : "mmd_") + name))
                 .withShaderDefine("MMD_TOON")
                 .withCull(cull)
-                .withDepthStencilState(new DepthStencilState(depthCompare, depthWrite))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, depthWrite))
                 .withColorTargetState(blend
                         ? new ColorTargetState(BlendFunction.TRANSLUCENT)
                         : ColorTargetState.DEFAULT);

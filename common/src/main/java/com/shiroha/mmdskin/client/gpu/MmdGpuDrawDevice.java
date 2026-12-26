@@ -482,11 +482,6 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         // 在 Iris 光影激活且推迟到 renderLevel RETURN 绘制时，优先使用画水前快照的纯固体深度缓冲，
         // 既保留固体方块遮挡，又避免水面深度把水下角色身体裁掉。
         GpuTextureView passDepth = resolveWorldPassDepth(depth, isTargetOverride);
-        boolean useStandardZDepth = shouldUseStandardZDepth(
-                isTargetOverride,
-                irisMode,
-                IrisCompatibility.isShaderPackActive(),
-                IrisCompatibility.hasUndoReverseZThree());
         GpuTextureView fallbackView = textureView(fallback);
         GpuSampler boundSampler = sampler();
         try (RenderPass pass = encoder.createRenderPass(
@@ -499,11 +494,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             RenderSystem.bindDefaultUniforms(pass);
             if (irisMode) {
                 for (int index = 0; index < irisDraws.size(); index++) {
-                    submit(pass, irisDraws.get(index), index, fallbackView, boundSampler, true, false);
+                    submit(pass, irisDraws.get(index), index, fallbackView, boundSampler, true);
                 }
             }
             for (int index = 0; index < bypassDraws.size(); index++) {
-                submit(pass, bypassDraws.get(index), index, fallbackView, boundSampler, false, useStandardZDepth);
+                submit(pass, bypassDraws.get(index), index, fallbackView, boundSampler, false);
             }
         } finally {
             // 26.3 的 CommandEncoder 是"记录式"的：不调用 submit()，这一帧录进去的
@@ -967,14 +962,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
     }
 
-    static boolean shouldUseStandardZDepth(boolean isTargetOverride, boolean irisMode,
-                                           boolean shaderPackActive, boolean hasUndoReverseZThree) {
-        return !isTargetOverride && !irisMode && shaderPackActive && hasUndoReverseZThree;
-    }
-
     private void submit(RenderPass pass, PreparedDraw draw, int slot,
-                        GpuTextureView fallbackView, GpuSampler boundSampler,
-                        boolean irisMode, boolean standardZ) {
+                        GpuTextureView fallbackView, GpuSampler boundSampler, boolean irisMode) {
         NativeDrawCommand command = draw.command();
         GpuMesh mesh = draw.mesh();
         if (irisMode) {
@@ -995,8 +984,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     slot, draw.irisStartQuad(), draw.irisQuadCount(), view, boundSampler, submitState);
             return;
         }
-        RenderPipeline pipeline = MmdRenderPipelines.compiledPipeline(
-                draw.pipeline(), mesh.gpuSkinning, standardZ);
+        RenderPipeline pipeline = MmdRenderPipelines.compiledPipeline(draw.pipeline(), mesh.gpuSkinning);
         if (pipeline == null) {
             // 管线没编译成功时静默跳过 = "MMD 模型偶尔/完全不出现且没有任何报错"。
             MmdRenderPipelines.logMissingPipeline(draw.pipeline(), mesh.gpuSkinning);
