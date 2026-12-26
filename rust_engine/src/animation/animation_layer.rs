@@ -104,8 +104,8 @@ impl Default for AnimationLayerConfig {
 
 #[derive(Clone, Debug)]
 struct CachedTrackBinding {
-    bone_mgr_addr: usize,
-    morph_mgr_addr: usize,
+    bone_mgr_id: u64,
+    morph_mgr_id: u64,
     bone_count: usize,
     morph_count: usize,
     ik_solver_count: usize,
@@ -380,8 +380,8 @@ impl AnimationLayer {
         morph_manager: &MorphManager,
     ) -> Arc<VmdTrackBinding> {
         let key = (
-            bone_manager as *const BoneManager as usize,
-            morph_manager as *const MorphManager as usize,
+            bone_manager.instance_id(),
+            morph_manager.instance_id(),
             bone_manager.bone_count(),
             morph_manager.morph_count(),
             bone_manager.ik_solver_count(),
@@ -389,8 +389,8 @@ impl AnimationLayer {
         let mut guard = self.cached_binding.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(ref cached) = *guard {
             if (
-                cached.bone_mgr_addr,
-                cached.morph_mgr_addr,
+                cached.bone_mgr_id,
+                cached.morph_mgr_id,
                 cached.bone_count,
                 cached.morph_count,
                 cached.ik_solver_count,
@@ -401,8 +401,8 @@ impl AnimationLayer {
         }
         let binding = Arc::new(animation.compile_binding(bone_manager, morph_manager));
         *guard = Some(CachedTrackBinding {
-            bone_mgr_addr: key.0,
-            morph_mgr_addr: key.1,
+            bone_mgr_id: key.0,
+            morph_mgr_id: key.1,
             bone_count: key.2,
             morph_count: key.3,
             ik_solver_count: key.4,
@@ -1037,5 +1037,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cached_binding_key_distinguishes_distinct_managers_with_same_counts() {
+        let mut bone_a = BoneManager::new();
+        let mut bone_b = BoneManager::new();
+        let mut morph_a = MorphManager::new();
+        let mut morph_b = MorphManager::new();
+        assert_ne!(bone_a.instance_id(), bone_b.instance_id());
+        assert_ne!(morph_a.instance_id(), morph_b.instance_id());
+
+        let bone_first = crate::skeleton::BoneLink::new("A".to_string());
+        let bone_second = crate::skeleton::BoneLink::new("B".to_string());
+        bone_a.add_bone(bone_first.clone());
+        bone_a.add_bone(bone_second.clone());
+        bone_b.add_bone(bone_second);
+        bone_b.add_bone(bone_first);
+        assert_eq!(bone_a.bone_count(), bone_b.bone_count());
+
+        let mut motion = crate::animation::Motion::new();
+        let mut track = crate::animation::BoneMotionTrack::new();
+        track.insert_keyframe(crate::animation::BoneKeyframe::with_transform(
+            0,
+            glam::Vec3::new(1.0, 2.0, 3.0),
+            glam::Quat::IDENTITY,
+        ));
+        motion.bone_tracks.insert("A".to_string(), track);
+        let anim = VmdAnimation::from_motion(motion);
+        let layer = AnimationLayer::new(0, "test");
+        let binding_a = layer.get_or_compile_binding(&anim, &bone_a, &morph_a);
+        let binding_b = layer.get_or_compile_binding(&anim, &bone_b, &morph_b);
+        assert!(!Arc::ptr_eq(&binding_a, &binding_b));
+
+        // 确认两套绑定各自驱动正确的骨骼下标（A 在 bone_a[0]，在 bone_b[1]）
+        anim.evaluate_with_binding(0.0, 1.0, &binding_a, &mut bone_a, &mut morph_a);
+        anim.evaluate_with_binding(0.0, 1.0, &binding_b, &mut bone_b, &mut morph_b);
+        assert!((bone_a.get_bone(0).unwrap().animation_translate - glam::Vec3::new(1.0, 2.0, 3.0)).length() < 1e-4);
+        assert!(bone_a.get_bone(1).unwrap().animation_translate.length() < 1e-4);
+        assert!(bone_b.get_bone(0).unwrap().animation_translate.length() < 1e-4);
+        assert!((bone_b.get_bone(1).unwrap().animation_translate - glam::Vec3::new(1.0, 2.0, 3.0)).length() < 1e-4);
     }
 }

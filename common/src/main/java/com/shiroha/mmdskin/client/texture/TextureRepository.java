@@ -39,6 +39,7 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
     private final Queue<TextureKey> readyQueue = new ConcurrentLinkedQueue<>();
     private final Queue<Entry> retiredEntries = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean warnedPreUploadOverBudget = new AtomicBoolean();
     private volatile long budgetBytes;
     private volatile long residentBytes;
     private long tickId;
@@ -204,6 +205,16 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
             boolean attemptedUpload = false;
             try {
                 NativeTexturePort.DecodedTexture decoded = pending.join();
+                long incomingBytes = decoded.estimatedGpuBytes();
+                if (incomingBytes > 0L && residentBytes + incomingBytes > budgetBytes) {
+                    long targetBudget = Math.max(0L, budgetBytes - incomingBytes);
+                    evictToBudget(targetBudget);
+                    if (residentBytes + incomingBytes > budgetBytes
+                            && warnedPreUploadOverBudget.compareAndSet(false, true)) {
+                        LOGGER.warn("纹理上传前显存仍超过预算（resident={}B, incoming={}B, budget={}B），所有旧纹理均在使用中，暂放行上传",
+                                residentBytes, incomingBytes, budgetBytes);
+                    }
+                }
                 attemptedUpload = true;
                 uploaded = device.createAndUpload(new TextureDevice.Upload(
                         key, decoded.width(), decoded.height(), decoded.hasAlpha(), decoded.rgbaPixels()));
@@ -255,7 +266,11 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
     }
 
     private void evictOverBudget() {
-        if (residentBytes <= budgetBytes) {
+        evictToBudget(budgetBytes);
+    }
+
+    private void evictToBudget(long targetBudgetBytes) {
+        if (residentBytes <= targetBudgetBytes) {
             return;
         }
         ArrayList<Map.Entry<TextureKey, Entry>> candidates = new ArrayList<>(entries.entrySet());
@@ -266,7 +281,7 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         });
         candidates.sort(Comparator.comparingLong(candidate -> candidate.getValue().lastAccessMillis));
         for (Map.Entry<TextureKey, Entry> candidate : candidates) {
-            if (residentBytes <= budgetBytes) {
+            if (residentBytes <= targetBudgetBytes) {
                 break;
             }
             evictIfUnused(candidate.getKey(), candidate.getValue());
