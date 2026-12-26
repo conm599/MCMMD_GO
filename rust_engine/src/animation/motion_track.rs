@@ -117,6 +117,106 @@ impl BoneMotionTrack {
         self.keyframes.remove(&frame_index)
     }
 
+    /// 单次查表精确命中则返回 `Some`，避免无意义的第二次区间扫描。
+    fn eval_exact(kf: &BoneKeyframe) -> BoneFrameTransform {
+        BoneFrameTransform {
+            translation: kf.translation,
+            orientation: kf.orientation,
+            interpolation: BoneKeyframeInterpolation::build(
+                &kf.interpolation_x,
+                &kf.interpolation_y,
+                &kf.interpolation_z,
+                &kf.interpolation_r,
+            ),
+            local_transform_mix: None,
+            enable_physics: kf.is_physics_simulation_enabled,
+            disable_physics: false,
+        }
+    }
+
+    /// 给定已经定位的 `(prev, next)` 关键帧区间，求值区间内任意帧（零额外 BTreeMap 查找）。
+    fn eval_from_bracket(
+        frame_index: u32,
+        prev_kf: Option<&BoneKeyframe>,
+        next_kf: Option<&BoneKeyframe>,
+        bezier_factory: &dyn BezierCurveFactory,
+    ) -> BoneFrameTransform {
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return Self::eval_exact(prev);
+            }
+        }
+        if let Some(next) = next_kf {
+            if next.frame_index == frame_index {
+                return Self::eval_exact(next);
+            }
+        }
+
+        match (prev_kf, next_kf) {
+            (Some(prev), Some(next)) => {
+                let interval = next.frame_index - prev.frame_index;
+                let coef = coefficient(prev.frame_index, next.frame_index, frame_index);
+
+                let prev_enabled = prev.is_physics_simulation_enabled;
+                let next_enabled = next.is_physics_simulation_enabled;
+
+                if prev_enabled && !next_enabled {
+                    BoneFrameTransform {
+                        translation: next.translation,
+                        orientation: next.orientation,
+                        interpolation: BoneKeyframeInterpolation::build(
+                            &next.interpolation_x,
+                            &next.interpolation_y,
+                            &next.interpolation_z,
+                            &next.interpolation_r,
+                        ),
+                        local_transform_mix: Some(coef),
+                        enable_physics: false,
+                        disable_physics: true,
+                    }
+                } else {
+                    let translation_interpolation = [
+                        KeyframeInterpolationPoint::new(&next.interpolation_x),
+                        KeyframeInterpolationPoint::new(&next.interpolation_y),
+                        KeyframeInterpolationPoint::new(&next.interpolation_z),
+                    ];
+
+                    let amounts = Vec3::new(
+                        translation_interpolation[0].curve_value(interval, coef, bezier_factory),
+                        translation_interpolation[1].curve_value(interval, coef, bezier_factory),
+                        translation_interpolation[2].curve_value(interval, coef, bezier_factory),
+                    );
+
+                    let translation =
+                        lerp_element_wise(prev.translation, next.translation, amounts);
+
+                    let orientation_interpolation =
+                        KeyframeInterpolationPoint::new(&next.interpolation_r);
+                    let amount =
+                        orientation_interpolation.curve_value(interval, coef, bezier_factory);
+                    let orientation = prev.orientation.slerp(next.orientation, amount);
+
+                    BoneFrameTransform {
+                        translation,
+                        orientation,
+                        interpolation: BoneKeyframeInterpolation::build(
+                            &next.interpolation_x,
+                            &next.interpolation_y,
+                            &next.interpolation_z,
+                            &next.interpolation_r,
+                        ),
+                        local_transform_mix: None,
+                        enable_physics: prev_enabled && next_enabled,
+                        disable_physics: false,
+                    }
+                }
+            }
+            (Some(prev), None) => Self::eval_exact(prev),
+            (None, Some(next)) => Self::eval_exact(next),
+            (None, None) => BoneFrameTransform::default(),
+        }
+    }
+
     /// 查找最近的前后关键帧（O(log K)）
     fn search_closest_keyframes(
         &self,
@@ -178,112 +278,22 @@ impl MotionTrack for BoneMotionTrack {
     }
 
     fn seek(&self, frame_index: u32, bezier_factory: &dyn BezierCurveFactory) -> Self::Frame {
-        // 精确匹配
-        if let Some(frame) = self.find(frame_index) {
-            return frame;
-        }
-
-        // 查找前后关键帧
-        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
-
-        match (prev_kf, next_kf) {
-            (Some(prev), Some(next)) => {
-                let interval = next.frame_index - prev.frame_index;
-                let coef = coefficient(prev.frame_index, next.frame_index, frame_index);
-
-                let prev_enabled = prev.is_physics_simulation_enabled;
-                let next_enabled = next.is_physics_simulation_enabled;
-
-                // 物理状态变化处理
-                if prev_enabled && !next_enabled {
-                    BoneFrameTransform {
-                        translation: next.translation,
-                        orientation: next.orientation,
-                        interpolation: BoneKeyframeInterpolation::build(
-                            &next.interpolation_x,
-                            &next.interpolation_y,
-                            &next.interpolation_z,
-                            &next.interpolation_r,
-                        ),
-                        local_transform_mix: Some(coef),
-                        enable_physics: false,
-                        disable_physics: true,
-                    }
-                } else {
-                    // 正常插值
-                    let translation_interpolation = [
-                        KeyframeInterpolationPoint::new(&next.interpolation_x),
-                        KeyframeInterpolationPoint::new(&next.interpolation_y),
-                        KeyframeInterpolationPoint::new(&next.interpolation_z),
-                    ];
-
-                    let amounts = Vec3::new(
-                        translation_interpolation[0].curve_value(interval, coef, bezier_factory),
-                        translation_interpolation[1].curve_value(interval, coef, bezier_factory),
-                        translation_interpolation[2].curve_value(interval, coef, bezier_factory),
-                    );
-
-                    let translation =
-                        lerp_element_wise(prev.translation, next.translation, amounts);
-
-                    let orientation_interpolation =
-                        KeyframeInterpolationPoint::new(&next.interpolation_r);
-                    let amount =
-                        orientation_interpolation.curve_value(interval, coef, bezier_factory);
-                    let orientation = prev.orientation.slerp(next.orientation, amount);
-
-                    BoneFrameTransform {
-                        translation,
-                        orientation,
-                        interpolation: BoneKeyframeInterpolation::build(
-                            &next.interpolation_x,
-                            &next.interpolation_y,
-                            &next.interpolation_z,
-                            &next.interpolation_r,
-                        ),
-                        local_transform_mix: None,
-                        enable_physics: prev_enabled && next_enabled,
-                        disable_physics: false,
-                    }
-                }
-            }
-            (Some(prev), None) => {
-                // 只有前帧，使用前帧数据
-                BoneFrameTransform {
-                    translation: prev.translation,
-                    orientation: prev.orientation,
-                    interpolation: BoneKeyframeInterpolation::build(
-                        &prev.interpolation_x,
-                        &prev.interpolation_y,
-                        &prev.interpolation_z,
-                        &prev.interpolation_r,
-                    ),
-                    local_transform_mix: None,
-                    enable_physics: prev.is_physics_simulation_enabled,
-                    disable_physics: false,
-                }
-            }
-            (None, Some(next)) => {
-                // 只有后帧，使用后帧数据
-                BoneFrameTransform {
-                    translation: next.translation,
-                    orientation: next.orientation,
-                    interpolation: BoneKeyframeInterpolation::build(
-                        &next.interpolation_x,
-                        &next.interpolation_y,
-                        &next.interpolation_z,
-                        &next.interpolation_r,
-                    ),
-                    local_transform_mix: None,
-                    enable_physics: next.is_physics_simulation_enabled,
-                    disable_physics: false,
-                }
-            }
-            (None, None) => {
-                // 无关键帧
-                BoneFrameTransform::default()
+        let prev_kf = self
+            .keyframes
+            .range(..=frame_index)
+            .next_back()
+            .map(|(_, kf)| kf);
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return Self::eval_exact(prev);
             }
         }
+        let next_kf = self
+            .keyframes
+            .range((Bound::Excluded(frame_index), Bound::Unbounded))
+            .next()
+            .map(|(_, kf)| kf);
+        Self::eval_from_bracket(frame_index, prev_kf, next_kf, bezier_factory)
     }
 
     fn seek_precisely(
@@ -292,28 +302,36 @@ impl MotionTrack for BoneMotionTrack {
         amount: f32,
         bezier_factory: &dyn BezierCurveFactory,
     ) -> Self::Frame {
-        let f0 = self.seek(frame_index, bezier_factory);
+        if !(amount > 0.0) {
+            return self.seek(frame_index, bezier_factory);
+        }
 
-        if amount > 0.0 {
-            let f1 = self.seek(frame_index.saturating_add(1), bezier_factory);
+        // 单次查找 (prev, next) 区间即可同时求值 frame_index 与 frame_index + 1：
+        // 数学上 frame_index + 1 必然落在同一个 (prev, next] 区间内，最坏仅 2 次 BTreeMap 查找。
+        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
+        let f0 = Self::eval_from_bracket(frame_index, prev_kf, next_kf, bezier_factory);
 
-            let local_transform_mix = match (f0.local_transform_mix, f1.local_transform_mix) {
-                (Some(a0), Some(a1)) => Some(lerp_f32(a0, a1, amount)),
-                (None, Some(a1)) => Some(amount * a1),
-                (Some(a0), None) => Some((1.0 - amount) * a0),
-                _ => None,
-            };
+        let next_frame = frame_index.saturating_add(1);
+        if next_frame == frame_index || prev_kf.is_none() || next_kf.is_none() {
+            return f0;
+        }
 
-            BoneFrameTransform {
-                translation: f0.translation.lerp(f1.translation, amount),
-                orientation: f0.orientation.slerp(f1.orientation, amount),
-                interpolation: f0.interpolation.lerp(f1.interpolation, amount),
-                local_transform_mix,
-                enable_physics: f0.enable_physics && f1.enable_physics,
-                disable_physics: f0.disable_physics || f1.disable_physics,
-            }
-        } else {
-            f0
+        let f1 = Self::eval_from_bracket(next_frame, prev_kf, next_kf, bezier_factory);
+
+        let local_transform_mix = match (f0.local_transform_mix, f1.local_transform_mix) {
+            (Some(a0), Some(a1)) => Some(lerp_f32(a0, a1, amount)),
+            (None, Some(a1)) => Some(amount * a1),
+            (Some(a0), None) => Some((1.0 - amount) * a0),
+            _ => None,
+        };
+
+        BoneFrameTransform {
+            translation: f0.translation.lerp(f1.translation, amount),
+            orientation: f0.orientation.slerp(f1.orientation, amount),
+            interpolation: f0.interpolation.lerp(f1.interpolation, amount),
+            local_transform_mix,
+            enable_physics: f0.enable_physics && f1.enable_physics,
+            disable_physics: f0.disable_physics || f1.disable_physics,
         }
     }
 
@@ -348,6 +366,33 @@ impl MorphMotionTrack {
     /// 移除关键帧
     pub fn remove_keyframe(&mut self, frame_index: u32) -> Option<MorphKeyframe> {
         self.keyframes.remove(&frame_index)
+    }
+
+    #[inline]
+    fn eval_from_bracket(
+        frame_index: u32,
+        prev_kf: Option<&MorphKeyframe>,
+        next_kf: Option<&MorphKeyframe>,
+    ) -> f32 {
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return prev.weight;
+            }
+        }
+        if let Some(next) = next_kf {
+            if next.frame_index == frame_index {
+                return next.weight;
+            }
+        }
+        match (prev_kf, next_kf) {
+            (Some(prev), Some(next)) => {
+                let coef = coefficient(prev.frame_index, next.frame_index, frame_index);
+                lerp_f32(prev.weight, next.weight, coef)
+            }
+            (Some(prev), None) => prev.weight,
+            (None, Some(next)) => next.weight,
+            (None, None) => 0.0,
+        }
     }
 
     /// 查找最近的前后关键帧（O(log K)）
@@ -397,24 +442,22 @@ impl MotionTrack for MorphMotionTrack {
     }
 
     fn seek(&self, frame_index: u32, _bezier_factory: &dyn BezierCurveFactory) -> Self::Frame {
-        // 精确匹配
-        if let Some(weight) = self.find(frame_index) {
-            return weight;
-        }
-
-        // 查找前后关键帧
-        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
-
-        match (prev_kf, next_kf) {
-            (Some(prev), Some(next)) => {
-                // Morph 使用线性插值
-                let coef = coefficient(prev.frame_index, next.frame_index, frame_index);
-                lerp_f32(prev.weight, next.weight, coef)
+        let prev_kf = self
+            .keyframes
+            .range(..=frame_index)
+            .next_back()
+            .map(|(_, kf)| kf);
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return prev.weight;
             }
-            (Some(prev), None) => prev.weight,
-            (None, Some(next)) => next.weight,
-            (None, None) => 0.0,
         }
+        let next_kf = self
+            .keyframes
+            .range((Bound::Excluded(frame_index), Bound::Unbounded))
+            .next()
+            .map(|(_, kf)| kf);
+        Self::eval_from_bracket(frame_index, prev_kf, next_kf)
     }
 
     fn seek_precisely(
@@ -423,14 +466,20 @@ impl MotionTrack for MorphMotionTrack {
         amount: f32,
         bezier_factory: &dyn BezierCurveFactory,
     ) -> Self::Frame {
-        let w0 = self.seek(frame_index, bezier_factory);
-
-        if amount > 0.0 {
-            let w1 = self.seek(frame_index.saturating_add(1), bezier_factory);
-            lerp_f32(w0, w1, amount)
-        } else {
-            w0
+        if !(amount > 0.0) {
+            return self.seek(frame_index, bezier_factory);
         }
+
+        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
+        let w0 = Self::eval_from_bracket(frame_index, prev_kf, next_kf);
+
+        let next_frame = frame_index.saturating_add(1);
+        if next_frame == frame_index || prev_kf.is_none() || next_kf.is_none() {
+            return w0;
+        }
+
+        let w1 = Self::eval_from_bracket(next_frame, prev_kf, next_kf);
+        lerp_f32(w0, w1, amount)
     }
 
     fn len(&self) -> usize {
@@ -656,29 +705,34 @@ impl CameraMotionTrack {
         }
     }
 
-    /// 求值指定帧的原始参数（整数帧，不经过 compute_camera_transform）
-    fn seek_raw(
-        &self,
+    fn eval_raw_from_bracket(
         frame_index: u32,
+        prev_kf: Option<&CameraKeyframe>,
+        next_kf: Option<&CameraKeyframe>,
         bezier_factory: &dyn BezierCurveFactory,
     ) -> CameraRawFrame {
-        if self.keyframes.is_empty() {
-            return CameraRawFrame::default();
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return CameraRawFrame {
+                    look_at: prev.look_at,
+                    angle: prev.angle,
+                    distance: prev.distance,
+                    fov: prev.fov,
+                    is_perspective: prev.is_perspective,
+                };
+            }
         }
-
-        // 精确匹配
-        if let Some(kf) = self.keyframes.get(&frame_index) {
-            return CameraRawFrame {
-                look_at: kf.look_at,
-                angle: kf.angle,
-                distance: kf.distance,
-                fov: kf.fov,
-                is_perspective: kf.is_perspective,
-            };
+        if let Some(next) = next_kf {
+            if next.frame_index == frame_index {
+                return CameraRawFrame {
+                    look_at: next.look_at,
+                    angle: next.angle,
+                    distance: next.distance,
+                    fov: next.fov,
+                    is_perspective: next.is_perspective,
+                };
+            }
         }
-
-        // 查找前后关键帧
-        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
 
         match (prev_kf, next_kf) {
             (Some(prev), Some(next)) => {
@@ -695,6 +749,40 @@ impl CameraMotionTrack {
             },
             (None, None) => CameraRawFrame::default(),
         }
+    }
+
+    /// 求值指定帧的原始参数（整数帧，不经过 compute_camera_transform）
+    fn seek_raw(
+        &self,
+        frame_index: u32,
+        bezier_factory: &dyn BezierCurveFactory,
+    ) -> CameraRawFrame {
+        if self.keyframes.is_empty() {
+            return CameraRawFrame::default();
+        }
+
+        let prev_kf = self
+            .keyframes
+            .range(..=frame_index)
+            .next_back()
+            .map(|(_, kf)| kf);
+        if let Some(prev) = prev_kf {
+            if prev.frame_index == frame_index {
+                return CameraRawFrame {
+                    look_at: prev.look_at,
+                    angle: prev.angle,
+                    distance: prev.distance,
+                    fov: prev.fov,
+                    is_perspective: prev.is_perspective,
+                };
+            }
+        }
+        let next_kf = self
+            .keyframes
+            .range((Bound::Excluded(frame_index), Bound::Unbounded))
+            .next()
+            .map(|(_, kf)| kf);
+        Self::eval_raw_from_bracket(frame_index, prev_kf, next_kf, bezier_factory)
     }
 
     /// 求值指定帧（整数帧）
@@ -722,38 +810,47 @@ impl CameraMotionTrack {
         amount: f32,
         bezier_factory: &dyn BezierCurveFactory,
     ) -> CameraFrameTransform {
-        let f0 = self.seek_raw(frame_index, bezier_factory);
+        if self.keyframes.is_empty() {
+            return CameraFrameTransform::default();
+        }
+        if !(amount > 0.0) {
+            return self.seek(frame_index, bezier_factory);
+        }
 
-        if amount > 0.0 {
-            let f1 = self.seek_raw(frame_index.saturating_add(1), bezier_factory);
+        let (prev_kf, next_kf) = self.search_closest_keyframes(frame_index);
+        let f0 = Self::eval_raw_from_bracket(frame_index, prev_kf, next_kf, bezier_factory);
 
-            let raw = CameraRawFrame {
-                look_at: f0.look_at.lerp(f1.look_at, amount),
-                angle: Vec3::new(
-                    lerp_f32(f0.angle.x, f1.angle.x, amount),
-                    lerp_f32(f0.angle.y, f1.angle.y, amount),
-                    lerp_f32(f0.angle.z, f1.angle.z, amount),
-                ),
-                distance: lerp_f32(f0.distance, f1.distance, amount),
-                fov: lerp_f32(f0.fov, f1.fov, amount),
-                is_perspective: f0.is_perspective,
-            };
-            Self::compute_camera_transform(
-                raw.look_at,
-                raw.angle,
-                raw.distance,
-                raw.fov,
-                raw.is_perspective,
-            )
-        } else {
-            Self::compute_camera_transform(
+        let next_frame = frame_index.saturating_add(1);
+        if next_frame == frame_index || prev_kf.is_none() || next_kf.is_none() {
+            return Self::compute_camera_transform(
                 f0.look_at,
                 f0.angle,
                 f0.distance,
                 f0.fov,
                 f0.is_perspective,
-            )
+            );
         }
+
+        let f1 = Self::eval_raw_from_bracket(next_frame, prev_kf, next_kf, bezier_factory);
+
+        let raw = CameraRawFrame {
+            look_at: f0.look_at.lerp(f1.look_at, amount),
+            angle: Vec3::new(
+                lerp_f32(f0.angle.x, f1.angle.x, amount),
+                lerp_f32(f0.angle.y, f1.angle.y, amount),
+                lerp_f32(f0.angle.z, f1.angle.z, amount),
+            ),
+            distance: lerp_f32(f0.distance, f1.distance, amount),
+            fov: lerp_f32(f0.fov, f1.fov, amount),
+            is_perspective: f0.is_perspective,
+        };
+        Self::compute_camera_transform(
+            raw.look_at,
+            raw.angle,
+            raw.distance,
+            raw.fov,
+            raw.is_perspective,
+        )
     }
 
     /// 在两个关键帧之间插值原始参数（使用贝塞尔曲线）
@@ -809,5 +906,239 @@ impl CameraMotionTrack {
 impl Default for CameraMotionTrack {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::bezier_curve::BezierCurveCache;
+    use crate::animation::keyframe::CameraInterpolation;
+
+    fn make_bone_kf(
+        frame_index: u32,
+        translation: Vec3,
+        orientation: Quat,
+        interp: [u8; 4],
+        physics: bool,
+    ) -> BoneKeyframe {
+        BoneKeyframe {
+            frame_index,
+            translation,
+            orientation: orientation.normalize(),
+            interpolation_x: interp,
+            interpolation_y: [interp[0], interp[2], interp[1], interp[3]],
+            interpolation_z: [20, 20, 107, 107],
+            interpolation_r: interp,
+            is_physics_simulation_enabled: physics,
+        }
+    }
+
+    fn ref_bone_seek(
+        track: &BoneMotionTrack,
+        frame_index: u32,
+        bezier: &dyn BezierCurveFactory,
+    ) -> BoneFrameTransform {
+        if let Some(frame) = track.find(frame_index) {
+            return frame;
+        }
+        let prev = track.keyframes.range(..=frame_index).next_back().map(|(_, kf)| kf);
+        let next = track
+            .keyframes
+            .range((Bound::Excluded(frame_index), Bound::Unbounded))
+            .next()
+            .map(|(_, kf)| kf);
+        BoneMotionTrack::eval_from_bracket(frame_index, prev, next, bezier)
+    }
+
+    fn ref_bone_seek_precisely(
+        track: &BoneMotionTrack,
+        frame_index: u32,
+        amount: f32,
+        bezier: &dyn BezierCurveFactory,
+    ) -> BoneFrameTransform {
+        let f0 = ref_bone_seek(track, frame_index, bezier);
+        if amount > 0.0 {
+            let f1 = ref_bone_seek(track, frame_index.saturating_add(1), bezier);
+            let local_transform_mix = match (f0.local_transform_mix, f1.local_transform_mix) {
+                (Some(a0), Some(a1)) => Some(lerp_f32(a0, a1, amount)),
+                (None, Some(a1)) => Some(amount * a1),
+                (Some(a0), None) => Some((1.0 - amount) * a0),
+                _ => None,
+            };
+            BoneFrameTransform {
+                translation: f0.translation.lerp(f1.translation, amount),
+                orientation: f0.orientation.slerp(f1.orientation, amount),
+                interpolation: f0.interpolation.lerp(f1.interpolation, amount),
+                local_transform_mix,
+                enable_physics: f0.enable_physics && f1.enable_physics,
+                disable_physics: f0.disable_physics || f1.disable_physics,
+            }
+        } else {
+            f0
+        }
+    }
+
+    #[test]
+    fn bone_track_seek_precisely_matches_reference_forward_reverse_and_boundaries() {
+        let bezier = BezierCurveCache::new();
+        let mut track = BoneMotionTrack::new();
+        // 空轨道
+        let empty = track.seek_precisely(5, 0.5, &bezier);
+        assert_eq!(empty.translation, Vec3::ZERO);
+        assert_eq!(empty.orientation, Quat::IDENTITY);
+
+        track.insert_keyframe(make_bone_kf(
+            10,
+            Vec3::new(0.0, 1.0, 2.0),
+            Quat::from_rotation_y(0.1),
+            [20, 20, 107, 107],
+            true,
+        ));
+        track.insert_keyframe(make_bone_kf(
+            20,
+            Vec3::new(10.0, -3.0, 4.0),
+            Quat::from_rotation_y(1.2),
+            [64, 10, 80, 120],
+            true,
+        ));
+        // 包含 physics true -> false 过渡区间
+        track.insert_keyframe(make_bone_kf(
+            30,
+            Vec3::new(-5.0, 2.0, 8.0),
+            Quat::from_rotation_x(0.8),
+            [30, 90, 60, 110],
+            false,
+        ));
+        track.insert_keyframe(make_bone_kf(
+            45,
+            Vec3::new(1.0, 0.0, -4.0),
+            Quat::from_rotation_z(-0.5),
+            [20, 20, 107, 107],
+            false,
+        ));
+
+        let mut frames = vec![0_u32, 5, 9, 10, 11, 14, 19, 20, 21, 25, 29, 30, 31, 44, 45, 46, 100, u32::MAX];
+        // 同时测试倒序与乱序 seek
+        frames.extend(frames.clone().into_iter().rev());
+        let amounts = [0.0_f32, -0.0, 0.1, 0.33, 0.5, 0.75, 0.99];
+
+        for frame in frames {
+            for &amount in &amounts {
+                let actual = track.seek_precisely(frame, amount, &bezier);
+                let expected = ref_bone_seek_precisely(&track, frame, amount, &bezier);
+                assert!(
+                    (actual.translation - expected.translation).length() < 1e-5,
+                    "translation mismatch at frame={frame} amount={amount}: {:?} vs {:?}",
+                    actual.translation,
+                    expected.translation
+                );
+                assert!(
+                    actual.orientation.dot(expected.orientation).abs() > 1.0 - 1e-5,
+                    "orientation mismatch at frame={frame} amount={amount}: {:?} vs {:?}",
+                    actual.orientation,
+                    expected.orientation
+                );
+                assert_eq!(actual.enable_physics, expected.enable_physics, "frame={frame} amount={amount}");
+                assert_eq!(actual.disable_physics, expected.disable_physics, "frame={frame} amount={amount}");
+                match (actual.local_transform_mix, expected.local_transform_mix) {
+                    (Some(a), Some(b)) => assert!((a - b).abs() < 1e-6, "frame={frame} amount={amount}"),
+                    (None, None) => {}
+                    other => panic!("mix mismatch at frame={frame} amount={amount}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn morph_and_camera_tracks_seek_precisely_match_boundaries_and_reverse_order() {
+        let bezier = BezierCurveCache::new();
+        let mut morph = MorphMotionTrack::new();
+        assert_eq!(morph.seek_precisely(0, 0.5, &bezier), 0.0);
+        morph.insert_keyframe(MorphKeyframe { frame_index: 5, weight: 0.2 });
+        morph.insert_keyframe(MorphKeyframe { frame_index: 15, weight: 1.0 });
+        morph.insert_keyframe(MorphKeyframe { frame_index: 25, weight: 0.0 });
+
+        for frame in [0_u32, 4, 5, 6, 10, 14, 15, 20, 24, 25, 30, u32::MAX]
+            .into_iter()
+            .chain([30_u32, 25, 20, 15, 10, 5, 0])
+        {
+            for amount in [0.0_f32, 0.25, 0.5, 0.9] {
+                let w0 = morph.seek(frame, &bezier);
+                let w1 = morph.seek(frame.saturating_add(1), &bezier);
+                let expected = if amount > 0.0 { lerp_f32(w0, w1, amount) } else { w0 };
+                let actual = morph.seek_precisely(frame, amount, &bezier);
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "morph mismatch at frame={frame} amount={amount}: {actual} vs {expected}"
+                );
+            }
+        }
+
+        let mut cam = CameraMotionTrack::new();
+        let default_cam = cam.seek_precisely(10, 0.5, &bezier);
+        assert_eq!(default_cam.fov, 30.0);
+
+        let interp = CameraInterpolation {
+            lookat_x: [20, 20, 107, 107],
+            lookat_y: [40, 10, 90, 120],
+            lookat_z: [20, 20, 107, 107],
+            angle: [30, 80, 90, 110],
+            distance: [20, 20, 107, 107],
+            fov: [50, 20, 80, 100],
+        };
+        cam.insert_keyframe(CameraKeyframe {
+            frame_index: 10,
+            look_at: Vec3::new(0.0, 5.0, 0.0),
+            angle: Vec3::new(0.1, 0.2, 0.0),
+            distance: 20.0,
+            fov: 30.0,
+            is_perspective: true,
+            interpolation: interp.clone(),
+        });
+        cam.insert_keyframe(CameraKeyframe {
+            frame_index: 20,
+            look_at: Vec3::new(4.0, 8.0, -2.0),
+            angle: Vec3::new(0.3, 0.8, 0.1),
+            distance: 35.0,
+            fov: 45.0,
+            is_perspective: true,
+            interpolation: interp,
+        });
+
+        for frame in [0_u32, 9, 10, 11, 15, 19, 20, 25, u32::MAX]
+            .into_iter()
+            .chain([25_u32, 20, 15, 10, 0])
+        {
+            for amount in [0.0_f32, 0.3, 0.7] {
+                let actual = cam.seek_precisely(frame, amount, &bezier);
+                let f0 = cam.seek_raw(frame, &bezier);
+                let expected = if amount > 0.0 {
+                    let f1 = cam.seek_raw(frame.saturating_add(1), &bezier);
+                    CameraMotionTrack::compute_camera_transform(
+                        f0.look_at.lerp(f1.look_at, amount),
+                        Vec3::new(
+                            lerp_f32(f0.angle.x, f1.angle.x, amount),
+                            lerp_f32(f0.angle.y, f1.angle.y, amount),
+                            lerp_f32(f0.angle.z, f1.angle.z, amount),
+                        ),
+                        lerp_f32(f0.distance, f1.distance, amount),
+                        lerp_f32(f0.fov, f1.fov, amount),
+                        f0.is_perspective,
+                    )
+                } else {
+                    CameraMotionTrack::compute_camera_transform(
+                        f0.look_at,
+                        f0.angle,
+                        f0.distance,
+                        f0.fov,
+                        f0.is_perspective,
+                    )
+                };
+                assert!((actual.position - expected.position).length() < 1e-4, "cam pos frame={frame} amount={amount}");
+                assert!((actual.rotation - expected.rotation).length() < 1e-4, "cam rot frame={frame} amount={amount}");
+                assert!((actual.fov - expected.fov).abs() < 1e-5, "cam fov frame={frame} amount={amount}");
+            }
+        }
     }
 }

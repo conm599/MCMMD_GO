@@ -392,9 +392,14 @@ public final class RagdollManager {
         params[3] = handoffVel[2];
         // [4] yaw（弧度，速度换算用）
         params[4] = entity.yBodyRot * DEGREES_TO_RADIANS;
-        // [5] 厚度 / [6] 摩擦 / [7] 恢复 / [8] 线阻尼 / [9] 角阻尼：0 = 引擎默认（lab 手感）
+        // [5] 厚度 / [6] 摩擦 / [7] 恢复 / [8] 线阻尼 / [9] 角阻尼：启动时按实时配置写入基准值或随机扰动
+        params[6] = ConfigManager.getRagdollFriction();
+        params[7] = ConfigManager.getRagdollRestitution();
+        params[8] = ConfigManager.getRagdollLinearDamping();
+        params[9] = ConfigManager.getRagdollAngularDamping();
         // [10] 重力 Y（模型单位/s²）。必须显式给，不能留 0 走引擎默认：
         //      引擎默认是 -9.81 / 0.09，只在模型缩放 = 1.0 时才与真实重力一致。
+        //      此处保持未乘 ragdollGravityMultiplier 的基准重力，启用物理时统一乘一次避免双重相乘。
         params[10] = GRAVITY_METERS_PER_SEC2 / unitToMeter;
         // [11] 关节强度（用户配置；引擎侧默认 1.40）
         params[11] = ConfigManager.getRagdollJointStrength();
@@ -825,12 +830,30 @@ public final class RagdollManager {
         lastCloseEyesOnDeath = closeEyesOnDeath;
         safeSetCloseEyesOnDeath(closeEyesOnDeath);
         params[11] = ConfigManager.getRagdollJointStrength();
+        float baseFriction = ConfigManager.getRagdollFriction();
+        float baseRestitution = ConfigManager.getRagdollRestitution();
+        float baseLinearDamping = ConfigManager.getRagdollLinearDamping();
+        float baseAngularDamping = ConfigManager.getRagdollAngularDamping();
+        float baseGravityMultiplier = ConfigManager.getRagdollGravityMultiplier();
         if (ConfigManager.isRagdollRandomPhysicsEnabled()) {
-            applyRandomPhysicsParams(
+            RagdollPhysicsParamsHelper.applyRandomPhysicsParams(
                     params,
                     java.util.concurrent.ThreadLocalRandom.current(),
                     ConfigManager.getRagdollRandomPhysicsMin(),
-                    ConfigManager.getRagdollRandomPhysicsMax());
+                    ConfigManager.getRagdollRandomPhysicsMax(),
+                    baseFriction,
+                    baseRestitution,
+                    baseLinearDamping,
+                    baseAngularDamping,
+                    baseGravityMultiplier);
+        } else {
+            RagdollPhysicsParamsHelper.applyPhysicsBaseParams(
+                    params,
+                    baseFriction,
+                    baseRestitution,
+                    baseLinearDamping,
+                    baseAngularDamping,
+                    baseGravityMultiplier);
         }
         params[15] = nextRagdollRandomSeed();
         boolean worldInteraction = ConfigManager.isRagdollWorldInteractionEnabled();

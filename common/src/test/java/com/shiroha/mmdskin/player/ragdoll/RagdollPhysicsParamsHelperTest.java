@@ -66,4 +66,62 @@ class RagdollPhysicsParamsHelperTest {
         assertTrue(fallingFaster[0] > 4.0f);
         assertEquals(-10.2f, fallingFaster[1], 1e-3f);
     }
+
+    @Test
+    void applyPhysicsBaseParamsWritesClampedValuesAndHandlesInvalidInputs() {
+        float[] params = new float[20];
+        params[10] = -100.0f;
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(params, 1.35f, 0.45f, 0.60f, 0.80f, 2.0f);
+
+        assertEquals(1.35f, params[6], 1e-4f);
+        assertEquals(0.45f, params[7], 1e-4f);
+        assertEquals(0.60f, params[8], 1e-4f);
+        assertEquals(0.80f, params[9], 1e-4f);
+        assertEquals(-200.0f, params[10], 1e-3f);
+
+        // 越界与 NaN 安全回退/钳制
+        float[] edge = new float[20];
+        edge[10] = -100.0f;
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(edge, Float.NaN, 5.0f, 2.0f, -1.0f, 9.0f);
+        assertEquals(0.70f, edge[6], 1e-4f);
+        assertEquals(1.00f, edge[7], 1e-4f);
+        assertEquals(0.99f, edge[8], 1e-4f);
+        assertEquals(0.00f, edge[9], 1e-4f);
+        assertEquals(-300.0f, edge[10], 1e-3f);
+
+        // 短数组不崩溃
+        float[] shortArr = new float[5];
+        shortArr[4] = 0.5f;
+        RagdollPhysicsParamsHelper.applyPhysicsBaseParams(shortArr, 1.0f, 0.5f, 0.5f, 0.5f, 1.5f);
+        assertEquals(0.5f, shortArr[4], 1e-4f);
+    }
+
+    @Test
+    void applyRandomPhysicsParamsRespectsCustomFiveBaseParamsAndBounds() {
+        Random rng = new Random(999L);
+        for (int i = 0; i < 64; i++) {
+            float[] defaults = new float[20];
+            defaults[10] = -100.0f;
+            RagdollPhysicsParamsHelper.applyRandomPhysicsParams(
+                    defaults, rng, 0.20f, 1.70f,
+                    0.70f, 0.04f, 0.22f, 0.55f, 1.00f);
+            assertTrue(defaults[6] >= 0.50f - 1e-4f && defaults[6] <= 0.90f + 1e-4f);
+            assertTrue(defaults[7] >= 0.01f - 1e-4f && defaults[7] <= 0.10f + 1e-4f);
+            assertTrue(defaults[8] >= 0.12f - 1e-4f && defaults[8] <= 0.34f + 1e-4f);
+            assertTrue(defaults[9] >= 0.38f - 1e-4f && defaults[9] <= 0.72f + 1e-4f);
+            assertTrue(defaults[10] <= -90.0f + 1e-3f && defaults[10] >= -112.0f - 1e-3f);
+
+            float[] custom = new float[20];
+            custom[10] = -100.0f;
+            RagdollPhysicsParamsHelper.applyRandomPhysicsParams(
+                    custom, rng, 0.50f, 1.50f,
+                    1.50f, 0.80f, 0.95f, 0.05f, 2.00f);
+            assertTrue(custom[6] >= 1.30f - 1e-4f && custom[6] <= 1.70f + 1e-4f);
+            assertTrue(custom[7] >= 0.77f - 1e-4f && custom[7] <= 0.86f + 1e-4f);
+            assertTrue(custom[8] >= 0.85f - 1e-4f && custom[8] <= 0.99f + 1e-4f);
+            assertTrue(custom[9] >= 0.00f - 1e-4f && custom[9] <= 0.22f + 1e-4f);
+            assertTrue(custom[10] <= -180.0f + 1e-3f && custom[10] >= -224.0f - 1e-3f);
+            assertTrue(custom[11] >= 0.50f - 1e-4f && custom[11] <= 1.50f + 1e-4f);
+        }
+    }
 }

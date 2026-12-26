@@ -1,5 +1,6 @@
 //! 负责解析 VMD 动画文件。
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
@@ -11,11 +12,15 @@ use crate::morph::MorphManager;
 use crate::skeleton::BoneManager;
 use crate::{MmdError, Result};
 
+use super::bezier_curve::BezierCurveCache;
 use super::keyframe::{
     BoneKeyframe, CameraInterpolation, CameraKeyframe, IkKeyframe, MorphKeyframe,
 };
 use super::motion::Motion;
-use super::motion_track::{BoneFrameTransform, CameraFrameTransform};
+use super::motion_track::{
+    BoneFrameTransform, BoneMotionTrack, CameraFrameTransform, CameraMotionTrack, IkMotionTrack,
+    MorphMotionTrack, MotionTrack,
+};
 
 /// VMD 文件头
 const VMD_HEADER_V1: &[u8] = b"Vocaloid Motion Data file";
@@ -428,47 +433,161 @@ fn decode_shift_jis(bytes: &[u8]) -> String {
     decoded.into_owned()
 }
 
+/// 预编译的 VMD 轨道 -> 模型索引绑定表（消除每帧 HashMap 查找与字符串比较）
+#[derive(Debug, Clone, Default)]
+pub struct VmdTrackBinding {
+    /// `(bone_track_idx, bone_idx)`
+    bone_map: Vec<(usize, usize)>,
+    /// `(morph_track_idx, morph_idx)`
+    morph_map: Vec<(usize, usize)>,
+    /// `(ik_track_idx, ik_solver_idx)`
+    ik_map: Vec<(usize, usize)>,
+}
+
 /// VMD 动画（运行时使用）
+///
+/// 内部使用紧凑 `Vec` 存储轨道并配合 `VmdTrackBinding`，播放热路径按连续下标访问，
+/// 消除重复的 `HashMap` 查找与 IK 名称线性扫描。
 #[derive(Debug, Clone)]
 pub struct VmdAnimation {
-    /// Motion 数据
-    motion: Motion,
+    bone_tracks: Vec<(String, BoneMotionTrack)>,
+    bone_name_to_idx: HashMap<String, usize>,
+    morph_tracks: Vec<(String, MorphMotionTrack)>,
+    morph_name_to_idx: HashMap<String, usize>,
+    ik_tracks: Vec<(String, IkMotionTrack)>,
+    camera_track: CameraMotionTrack,
+    bezier_cache: BezierCurveCache,
+    max_frame_cached: u32,
 }
 
 impl VmdAnimation {
     /// 从 VmdFile 创建
     pub fn from_vmd_file(vmd: VmdFile) -> Self {
-        Self { motion: vmd.motion }
+        Self::from_motion(vmd.motion)
     }
 
-    /// 从 Motion 数据直接创建（供 FBX 等外部格式使用）
+    /// 从 Motion 数据直接创建（消费所有权，零轨道拷贝）
     pub fn from_motion(motion: Motion) -> Self {
-        Self { motion }
+        let max_frame_cached = motion.duration();
+        let mut bone_tracks = Vec::with_capacity(motion.bone_tracks.len());
+        let mut bone_name_to_idx = HashMap::with_capacity(motion.bone_tracks.len());
+        for (name, track) in motion.bone_tracks {
+            let idx = bone_tracks.len();
+            bone_name_to_idx.insert(name.clone(), idx);
+            bone_tracks.push((name, track));
+        }
+
+        let mut morph_tracks = Vec::with_capacity(motion.morph_tracks.len());
+        let mut morph_name_to_idx = HashMap::with_capacity(motion.morph_tracks.len());
+        for (name, track) in motion.morph_tracks {
+            let idx = morph_tracks.len();
+            morph_name_to_idx.insert(name.clone(), idx);
+            morph_tracks.push((name, track));
+        }
+
+        let ik_tracks: Vec<(String, IkMotionTrack)> = motion.ik_tracks.into_iter().collect();
+
+        Self {
+            bone_tracks,
+            bone_name_to_idx,
+            morph_tracks,
+            morph_name_to_idx,
+            ik_tracks,
+            camera_track: motion.camera_track,
+            bezier_cache: BezierCurveCache::new(),
+            max_frame_cached,
+        }
     }
 
-    /// 获取 Motion 可变引用（用于 FBX 重定向姿态校正等后处理）
-    pub fn motion_mut(&mut self) -> &mut Motion {
-        &mut self.motion
+    /// 按名称获取骨骼轨道可变引用（用于 FBX 重定向姿态校正等加载期后处理）
+    pub fn get_bone_track_mut(&mut self, name: &str) -> Option<&mut BoneMotionTrack> {
+        let idx = *self.bone_name_to_idx.get(name)?;
+        self.bone_tracks.get_mut(idx).map(|(_, track)| track)
+    }
+
+    /// 预编译当前动画轨道到指定模型的骨骼 / Morph / IK 索引映射
+    pub fn compile_binding(
+        &self,
+        bone_manager: &BoneManager,
+        morph_manager: &MorphManager,
+    ) -> VmdTrackBinding {
+        let mut bone_map = Vec::with_capacity(self.bone_tracks.len());
+        for (track_idx, (bone_name, _)) in self.bone_tracks.iter().enumerate() {
+            if let Some(bone_idx) = bone_manager.find_bone_by_name(bone_name) {
+                bone_map.push((track_idx, bone_idx));
+            }
+        }
+
+        let mut morph_map = Vec::with_capacity(self.morph_tracks.len());
+        for (track_idx, (morph_name, _)) in self.morph_tracks.iter().enumerate() {
+            if let Some(morph_idx) = morph_manager.find_morph_by_name(morph_name) {
+                morph_map.push((track_idx, morph_idx));
+            }
+        }
+
+        let mut ik_map = Vec::with_capacity(self.ik_tracks.len());
+        for (track_idx, (ik_name, _)) in self.ik_tracks.iter().enumerate() {
+            if let Some(solver_idx) = bone_manager.find_ik_solver_by_name(ik_name) {
+                ik_map.push((track_idx, solver_idx));
+            }
+        }
+
+        VmdTrackBinding {
+            bone_map,
+            morph_map,
+            ik_map,
+        }
     }
 
     /// 是否包含相机数据
     pub fn has_camera(&self) -> bool {
-        self.motion.has_camera_data()
+        !self.camera_track.is_empty()
     }
 
     /// 是否包含骨骼数据
     pub fn has_bones(&self) -> bool {
-        !self.motion.bone_tracks.is_empty()
+        !self.bone_tracks.is_empty()
     }
 
     /// 是否包含表情数据
     pub fn has_morphs(&self) -> bool {
-        !self.motion.morph_tracks.is_empty()
+        !self.morph_tracks.is_empty()
     }
 
     /// 合并另一个动画的骨骼和 Morph 数据
     pub fn merge(&mut self, other: &VmdAnimation) {
-        self.motion.merge(&other.motion);
+        for (name, track) in &other.bone_tracks {
+            let idx = if let Some(&existing) = self.bone_name_to_idx.get(name) {
+                existing
+            } else {
+                let new_idx = self.bone_tracks.len();
+                self.bone_name_to_idx.insert(name.clone(), new_idx);
+                self.bone_tracks.push((name.clone(), BoneMotionTrack::new()));
+                new_idx
+            };
+            let entry = &mut self.bone_tracks[idx].1;
+            for keyframe in track.keyframes.values() {
+                entry.insert_keyframe(keyframe.clone());
+            }
+            self.max_frame_cached = self.max_frame_cached.max(entry.max_frame_index());
+        }
+
+        for (name, track) in &other.morph_tracks {
+            let idx = if let Some(&existing) = self.morph_name_to_idx.get(name) {
+                existing
+            } else {
+                let new_idx = self.morph_tracks.len();
+                self.morph_name_to_idx.insert(name.clone(), new_idx);
+                self.morph_tracks
+                    .push((name.clone(), MorphMotionTrack::new()));
+                new_idx
+            };
+            let entry = &mut self.morph_tracks[idx].1;
+            for keyframe in track.keyframes.values() {
+                entry.insert_keyframe(keyframe.clone());
+            }
+            self.max_frame_cached = self.max_frame_cached.max(entry.max_frame_index());
+        }
     }
 
     /// 获取相机帧变换
@@ -476,12 +595,13 @@ impl VmdAnimation {
         let frame = frame.max(0.0);
         let frame_index = frame.floor() as u32;
         let amount = frame.fract();
-        self.motion.find_camera_transform(frame_index, amount)
+        self.camera_track
+            .seek_precisely(frame_index, amount, &self.bezier_cache)
     }
 
     /// 获取相机关键帧数量
     pub fn camera_keyframe_count(&self) -> u32 {
-        self.motion.camera_keyframe_count()
+        self.camera_track.len() as u32
     }
 
     /// 从文件路径加载
@@ -498,7 +618,7 @@ impl VmdAnimation {
 
     /// 获取最大帧数
     pub fn max_frame(&self) -> u32 {
-        self.motion.duration()
+        self.max_frame_cached
     }
 
     /// 获取骨骼帧变换
@@ -508,20 +628,27 @@ impl VmdAnimation {
         frame_index: u32,
         amount: f32,
     ) -> BoneFrameTransform {
-        self.motion.find_bone_transform(name, frame_index, amount)
+        if let Some(&idx) = self.bone_name_to_idx.get(name) {
+            self.bone_tracks[idx]
+                .1
+                .seek_precisely(frame_index, amount, &self.bezier_cache)
+        } else {
+            BoneFrameTransform::default()
+        }
     }
 
     /// 获取 Morph 权重
     pub fn get_morph_weight(&self, name: &str, frame_index: u32, amount: f32) -> f32 {
-        self.motion.find_morph_weight(name, frame_index, amount)
+        if let Some(&idx) = self.morph_name_to_idx.get(name) {
+            self.morph_tracks[idx]
+                .1
+                .seek_precisely(frame_index, amount, &self.bezier_cache)
+        } else {
+            0.0
+        }
     }
 
     /// 评估动画并应用到骨骼和 Morph
-    ///
-    /// # 参数
-    /// - `frame`: 浮点帧数（支持帧间插值）
-    /// - `bone_manager`: 骨骼管理器
-    /// - `morph_manager`: Morph 管理器
     pub fn evaluate(
         &self,
         frame: f32,
@@ -531,13 +658,81 @@ impl VmdAnimation {
         self.evaluate_with_weight(frame, 1.0, bone_manager, morph_manager);
     }
 
-    /// 带权重评估动画
-    ///
-    /// # 参数
-    /// - `frame`: 浮点帧数
-    /// - `weight`: 混合权重 [0, 1]
-    /// - `bone_manager`: 骨骼管理器
-    /// - `morph_manager`: Morph 管理器
+    /// 使用预编译绑定表评估动画（热路径零 HashMap 查找、零字符串比较）
+    pub fn evaluate_with_binding(
+        &self,
+        frame: f32,
+        weight: f32,
+        binding: &VmdTrackBinding,
+        bone_manager: &mut BoneManager,
+        morph_manager: &mut MorphManager,
+    ) {
+        let frame = frame.max(0.0);
+        let frame_index = frame.floor() as u32;
+        let amount = frame.fract();
+
+        for &(track_idx, bone_idx) in &binding.bone_map {
+            let raw = self.bone_tracks[track_idx]
+                .1
+                .seek_precisely(frame_index, amount, &self.bezier_cache);
+            let translation = bone_manager.convert_vmd_translation(raw.translation);
+            let orientation = bone_manager.convert_vmd_rotation(raw.orientation);
+            Self::apply_bone_transform(bone_manager, bone_idx, translation, orientation, weight);
+        }
+
+        for &(track_idx, morph_idx) in &binding.morph_map {
+            let morph_weight = self.morph_tracks[track_idx]
+                .1
+                .seek_precisely(frame_index, amount, &self.bezier_cache);
+            Self::apply_morph_weight(morph_manager, morph_idx, morph_weight, weight);
+        }
+
+        if weight >= 1.0 {
+            for &(track_idx, solver_idx) in &binding.ik_map {
+                let enabled = self.ik_tracks[track_idx].1.is_enabled_at(frame_index);
+                bone_manager.set_ik_enabled(solver_idx, enabled);
+            }
+        }
+    }
+
+    #[inline]
+    fn apply_bone_transform(
+        bone_manager: &mut BoneManager,
+        bone_idx: usize,
+        translation: Vec3,
+        orientation: Quat,
+        weight: f32,
+    ) {
+        if weight >= 1.0 {
+            bone_manager.set_bone_translation(bone_idx, translation);
+            bone_manager.set_bone_rotation(bone_idx, orientation);
+        } else if weight > 0.0 {
+            if let Some(bone) = bone_manager.get_bone(bone_idx) {
+                let blended_translation = bone.animation_translate.lerp(translation, weight);
+                let blended_rotation = bone.animation_rotate.slerp(orientation, weight);
+                bone_manager.set_bone_translation(bone_idx, blended_translation);
+                bone_manager.set_bone_rotation(bone_idx, blended_rotation);
+            }
+        }
+    }
+
+    #[inline]
+    fn apply_morph_weight(
+        morph_manager: &mut MorphManager,
+        morph_idx: usize,
+        morph_weight: f32,
+        weight: f32,
+    ) {
+        if weight >= 1.0 {
+            morph_manager.set_morph_weight(morph_idx, morph_weight);
+        } else if weight > 0.0 {
+            let current = morph_manager.get_morph_weight(morph_idx);
+            let blended = current + (morph_weight - current) * weight;
+            morph_manager.set_morph_weight(morph_idx, blended);
+        }
+    }
+
+    /// 带权重评估动画（直接遍历紧凑轨道 Vec，消除重复的动画侧 HashMap 查找）
     pub fn evaluate_with_weight(
         &self,
         frame: f32,
@@ -549,52 +744,25 @@ impl VmdAnimation {
         let frame_index = frame.floor() as u32;
         let amount = frame.fract();
 
-        // 应用骨骼动画
-        for bone_name in self.motion.bone_track_names() {
+        for (bone_name, track) in &self.bone_tracks {
             if let Some(bone_idx) = bone_manager.find_bone_by_name(bone_name) {
-                let raw = self
-                    .motion
-                    .find_bone_transform(bone_name, frame_index, amount);
-                // VMD 数据经过左手→右手转换，VRM 需要额外做 Y 轴 180° 镜像
+                let raw = track.seek_precisely(frame_index, amount, &self.bezier_cache);
                 let translation = bone_manager.convert_vmd_translation(raw.translation);
                 let orientation = bone_manager.convert_vmd_rotation(raw.orientation);
-
-                if weight >= 1.0 {
-                    bone_manager.set_bone_translation(bone_idx, translation);
-                    bone_manager.set_bone_rotation(bone_idx, orientation);
-                } else if weight > 0.0 {
-                    if let Some(bone) = bone_manager.get_bone(bone_idx) {
-                        let blended_translation =
-                            bone.animation_translate.lerp(translation, weight);
-                        let blended_rotation = bone.animation_rotate.slerp(orientation, weight);
-                        bone_manager.set_bone_translation(bone_idx, blended_translation);
-                        bone_manager.set_bone_rotation(bone_idx, blended_rotation);
-                    }
-                }
+                Self::apply_bone_transform(bone_manager, bone_idx, translation, orientation, weight);
             }
         }
 
-        // 应用 Morph 动画
-        for morph_name in self.motion.morph_track_names() {
+        for (morph_name, track) in &self.morph_tracks {
             if let Some(morph_idx) = morph_manager.find_morph_by_name(morph_name) {
-                let morph_weight = self
-                    .motion
-                    .find_morph_weight(morph_name, frame_index, amount);
-
-                if weight >= 1.0 {
-                    morph_manager.set_morph_weight(morph_idx, morph_weight);
-                } else if weight > 0.0 {
-                    let current = morph_manager.get_morph_weight(morph_idx);
-                    let blended = current + (morph_weight - current) * weight;
-                    morph_manager.set_morph_weight(morph_idx, blended);
-                }
+                let morph_weight = track.seek_precisely(frame_index, amount, &self.bezier_cache);
+                Self::apply_morph_weight(morph_manager, morph_idx, morph_weight, weight);
             }
         }
 
-        // 应用 IK 启用/禁用状态
-        for ik_name in self.motion.ik_track_names() {
-            let enabled = self.motion.is_ik_enabled(ik_name, frame_index);
-            if weight >= 1.0 {
+        if weight >= 1.0 {
+            for (ik_name, track) in &self.ik_tracks {
+                let enabled = track.is_enabled_at(frame_index);
                 bone_manager.set_ik_enabled_by_name(ik_name, enabled);
             }
         }
@@ -602,21 +770,126 @@ impl VmdAnimation {
 
     /// 检查是否包含骨骼轨道
     pub fn contains_bone_track(&self, name: &str) -> bool {
-        self.motion.contains_bone_track(name)
+        self.bone_name_to_idx.contains_key(name)
     }
 
     /// 检查是否包含 Morph 轨道
     pub fn contains_morph_track(&self, name: &str) -> bool {
-        self.motion.contains_morph_track(name)
+        self.morph_name_to_idx.contains_key(name)
     }
 
     /// 获取骨骼轨道名称列表
     pub fn bone_track_names(&self) -> Vec<String> {
-        self.motion.bone_track_names().cloned().collect()
+        self.bone_tracks.iter().map(|(n, _)| n.clone()).collect()
     }
 
     /// 获取 Morph 轨道名称列表
     pub fn morph_track_names(&self) -> Vec<String> {
-        self.motion.morph_track_names().cloned().collect()
+        self.morph_tracks.iter().map(|(n, _)| n.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::morph::{Morph, MorphType};
+    use crate::skeleton::{BoneLink, IkConfig};
+
+    fn build_test_rig() -> (BoneManager, MorphManager) {
+        let mut bm = BoneManager::new();
+        let mut root = BoneLink::new("センター".to_string());
+        root.parent_index = -1;
+        bm.add_bone(root);
+
+        let mut ik_bone = BoneLink::new("左足ＩＫ".to_string());
+        ik_bone.parent_index = 0;
+        ik_bone.ik_config = Some(IkConfig {
+            target_bone: 0,
+            iterations: 4,
+            limit_angle: 0.5,
+            links: Vec::new(),
+        });
+        bm.add_bone(ik_bone);
+        bm.build_hierarchy();
+
+        let mut mm = MorphManager::new();
+        let mut blink = Morph::new("まばたき".to_string(), MorphType::Vertex);
+        blink.weight = 0.0;
+        mm.add_morph(blink);
+        (bm, mm)
+    }
+
+    #[test]
+    fn compiled_binding_matches_evaluate_with_weight_for_bones_morphs_and_ik() {
+        let mut motion = Motion::new();
+        motion.insert_bone_keyframe(
+            "センター",
+            BoneKeyframe {
+                frame_index: 0,
+                translation: Vec3::new(0.0, 0.0, 0.0),
+                orientation: Quat::IDENTITY,
+                interpolation_x: [20, 20, 107, 107],
+                interpolation_y: [20, 20, 107, 107],
+                interpolation_z: [20, 20, 107, 107],
+                interpolation_r: [20, 20, 107, 107],
+                is_physics_simulation_enabled: true,
+            },
+        );
+        motion.insert_bone_keyframe(
+            "センター",
+            BoneKeyframe {
+                frame_index: 10,
+                translation: Vec3::new(2.0, 4.0, -6.0),
+                orientation: Quat::from_rotation_y(1.0),
+                interpolation_x: [60, 10, 80, 120],
+                interpolation_y: [20, 20, 107, 107],
+                interpolation_z: [20, 20, 107, 107],
+                interpolation_r: [30, 80, 90, 110],
+                is_physics_simulation_enabled: true,
+            },
+        );
+        motion.insert_bone_keyframe(
+            "不存在骨骼",
+            BoneKeyframe {
+                frame_index: 5,
+                translation: Vec3::ONE,
+                orientation: Quat::IDENTITY,
+                interpolation_x: [20, 20, 107, 107],
+                interpolation_y: [20, 20, 107, 107],
+                interpolation_z: [20, 20, 107, 107],
+                interpolation_r: [20, 20, 107, 107],
+                is_physics_simulation_enabled: true,
+            },
+        );
+        motion.insert_morph_keyframe("まばたき", MorphKeyframe { frame_index: 0, weight: 0.0 });
+        motion.insert_morph_keyframe("まばたき", MorphKeyframe { frame_index: 10, weight: 1.0 });
+        motion.insert_ik_keyframe("左足ＩＫ", IkKeyframe::new(0, "左足ＩＫ".to_string(), true));
+        motion.insert_ik_keyframe("左足ＩＫ", IkKeyframe::new(6, "左足ＩＫ".to_string(), false));
+
+        let anim = VmdAnimation::from_motion(motion);
+        let (mut bm_ref, mut mm_ref) = build_test_rig();
+        let (mut bm_opt, mut mm_opt) = build_test_rig();
+        let binding = anim.compile_binding(&bm_opt, &mm_opt);
+
+        for (frame, weight) in [(0.0_f32, 1.0_f32), (3.4, 1.0), (6.0, 1.0), (7.5, 0.4), (10.0, 1.0), (2.2, 1.0)] {
+            anim.evaluate_with_weight(frame, weight, &mut bm_ref, &mut mm_ref);
+            anim.evaluate_with_binding(frame, weight, &binding, &mut bm_opt, &mut mm_opt);
+
+            let b_ref = bm_ref.get_bone(0).unwrap();
+            let b_opt = bm_opt.get_bone(0).unwrap();
+            assert!((b_ref.animation_translate - b_opt.animation_translate).length() < 1e-6);
+            assert!(b_ref.animation_rotate.dot(b_opt.animation_rotate).abs() > 1.0 - 1e-6);
+            assert!((mm_ref.get_morph_weight(0) - mm_opt.get_morph_weight(0)).abs() < 1e-6);
+
+            let solver_ref = bm_ref.find_ik_solver_by_name("左足ＩＫ").unwrap();
+            let solver_opt = bm_opt.find_ik_solver_by_name("左足ＩＫ").unwrap();
+            assert_eq!(solver_ref, solver_opt);
+        }
+
+        // get_bone_track_mut 可用于加载期姿态校正
+        let mut anim_mut = anim.clone();
+        assert!(anim_mut.get_bone_track_mut("センター").is_some());
+        assert!(anim_mut.get_bone_track_mut("缺失").is_none());
+        assert_eq!(anim_mut.max_frame(), 10);
     }
 }

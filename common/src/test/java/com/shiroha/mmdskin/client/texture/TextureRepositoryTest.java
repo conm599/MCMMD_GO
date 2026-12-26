@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -178,6 +179,91 @@ class TextureRepositoryTest {
         assertTrue(resource.isClosed());
         assertEquals(0, repository.residentCount());
         assertEquals(0L, repository.estimatedResidentBytes());
+        repository.close();
+    }
+
+    @Test
+    void shouldLimitUploadsPerTickAndDrainEntireQueueWithoutLoss() {
+        MutableClock clock = new MutableClock();
+        CountingDecoder decoder = new CountingDecoder();
+        FakeTextureDevice device = new FakeTextureDevice();
+        TextureRepository repository = new TextureRepository(
+                decoder, device, (modelHandle, textureIndex) -> Optional.empty(),
+                Runnable::run, clock, Duration.ofMinutes(1), Duration.ofSeconds(1),
+                1024L * 1024L, TextureRepository.DEFAULT_MAX_UPLOADS_PER_FRAME);
+
+        List<TextureKey> keys = new java.util.ArrayList<>();
+        for (int index = 0; index < 10; index++) {
+            TextureKey key = new TextureKey(Path.of("build", "texture", "batch_" + index + ".png"));
+            keys.add(key);
+            assertTrue(repository.acquire(key).isEmpty());
+        }
+        assertEquals(10, decoder.calls.get());
+        assertEquals(0, device.uploads.get());
+        assertEquals(10, repository.pendingCount());
+
+        repository.tick();
+        assertEquals(4, device.uploads.get());
+        assertEquals(4, repository.residentCount());
+        assertEquals(6, repository.pendingCount());
+
+        repository.tick();
+        assertEquals(8, device.uploads.get());
+        assertEquals(8, repository.residentCount());
+        assertEquals(2, repository.pendingCount());
+
+        repository.tick();
+        assertEquals(10, device.uploads.get());
+        assertEquals(10, repository.residentCount());
+        assertEquals(0, repository.pendingCount());
+
+        for (TextureKey key : keys) {
+            try (TextureLease lease = repository.acquire(key).orElseThrow()) {
+                assertFalse(lease.resource().isClosed());
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> new TextureRepository(
+                decoder, device, (modelHandle, textureIndex) -> Optional.empty(),
+                Runnable::run, clock, Duration.ofMinutes(1), Duration.ofSeconds(1), 1024L, 0));
+        repository.close();
+    }
+
+    @Test
+    void shouldNotConsumeUploadBudgetOnFailedDecodes() {
+        MutableClock clock = new MutableClock();
+        NativeTexturePort mixedDecoder = path -> {
+            if (path.contains("broken_")) {
+                throw new IllegalStateException("decode boom");
+            }
+            ByteBuffer pixels = ByteBuffer.allocateDirect(16);
+            return new NativeTexturePort.DecodedTexture(2, 2, true, pixels);
+        };
+        FakeTextureDevice device = new FakeTextureDevice();
+        TextureRepository repository = new TextureRepository(
+                mixedDecoder, device, (modelHandle, textureIndex) -> Optional.empty(),
+                Runnable::run, clock, Duration.ofMinutes(1), Duration.ofSeconds(1), 1024L, 2);
+
+        TextureKey broken1 = new TextureKey(Path.of("build", "texture", "broken_1.png"));
+        TextureKey broken2 = new TextureKey(Path.of("build", "texture", "broken_2.png"));
+        TextureKey ok1 = new TextureKey(Path.of("build", "texture", "ok_1.png"));
+        TextureKey ok2 = new TextureKey(Path.of("build", "texture", "ok_2.png"));
+        TextureKey ok3 = new TextureKey(Path.of("build", "texture", "ok_3.png"));
+
+        repository.acquire(broken1);
+        repository.acquire(broken2);
+        repository.acquire(ok1);
+        repository.acquire(ok2);
+        repository.acquire(ok3);
+
+        repository.tick();
+        assertEquals(2, device.uploads.get());
+        assertEquals(2, repository.residentCount());
+        assertEquals(1, repository.pendingCount());
+
+        repository.tick();
+        assertEquals(3, device.uploads.get());
+        assertEquals(3, repository.residentCount());
+        assertEquals(0, repository.pendingCount());
         repository.close();
     }
 
