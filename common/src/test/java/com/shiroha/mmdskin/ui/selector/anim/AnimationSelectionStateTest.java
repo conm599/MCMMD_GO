@@ -143,4 +143,25 @@ class AnimationSelectionStateTest {
         state.setSlotSource("walk", AnimationSlotSource.NEW);
         assertEquals(AnimationSlotSource.NEW, state.ruleFor("walk").source());
     }
+
+    @Test
+    void itemAndDrinkSlotsExposeBuiltinNewInSelectionUi() {
+        AnimationSelectionState state = new AnimationSelectionState(AnimationSelectionConfig.defaults());
+        var combatKeys = state.slotsFor(AnimationSelectionState.Category.COMBAT).stream()
+                .map(AnimationSelectionState.SlotDescriptor::slotKey)
+                .toList();
+        var otherKeys = state.slotsFor(AnimationSelectionState.Category.OTHER).stream()
+                .map(AnimationSelectionState.SlotDescriptor::slotKey)
+                .toList();
+
+        assertTrue(combatKeys.contains("itemActive_minecraft.iron_sword_Right_swinging"));
+        assertTrue(combatKeys.contains("itemActive_minecraft.bow_Left_using"));
+        assertTrue(otherKeys.contains("Drink"));
+        assertTrue(AnimationSelectionState.slotHasBuiltinNew("itemActive_minecraft.iron_sword_Right_swinging"));
+        assertTrue(AnimationSelectionState.slotHasBuiltinNew("itemActive_minecraft.bow_Left_using"));
+        assertTrue(AnimationSelectionState.slotHasBuiltinNew("Drink"));
+        assertEquals(AnimationSlotSource.NEW, state.ruleFor("itemActive_minecraft.iron_sword_Right_swinging").source());
+        assertEquals(AnimationSlotSource.NEW, state.ruleFor("itemActive_minecraft.bow_Left_using").source());
+        assertEquals(AnimationSlotSource.NEW, state.ruleFor("Drink").source());
+    }
 }
