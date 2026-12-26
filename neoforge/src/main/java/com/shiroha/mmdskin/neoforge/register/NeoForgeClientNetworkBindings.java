@@ -1,7 +1,6 @@
 /** 文件职责：集中绑定 NeoForge 客户端各类网络发送器。 */
 package com.shiroha.mmdskin.neoforge.register;
 
-import com.shiroha.mmdskin.bonesync.BoneSyncNetworkHandler;
 import com.shiroha.mmdskin.neoforge.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.player.sync.PlayerMorphSyncService;
 import com.shiroha.mmdskin.ui.network.ActionWheelNetworkHandler;
@@ -52,11 +51,5 @@ final class NeoForgeClientNetworkBindings {
             }
         });
 
-        BoneSyncNetworkHandler.setNetworkSender(payload -> {
-            LocalPlayer player = minecraft.player;
-            if (player != null) {
-                MmdSkinNetworkPack.sendBinaryToServer(NetworkOpCode.BONE_SYNC, player.getUUID(), payload);
-            }
-        });
     }
 }

@@ -384,19 +384,9 @@ jobs:
             !fabric/build/libs/*-sources*.jar
           if-no-files-found: error
 
-      - name: Upload NeoForge Mod
-        uses: actions/upload-artifact@v4
-        with:
-          name: MMD-GO-neoforge-${{ steps.version.outputs.mod_version }}
-          path: |
-            neoforge/build/libs/MMD-GO-neoforge-*.jar
-            !neoforge/build/libs/*-dev*.jar
-            !neoforge/build/libs/*-sources*.jar
-          if-no-files-found: ignore
-
   # ==================== NeoForge 模组构建（独立任务：失败不阻塞 Fabric 发布） ====================
   build-java-neoforge:
-    needs: [build-rust-windows-x64, build-rust-linux-x64]
+    needs: [build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
     runs-on: ubuntu-latest
     # NeoForge 端在 26.3 上必须用 ModDevGradle 拉 NeoForge userdev 产物，
     # 网络/代理不稳时可能失败。这个任务失败不阻塞 Fabric 侧发布。
@@ -405,15 +395,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      # Rust 工具链固定版本，不用 @stable：
-      # vendored 的 deps/mmd-rs 顶部有 `#![deny(warnings)]`，Rust 新版本随便加一条
-      # deprecation 警告就能让整个构建失败 —— rustc 1.99.1 就把 `use std::usize`
-      # 判为 deprecated，实际已经踩过一次。固定版本同时保证发布用的原生库可复现。
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: 1.99.1
 
       - name: Extract mod version
         id: version
@@ -428,12 +409,23 @@ jobs:
           pattern: native-*
           path: native-libs
 
-      - name: Copy natives to resources (Windows/Linux x64)
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+
+      - name: Copy natives to resources (only Windows/Linux x64 + Android ARM64)
+        env:
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           mkdir -p common/src/main/resources/natives/windows-x64
           mkdir -p common/src/main/resources/natives/linux-x64
+          mkdir -p common/src/main/resources/natives/android-arm64
           cp native-libs/native-windows-x64/mmd_engine.dll common/src/main/resources/natives/windows-x64/
           cp native-libs/native-linux-x64/libmmd_engine.so common/src/main/resources/natives/linux-x64/
+          cp native-libs/native-android-arm64/libmmd_engine.so common/src/main/resources/natives/android-arm64/
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" common/src/main/resources/natives/android-arm64/
 
       - name: Setup JDK 25
         uses: actions/setup-java@v4
@@ -527,8 +519,13 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build & test with Gradle
+      - name: Build & test Fabric Universal Mod
         run: ./gradlew :fabric:build --no-daemon
+
+      - name: Build NeoForge Universal Mod
+        # NeoForge 依赖 ModDevGradle 在线拉取 userdev，偶发网络波动时不阻塞 Fabric universal 产出。
+        continue-on-error: true
+        run: ./gradlew :neoforge:build --no-daemon -x test
 
       - name: Rename JARs to universal
         run: |

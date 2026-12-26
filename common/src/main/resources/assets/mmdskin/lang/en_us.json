@@ -1132,5 +1132,13 @@
   "message.mmdskin.stage.missing.part_motion": "motion[%s]",
   "message.mmdskin.stage.missing.part_camera": "camera[%s]",
   "message.mmdskin.stage.missing.part_audio": "audio[%s]",
-  "message.mmdskin.stage.missing.runtime_error": "§c[Stage] Failed to start stage pack '%s'."
+  "message.mmdskin.stage.missing.runtime_error": "§c[Stage] Failed to start stage pack '%s'.",
+  "gui.mmdskin.action_wheel.source.unknown": "Unknown",
+  "gui.mmdskin.action_wheel.source.default": "Default Animation",
+  "gui.mmdskin.action_wheel.source.custom": "Custom Animation",
+  "gui.mmdskin.action_wheel.source.model": "Model Exclusive",
+  "gui.mmdskin.action_wheel.source.model_named": "Model Exclusive (%s)",
+  "gui.mmdskin.anim_select.prefix.new": "[New] ",
+  "gui.mmdskin.anim_select.prefix.old": "[Old] ",
+  "gui.mmdskin.anim_select.prefix.custom": "[Custom] "
 }
