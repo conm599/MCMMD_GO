@@ -108,6 +108,10 @@ public class MmdSkinRegisterCommon {
                 return;
             }
 
+            if (!NetworkOpCode.isRelayBroadcastAllowed(opCode)) {
+                return;
+            }
+
             MmdSkinPayload corrected = new MmdSkinPayload(
                 opCode, realUUID, payload.intArg(), payload.entityId(), payload.stringArg(), payload.binaryData());
 

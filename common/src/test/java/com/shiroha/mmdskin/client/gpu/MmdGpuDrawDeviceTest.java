@@ -143,6 +143,20 @@ class MmdGpuDrawDeviceTest {
         assertEquals(3.0F, target.getFloat(2 * slotBytes + 2 * matrixBytes), 1e-6F);
     }
 
+    @Test
+    void shouldSkipOverflowingPaletteOffsetsWithoutThrowing() {
+        int matrixBytes = 16 * Float.BYTES;
+        ByteBuffer paletteStaging = ByteBuffer.allocateDirect(4 * matrixBytes).order(ByteOrder.LITTLE_ENDIAN);
+        List<NativeDrawCommand> commands = List.of(
+                commandWithPalette(Integer.MAX_VALUE / 4, 2),
+                commandWithPalette(Integer.MAX_VALUE / 64 + 1, 2)
+        );
+        MmdGpuDrawDevice.BonePaletteBatchSpan span = MmdGpuDrawDevice.packBonePaletteBatch(
+                paletteStaging, paletteStaging.capacity(), commands, 4 * matrixBytes, null);
+        assertEquals(0, span.totalBytes());
+        assertFalse(span.packed());
+    }
+
     private static NativeDrawCommand command(int flags) {
         return new NativeDrawCommand(0, 0, 3, 1.0F, 0, flags,
                 0.0F, 0.0F, 0.0F, 0xFFFFFFFF);

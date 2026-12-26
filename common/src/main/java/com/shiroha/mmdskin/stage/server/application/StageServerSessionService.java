@@ -96,7 +96,7 @@ public final class StageServerSessionService {
         }
 
         StageServerPlayer target = platform.findPlayer(targetUUID);
-        if (target == null) {
+        if (target == null || targetUUID.equals(sender.getUuid())) {
             return;
         }
 
@@ -142,25 +142,31 @@ public final class StageServerSessionService {
         }
 
         StageServerSessionMember member = session.getMembers().get(sender.getUuid());
-        if (member == null) {
-            member = new StageServerSessionMember(sender.getUuid(), sender.getName(),
-                    StageMemberState.INVITED, StageCameraMode.HOST_CAMERA);
-            session.getMembers().put(sender.getUuid(), member);
+        if (member == null || member.getState() != StageMemberState.INVITED) {
+            return;
         }
 
         switch (packet.inviteDecision) {
             case ACCEPT -> {
+                UUID existingSessionId = playerSessions.get(sender.getUuid());
+                if (existingSessionId != null && !existingSessionId.equals(sessionId)) {
+                    return;
+                }
                 member.setState(StageMemberState.ACCEPTED);
                 member.setCameraMode(StageCameraMode.HOST_CAMERA);
                 playerSessions.put(sender.getUuid(), sessionId);
             }
             case DECLINE -> {
                 member.setState(StageMemberState.DECLINED);
-                playerSessions.remove(sender.getUuid());
+                if (sessionId.equals(playerSessions.get(sender.getUuid()))) {
+                    playerSessions.remove(sender.getUuid());
+                }
             }
             case BUSY -> {
                 member.setState(StageMemberState.BUSY);
-                playerSessions.remove(sender.getUuid());
+                if (sessionId.equals(playerSessions.get(sender.getUuid()))) {
+                    playerSessions.remove(sender.getUuid());
+                }
             }
         }
 

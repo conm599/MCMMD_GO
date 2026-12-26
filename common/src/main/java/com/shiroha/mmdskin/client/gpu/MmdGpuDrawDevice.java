@@ -303,6 +303,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         } else {
                             entry.close();
                             staticIrisCorpses.remove(modelId);
+                            for (int idx : indices) {
+                                closeTextureLease(draws.get(idx));
+                            }
                             continue;
                         }
                     }
@@ -316,6 +319,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         int count = entry.batch.cachedQuadCount(d.commandIndex());
                         if (start >= 0 && count > 0) {
                             staticIrisDraws.add(d.withIrisRange(start, count));
+                        } else {
+                            closeTextureLease(d);
                         }
                     }
                 }
@@ -642,25 +647,33 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         continue;
                     }
                     TextureLease textureLease = acquireTexture(mesh, commandIndex, command);
-                    GpuTexture texture = texture(textureLease, fallback);
-                    GpuTextureView resolvedView = textureView(texture);
-                    long resolvedViewKey = textureViewKey(resolvedView);
-                    boolean transparent = requiresTransparentPipeline(request.transparent(), command);
-                    double distanceSquared = commandDistanceSquared(modelMatrix, command);
-                    // 开启光影并走 Iris 实体管线时自动停用卡通渲染与描边，避免与光影冲突
-                    PipelineVariant effectivePipeline = resolveEffectivePipeline(request.pipeline(), irisMode, guiContext);
-                    boolean toon = isToon(effectivePipeline);
-                    draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                            selectMainPipeline(effectivePipeline, command, transparent),
-                            resolvedView, resolvedViewKey, textureLease, transparent, distanceSquared,
-                            sequence++, false, guiContext, -1, 0));
-                    if (!guiContext && toon && uniforms.outlineEnabled()
-                            && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
-                            && mesh.ensureOutlineIndexBuffer(request.model().nativeHandle()) != null) {
+                    boolean leaseStored = false;
+                    try {
+                        GpuTexture texture = texture(textureLease, fallback);
+                        GpuTextureView resolvedView = textureView(texture);
+                        long resolvedViewKey = textureViewKey(resolvedView);
+                        boolean transparent = requiresTransparentPipeline(request.transparent(), command);
+                        double distanceSquared = commandDistanceSquared(modelMatrix, command);
+                        // 开启光影并走 Iris 实体管线时自动停用卡通渲染与描边，避免与光影冲突
+                        PipelineVariant effectivePipeline = resolveEffectivePipeline(request.pipeline(), irisMode, guiContext);
+                        boolean toon = isToon(effectivePipeline);
                         draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                                PipelineVariant.TOON_OUTLINE,
-                                resolvedView, resolvedViewKey, null, transparent, distanceSquared,
-                                sequence++, true, false, -1, 0));
+                                selectMainPipeline(effectivePipeline, command, transparent),
+                                resolvedView, resolvedViewKey, textureLease, transparent, distanceSquared,
+                                sequence++, false, guiContext, -1, 0));
+                        leaseStored = true;
+                        if (!guiContext && toon && uniforms.outlineEnabled()
+                                && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
+                                && mesh.ensureOutlineIndexBuffer(request.model().nativeHandle()) != null) {
+                            draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
+                                    PipelineVariant.TOON_OUTLINE,
+                                    resolvedView, resolvedViewKey, null, transparent, distanceSquared,
+                                    sequence++, true, false, -1, 0));
+                        }
+                    } finally {
+                        if (!leaseStored && textureLease != null) {
+                            textureLease.close();
+                        }
                     }
                 }
             } catch (RuntimeException exception) {
@@ -1234,6 +1247,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         textureViewIds.keySet().removeIf(GpuTextureView::isClosed);
     }
 
+    private static void closeTextureLease(PreparedDraw draw) {
+        if (draw != null && draw.textureLease() != null) {
+            draw.textureLease().close();
+        }
+    }
+
     private static void closeTextureLeases(List<PreparedDraw> draws) {
         for (PreparedDraw draw : draws) {
             if (draw.textureLease() != null) {
@@ -1350,9 +1369,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             if (count <= 0 || offset < 0) {
                 continue;
             }
-            int srcOffset = offset * matrixBytes;
-            int payloadBytes = count * matrixBytes;
-            if (payloadBytes > boneSlotBytes || srcOffset + payloadBytes > paletteBytes) {
+            long srcOffsetLong = (long) offset * matrixBytes;
+            long payloadBytesLong = (long) count * matrixBytes;
+            if (payloadBytesLong > boneSlotBytes || srcOffsetLong + payloadBytesLong > paletteBytes) {
                 continue;
             }
             if (firstSlot < 0) {
@@ -1378,11 +1397,13 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             if (count <= 0 || offset < 0) {
                 continue;
             }
-            int srcOffset = offset * matrixBytes;
-            int payloadBytes = count * matrixBytes;
-            if (payloadBytes > boneSlotBytes || srcOffset + payloadBytes > paletteBytes) {
+            long srcOffsetLong = (long) offset * matrixBytes;
+            long payloadBytesLong = (long) count * matrixBytes;
+            if (payloadBytesLong > boneSlotBytes || srcOffsetLong + payloadBytesLong > paletteBytes) {
                 continue;
             }
+            int srcOffset = (int) srcOffsetLong;
+            int payloadBytes = (int) payloadBytesLong;
             int dstOffset = (index - firstSlot) * boneSlotBytes;
             src.clear();
             src.position(srcOffset);

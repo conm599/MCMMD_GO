@@ -1397,6 +1397,12 @@ public final class RagdollManager {
 
     /** 断线 / 换世界清理。 */
     public void clearAll() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && !RenderSystem.isOnRenderThread()) {
+            // 若在网络线程等非渲染线程触发断线清理，切回渲染线程整体清理，防止与 tick()/contribute() 竞态及 RenderSystem 跨线程崩溃
+            minecraft.execute(this::clearAll);
+            return;
+        }
         for (Corpse corpse : corpses.values()) {
             releaseCorpse(corpse);
         }
@@ -1405,18 +1411,8 @@ public final class RagdollManager {
         corpseIdByEntityId.clear();
         failedAttempts.clear();
         sharedWorldSync.resetAll();
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || RenderSystem.isOnRenderThread()) {
-            // 已在渲染线程（帧间隙 / tick 阶段），可立即安全销毁 GPU 资源
-            drainPendingModelDisposals();
-            restoreCamera(minecraft);
-        } else {
-            // 若在网络线程等非渲染线程触发断线清理，切回渲染线程销毁 GPU 缓冲，防止 RenderSystem 跨线程崩溃
-            minecraft.execute(() -> {
-                drainPendingModelDisposals();
-                restoreCamera(minecraft);
-            });
-        }
+        drainPendingModelDisposals();
+        restoreCamera(minecraft);
     }
 
     private void evictOverflow() {

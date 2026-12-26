@@ -203,7 +203,7 @@ final class StageAssignPanel {
             if (y + LIST_ROW_HEIGHT < listTop || y > listBottom) {
                 continue;
             }
-            boolean hovered = isRowHovered(mouseX, mouseY, y, listBottom);
+            boolean hovered = isRowHovered(mouseX, mouseY, y, listTop, listBottom);
             if (hovered) {
                 hoveredMemberIndex = i;
                 fillRow(graphics, y, COLOR_ROW_HOVER);
@@ -230,7 +230,7 @@ final class StageAssignPanel {
             if (y + LIST_ROW_HEIGHT < listTop || y > listBottom) {
                 continue;
             }
-            boolean hovered = isRowHovered(mouseX, mouseY, y, listBottom);
+            boolean hovered = isRowHovered(mouseX, mouseY, y, listTop, listBottom);
             if (hovered) {
                 hoveredMemberIndex = i;
                 fillRow(graphics, y, COLOR_ROW_HOVER);
@@ -280,7 +280,7 @@ final class StageAssignPanel {
             if (y + LIST_ROW_HEIGHT < guestMotionTop || y > guestMotionBottom) {
                 continue;
             }
-            boolean hovered = isRowHovered(mouseX, mouseY, y, guestMotionBottom);
+            boolean hovered = isRowHovered(mouseX, mouseY, y, guestMotionTop, guestMotionBottom);
             if (hovered) {
                 hoveredMotionIndex = i;
                 fillRow(graphics, y, COLOR_ROW_HOVER);
@@ -356,10 +356,10 @@ final class StageAssignPanel {
         return top + index * (LIST_ROW_HEIGHT + ROW_GAP) - Math.round(scroll);
     }
 
-    private boolean isRowHovered(int mouseX, int mouseY, int y, int bottom) {
+    private boolean isRowHovered(int mouseX, int mouseY, int y, int top, int bottom) {
         return mouseX >= panelX + PANEL_PADDING - 2
                 && mouseX <= panelX + PANEL_WIDTH - PANEL_PADDING + 2
-                && mouseY >= Math.max(y, panelY)
+                && mouseY >= Math.max(y, top)
                 && mouseY <= Math.min(y + LIST_ROW_HEIGHT, bottom);
     }
 
