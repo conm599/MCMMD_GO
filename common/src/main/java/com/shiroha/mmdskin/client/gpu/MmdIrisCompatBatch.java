@@ -24,9 +24,11 @@ import org.joml.Matrix4f;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class MmdIrisCompatBatch implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
+    private static final AtomicBoolean WARNED_IRIS_STRIDE = new AtomicBoolean(false);
     static final int IRIS_ENTITY_VERTEX_BYTES = 56;
     private static final int CPU_VERTEX_BYTES = NativeRenderDataPort.INTERLEAVED_VERTEX_STRIDE; // 28
 
@@ -77,7 +79,12 @@ final class MmdIrisCompatBatch implements AutoCloseable {
                     return size;
                 }
             }
-        } catch (ReflectiveOperationException ignored) {
+        } catch (ClassNotFoundException ignored) {
+            // 未安装 Iris，静默回退默认步长，避免打印误导性堆栈告警
+        } catch (ReflectiveOperationException e) {
+            if (WARNED_IRIS_STRIDE.compareAndSet(false, true)) {
+                LOGGER.warn("读取 IrisVertexFormats.ENTITY 顶点步长失败，回退默认值 {} 字节", IRIS_ENTITY_VERTEX_BYTES, e);
+            }
         }
         return IRIS_ENTITY_VERTEX_BYTES;
     }

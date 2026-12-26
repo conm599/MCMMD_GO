@@ -30,6 +30,55 @@ public final class OutlineIndexBuilder {
         return output;
     }
 
+    /**
+     * 按需惰性构建反向 winding 描边索引缓冲。
+     * 未调用 {@link #get()} 或 {@link #take()}（例如未开启描边或处于光影/GUI 上下文）前零内存分配。
+     */
+    public static final class Lazy {
+        private ByteBuffer source;
+        private int indexCount;
+        private NativeRenderDataPort.IndexType indexType;
+        private ByteBuffer built;
+        private int buildCount;
+
+        public void reset(ByteBuffer source, int indexCount, NativeRenderDataPort.IndexType indexType) {
+            this.source = source;
+            this.indexCount = indexCount;
+            this.indexType = indexType;
+            this.built = null;
+        }
+
+        public ByteBuffer get() {
+            if (built == null && source != null && indexType != null && indexCount > 0) {
+                built = reverseTriangles(source, indexCount, indexType);
+                buildCount++;
+            }
+            return built;
+        }
+
+        /** 取出并释放对 CPU 临时缓冲的引用（供上传 GPU 后立刻回收）。 */
+        public ByteBuffer take() {
+            ByteBuffer buffer = get();
+            built = null;
+            return buffer;
+        }
+
+        public boolean isBuilt() {
+            return built != null;
+        }
+
+        public int buildCount() {
+            return buildCount;
+        }
+
+        public void clear() {
+            source = null;
+            indexCount = 0;
+            indexType = null;
+            built = null;
+        }
+    }
+
     private static void copyIndex(ByteBuffer source, ByteBuffer target, int sourceIndex,
                                   int targetIndex, NativeRenderDataPort.IndexType type) {
         int sourceOffset = sourceIndex * type.bytes();

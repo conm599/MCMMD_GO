@@ -7,10 +7,12 @@ import com.shiroha.mmdskin.fabric.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.client.entity.LegacyEntityMmdRenderer;
 import com.shiroha.mmdskin.mixin.fabric.KeyMappingAccessor;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import com.shiroha.mmdskin.ui.wheel.WheelHotkeyDispatcher;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import java.io.File;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
@@ -40,11 +42,33 @@ public final class MmdSkinRegisterClient {
         KEY_CATEGORY
     );
 
+    static final KeyMapping KEY_ACTION_WHEEL = new KeyMapping(
+        "key.mmdskin.action_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_MORPH_WHEEL = new KeyMapping(
+        "key.mmdskin.morph_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_STOP_ACTION = new KeyMapping(
+        "key.mmdskin.stop_action",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
     static final KeyMapping[] KEY_QUICK_MODELS = new KeyMapping[4];
 
     private static final FabricClientNetworkBindings NETWORK_BINDINGS = new FabricClientNetworkBindings();
     private static final FabricClientRuntimeHooks RUNTIME_HOOKS =
         new FabricClientRuntimeHooks(KEY_CONFIG_WHEEL, KEY_QUICK_MODELS);
+    private static final WheelHotkeyDispatcher WHEEL_HOTKEYS = WheelHotkeyDispatcher.createDefault();
 
     static {
         for (int i = 0; i < KEY_QUICK_MODELS.length; i++) {
@@ -71,6 +95,9 @@ public final class MmdSkinRegisterClient {
         });
 
         KeyMappingHelper.registerKeyMapping(KEY_CONFIG_WHEEL);
+        KeyMappingHelper.registerKeyMapping(KEY_ACTION_WHEEL);
+        KeyMappingHelper.registerKeyMapping(KEY_MORPH_WHEEL);
+        KeyMappingHelper.registerKeyMapping(KEY_STOP_ACTION);
         for (KeyMapping keyQuickModel : KEY_QUICK_MODELS) {
             KeyMappingHelper.registerKeyMapping(keyQuickModel);
         }
@@ -78,6 +105,8 @@ public final class MmdSkinRegisterClient {
         ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));
         NETWORK_BINDINGS.register(minecraft);
         RUNTIME_HOOKS.register(minecraft);
+        ClientTickEvents.END_CLIENT_TICK.register(
+            client -> WHEEL_HOTKEYS.tick(KEY_ACTION_WHEEL, KEY_MORPH_WHEEL, KEY_STOP_ACTION));
         registerEntityRenderers(minecraft);
         registerPayloadReceiver();
     }

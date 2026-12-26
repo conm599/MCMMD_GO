@@ -2,7 +2,6 @@
 package com.shiroha.mmdskin.neoforge.register;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.shiroha.mmdskin.bonesync.BoneSyncManager;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
@@ -54,7 +53,6 @@ final class NeoForgeClientRuntimeHooks {
 
         MmdClientRenderRuntime.current().tick();
         StageAnimSyncHelper.tickPending();
-        BoneSyncManager.tickLocal();
         PlayerViewpointSyncService.tickClient(
                 minecraft,
                 () -> minecraft.getConnection() != null && minecraft.getConnection().hasChannel(MmdSkinPayload.TYPE),
@@ -69,7 +67,7 @@ final class NeoForgeClientRuntimeHooks {
 
         // 26.3 把当前界面挪到了 Minecraft.gui 上（Minecraft.screen 字段已删除）。
         if (minecraft.gui.screen() == null || minecraft.gui.screen() instanceof ConfigWheelScreen) {
-            boolean keyDown = keyConfigWheel.isDown();
+            boolean keyDown = !keyConfigWheel.isUnbound() && keyConfigWheel.isDown();
             if (keyDown && !configWheelKeyWasDown) {
                 minecraft.gui.setScreen(new ConfigWheelScreen(keyConfigWheel));
             }
@@ -80,6 +78,9 @@ final class NeoForgeClientRuntimeHooks {
 
         if (minecraft.gui.screen() == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {
+                if (keyQuickModels[i].isUnbound()) {
+                    continue;
+                }
                 while (keyQuickModels[i].consumeClick()) {
                     QuickModelSwitcher.switchToSlot(i);
                 }
@@ -122,7 +123,6 @@ final class NeoForgeClientRuntimeHooks {
         PlayerViewpointSyncService.onDisconnect();
         PlayerModelSyncManager.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();
-        BoneSyncManager.onDisconnect();
         StageSessionService.getInstance().onDisconnect();
     }
 

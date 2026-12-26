@@ -1,14 +1,19 @@
 package com.shiroha.mmdskin.stage.client;
 
+import com.shiroha.mmdskin.stage.client.playback.DefaultStagePlaybackRuntime;
+import com.shiroha.mmdskin.stage.client.playback.StageGuestFeedback;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackBroadcastPort;
 import com.shiroha.mmdskin.stage.client.playback.StagePlaybackStartRequest;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackRuntimePort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackSessionPort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackUiPort;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** 文件职责：协调客户端舞台邀请、开播与远端跟播状态切换。 */
 public final class StagePlaybackCoordinator {
@@ -152,6 +157,7 @@ public final class StagePlaybackCoordinator {
     private volatile StagePlaybackBroadcastPort broadcast;
     private volatile StagePlaybackUiPort ui;
     private volatile StagePlaybackSessionPort sessionPort;
+    private volatile Consumer<StageGuestFeedback.Diagnostic> failureNotifier;
 
     private StagePlaybackCoordinator() {
         resetCollaborators();
@@ -182,11 +188,16 @@ public final class StagePlaybackCoordinator {
         this.sessionPort = Objects.requireNonNull(sessionPort, "sessionPort");
     }
 
+    synchronized void setFailureNotifierForTesting(Consumer<StageGuestFeedback.Diagnostic> failureNotifier) {
+        this.failureNotifier = Objects.requireNonNull(failureNotifier, "failureNotifier");
+    }
+
     synchronized void resetCollaborators() {
         this.runtime = defaultRuntime;
         this.broadcast = defaultBroadcast;
         this.ui = defaultUi;
         this.sessionPort = defaultSessionPort;
+        this.failureNotifier = StagePlaybackCoordinator::notifyGuestFailureInChat;
     }
 
     public void onStageSelectionOpened() {
@@ -250,6 +261,13 @@ public final class StagePlaybackCoordinator {
                 sessionPort.isUseHostCamera()
         );
         if (!result.started()) {
+            StageGuestFeedback.Diagnostic diagnostic = runtime instanceof DefaultStagePlaybackRuntime defaultRuntime
+                    ? defaultRuntime.consumeLastGuestFailure()
+                    : null;
+            if (diagnostic == null) {
+                diagnostic = StageGuestFeedback.runtimeError(request.descriptor().getPackName(), null);
+            }
+            failureNotifier.accept(diagnostic);
             sessionPort.stopWatchingStageOnly();
             runtime.setWaitingForHost(true);
             ui.openStageSelection();
@@ -273,5 +291,22 @@ public final class StagePlaybackCoordinator {
             return;
         }
         broadcast.sendStageWatch(hostPlayerId, sessionId, descriptor, heightOffset, startFrame);
+    }
+
+    private static void notifyGuestFailureInChat(StageGuestFeedback.Diagnostic diagnostic) {
+        String message = StageGuestFeedback.formatMessage(diagnostic, StageGuestFeedback.mcResolver());
+        if (message.isEmpty()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.gui == null || mc.gui.hud == null || mc.gui.hud.getChat() == null) {
+            return;
+        }
+        Runnable task = () -> mc.gui.hud.getChat().addClientSystemMessage(Component.literal(message));
+        if (mc.isSameThread()) {
+            task.run();
+        } else {
+            mc.execute(task);
+        }
     }
 }

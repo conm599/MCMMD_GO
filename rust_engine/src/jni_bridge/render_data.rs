@@ -196,40 +196,79 @@ pub fn copy_indices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<us
     Ok(byte_count)
 }
 
-pub fn copy_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<usize> {
-    if model.gpu_skinning_enabled() {
-        return copy_gpu_frame_vertices(model, destination);
-    }
-    let byte_count = checked_size(model.vertices.len(), VERTEX_STRIDE)?;
-    let destination = require_direct_destination(Some(destination), byte_count)?;
+/// CPU 蒙皮顶点数达到该阈值时启用 rayon 并行打包（与 runtime.rs 保持一致）。
+const PARALLEL_VERTEX_THRESHOLD: usize = 4_096;
 
-    for (index, (chunk, source)) in destination[..byte_count]
+#[inline]
+fn encode_cpu_frame_vertex(
+    index: usize,
+    source: &crate::model::RuntimeVertex,
+    update_positions: &[glam::Vec3],
+    update_normals: &[glam::Vec3],
+    update_uvs: &[glam::Vec2],
+    chunk: &mut [u8],
+) {
+    let position = update_positions.get(index).copied().unwrap_or(source.position);
+    let normal = update_normals.get(index).copied().unwrap_or(source.normal);
+    let uv = update_uvs.get(index).copied().unwrap_or(source.uv);
+
+    put_f32(chunk, 0, position.x);
+    put_f32(chunk, 4, position.y);
+    put_f32(chunk, 8, position.z);
+    put_f32(chunk, 12, uv.x);
+    put_f32(chunk, 16, uv.y);
+    chunk[20..24].fill(u8::MAX);
+    chunk[24] = quantize_normal(normal.x) as u8;
+    chunk[25] = quantize_normal(normal.y) as u8;
+    chunk[26] = quantize_normal(normal.z) as u8;
+    chunk[27] = 0;
+}
+
+fn copy_cpu_frame_vertices_serial(model: &MmdModel, destination: &mut [u8]) {
+    let update_positions = model.update_positions.as_slice();
+    let update_normals = model.update_normals.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+    for (index, (chunk, source)) in destination
         .chunks_exact_mut(VERTEX_STRIDE)
         .zip(model.vertices.iter())
         .enumerate()
     {
-        let position = model
-            .update_positions
-            .get(index)
-            .copied()
-            .unwrap_or(source.position);
-        let normal = model
-            .update_normals
-            .get(index)
-            .copied()
-            .unwrap_or(source.normal);
-        let uv = model.update_uvs.get(index).copied().unwrap_or(source.uv);
+        encode_cpu_frame_vertex(index, source, update_positions, update_normals, update_uvs, chunk);
+    }
+}
 
-        put_f32(chunk, 0, position.x);
-        put_f32(chunk, 4, position.y);
-        put_f32(chunk, 8, position.z);
-        put_f32(chunk, 12, uv.x);
-        put_f32(chunk, 16, uv.y);
-        chunk[20..24].fill(u8::MAX);
-        chunk[24] = quantize_normal(normal.x) as u8;
-        chunk[25] = quantize_normal(normal.y) as u8;
-        chunk[26] = quantize_normal(normal.z) as u8;
-        chunk[27] = 0;
+fn copy_cpu_frame_vertices_parallel(model: &MmdModel, destination: &mut [u8]) {
+    let vertices = model.vertices.as_slice();
+    let update_positions = model.update_positions.as_slice();
+    let update_normals = model.update_normals.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+    destination
+        .par_chunks_exact_mut(VERTEX_STRIDE)
+        .enumerate()
+        .for_each(|(index, chunk)| {
+            encode_cpu_frame_vertex(
+                index,
+                &vertices[index],
+                update_positions,
+                update_normals,
+                update_uvs,
+                chunk,
+            );
+        });
+}
+
+pub fn copy_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<usize> {
+    if model.gpu_skinning_enabled() {
+        return copy_gpu_frame_vertices(model, destination);
+    }
+    let vertex_count = model.vertices.len();
+    let byte_count = checked_size(vertex_count, VERTEX_STRIDE)?;
+    let destination = require_direct_destination(Some(destination), byte_count)?;
+
+    if vertex_count >= PARALLEL_VERTEX_THRESHOLD {
+        copy_cpu_frame_vertices_parallel(model, &mut destination[..byte_count]);
+    } else {
+        copy_cpu_frame_vertices_serial(model, &mut destination[..byte_count]);
     }
 
     Ok(byte_count)
@@ -407,6 +446,11 @@ pub fn copy_iris_quads_batch(
     let update_positions = model.update_positions.as_slice();
     let update_normals = model.update_normals.as_slice();
     let update_uvs = model.update_uvs.as_slice();
+    let static_cache = if write_iris_ext && !model.uv_morph_active && model.cpu_head_filter().is_none() {
+        Some(static_render_cache(model))
+    } else {
+        None
+    };
 
     let encode_tri = |out_quad: &mut [u8], t: usize| {
         let cmd_idx = cmds.partition_point(|cmd| cmd.tri_end <= t);
@@ -444,47 +488,13 @@ pub fn copy_iris_quads_batch(
         let n2 = read_norm(i2);
 
         let (mid_u, mid_v, tan_x, tan_y, tan_z) = if write_iris_ext {
-            let mu = (uv0.x + uv1.x + uv2.x) * (1.0 / 3.0);
-            let mv = (uv0.y + uv1.y + uv2.y) * (1.0 / 3.0);
-            let e1 = p1 - p0;
-            let e2 = p2 - p0;
-            let du1 = uv1.x - uv0.x;
-            let dv1 = uv1.y - uv0.y;
-            let du2 = uv2.x - uv0.x;
-            let dv2 = uv2.y - uv0.y;
-            let det = du1 * dv2 - du2 * dv1;
-            let mut tx_b: i8 = 127;
-            let mut ty_b: i8 = 0;
-            let mut tz_b: i8 = 0;
-            if det.abs() > 1e-8 {
-                let inv_det = 1.0 / det;
-                let tx = (dv2 * e1.x - dv1 * e2.x) * inv_det;
-                let ty = (dv2 * e1.y - dv1 * e2.y) * inv_det;
-                let tz = (dv2 * e1.z - dv1 * e2.z) * inv_det;
-                let t_len_sq = tx * tx + ty * ty + tz * tz;
-                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
-                    let inv_len = 1.0 / t_len_sq.sqrt();
-                    tx_b = quantize_normal(tx * inv_len);
-                    ty_b = quantize_normal(ty * inv_len);
-                    tz_b = quantize_normal(tz * inv_len);
-                }
-            } else {
-                let qnx = quantize_normal(n0.x) as f32 / 127.0;
-                let qny = quantize_normal(n0.y) as f32 / 127.0;
-                let qnz = quantize_normal(n0.z) as f32 / 127.0;
-                let (ax, ay) = if qnx.abs() < 0.9 { (1.0, 0.0) } else { (0.0, 1.0) };
-                let tx = ay * qnz;
-                let ty = -ax * qnz;
-                let tz = ax * qny - ay * qnx;
-                let t_len_sq = tx * tx + ty * ty + tz * tz;
-                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
-                    let inv_len = 1.0 / t_len_sq.sqrt();
-                    tx_b = quantize_normal(tx * inv_len);
-                    ty_b = quantize_normal(ty * inv_len);
-                    tz_b = quantize_normal(tz * inv_len);
-                }
-            }
-            (mu, mv, tx_b as u8, ty_b as u8, tz_b as u8)
+            let uv_data = static_cache
+                .as_ref()
+                .filter(|_| base % 3 == 0)
+                .and_then(|c| c.tri_uv_data.get(base / 3).copied())
+                .unwrap_or_else(|| compute_static_tri_uv(uv0, uv1, uv2));
+            let (tx, ty, tz) = compute_dynamic_tangent_from_uv(p0, p1, p2, n0, uv_data);
+            (uv_data.mid_u, uv_data.mid_v, tx, ty, tz)
         } else {
             (0.0, 0.0, 127, 0, 0)
         };
@@ -601,6 +611,11 @@ pub fn copy_iris_quads(
     let update_positions = model.update_positions.as_slice();
     let update_normals = model.update_normals.as_slice();
     let update_uvs = model.update_uvs.as_slice();
+    let static_cache = if write_iris_ext && !model.uv_morph_active && model.cpu_head_filter().is_none() {
+        Some(static_render_cache(model))
+    } else {
+        None
+    };
 
     let read_pos = |vi: usize| -> glam::Vec3 {
         update_positions
@@ -621,7 +636,7 @@ pub fn copy_iris_quads(
             .unwrap_or(base_vertices[vi].uv)
     };
 
-    let encode_quad = |out_quad: &mut [u8], i0: usize, i1: usize, i2: usize| {
+    let encode_quad = |out_quad: &mut [u8], base: usize, i0: usize, i1: usize, i2: usize| {
         let p0 = read_pos(i0);
         let p1 = read_pos(i1);
         let p2 = read_pos(i2);
@@ -633,47 +648,13 @@ pub fn copy_iris_quads(
         let n2 = read_norm(i2);
 
         let (mid_u, mid_v, tan_x, tan_y, tan_z) = if write_iris_ext {
-            let mu = (uv0.x + uv1.x + uv2.x) * (1.0 / 3.0);
-            let mv = (uv0.y + uv1.y + uv2.y) * (1.0 / 3.0);
-            let e1 = p1 - p0;
-            let e2 = p2 - p0;
-            let du1 = uv1.x - uv0.x;
-            let dv1 = uv1.y - uv0.y;
-            let du2 = uv2.x - uv0.x;
-            let dv2 = uv2.y - uv0.y;
-            let det = du1 * dv2 - du2 * dv1;
-            let mut tx_b: i8 = 127;
-            let mut ty_b: i8 = 0;
-            let mut tz_b: i8 = 0;
-            if det.abs() > 1e-8 {
-                let inv_det = 1.0 / det;
-                let tx = (dv2 * e1.x - dv1 * e2.x) * inv_det;
-                let ty = (dv2 * e1.y - dv1 * e2.y) * inv_det;
-                let tz = (dv2 * e1.z - dv1 * e2.z) * inv_det;
-                let t_len_sq = tx * tx + ty * ty + tz * tz;
-                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
-                    let inv_len = 1.0 / t_len_sq.sqrt();
-                    tx_b = quantize_normal(tx * inv_len);
-                    ty_b = quantize_normal(ty * inv_len);
-                    tz_b = quantize_normal(tz * inv_len);
-                }
-            } else {
-                let qnx = quantize_normal(n0.x) as f32 / 127.0;
-                let qny = quantize_normal(n0.y) as f32 / 127.0;
-                let qnz = quantize_normal(n0.z) as f32 / 127.0;
-                let (ax, ay) = if qnx.abs() < 0.9 { (1.0, 0.0) } else { (0.0, 1.0) };
-                let tx = ay * qnz;
-                let ty = -ax * qnz;
-                let tz = ax * qny - ay * qnx;
-                let t_len_sq = tx * tx + ty * ty + tz * tz;
-                if t_len_sq > 1e-12 && t_len_sq.is_finite() {
-                    let inv_len = 1.0 / t_len_sq.sqrt();
-                    tx_b = quantize_normal(tx * inv_len);
-                    ty_b = quantize_normal(ty * inv_len);
-                    tz_b = quantize_normal(tz * inv_len);
-                }
-            }
-            (mu, mv, tx_b as u8, ty_b as u8, tz_b as u8)
+            let uv_data = static_cache
+                .as_ref()
+                .filter(|_| base % 3 == 0)
+                .and_then(|c| c.tri_uv_data.get(base / 3).copied())
+                .unwrap_or_else(|| compute_static_tri_uv(uv0, uv1, uv2));
+            let (tx, ty, tz) = compute_dynamic_tangent_from_uv(p0, p1, p2, n0, uv_data);
+            (uv_data.mid_u, uv_data.mid_v, tx, ty, tz)
         } else {
             (0.0, 0.0, 127, 0, 0)
         };
@@ -715,7 +696,7 @@ pub fn copy_iris_quads(
         }
     };
 
-    let kept_tris: Vec<(usize, usize, usize)> = if !use_cull {
+    let kept_tris: Vec<(usize, usize, usize, usize)> = if !use_cull {
         Vec::new()
     } else {
         (0..tri_count)
@@ -735,7 +716,7 @@ pub fn copy_iris_quads(
                 if cross.length_squared() < min_area_sq {
                     return None;
                 }
-                Some((i0, i1, i2))
+                Some((base, i0, i1, i2))
             })
             .collect()
     };
@@ -755,10 +736,10 @@ pub fn copy_iris_quads(
             slice
                 .par_chunks_exact_mut(quad_bytes)
                 .zip(kept_tris.par_iter())
-                .for_each(|(out_quad, &(i0, i1, i2))| encode_quad(out_quad, i0, i1, i2));
+                .for_each(|(out_quad, &(base, i0, i1, i2))| encode_quad(out_quad, base, i0, i1, i2));
         } else {
-            for (out_quad, &(i0, i1, i2)) in slice.chunks_exact_mut(quad_bytes).zip(&kept_tris) {
-                encode_quad(out_quad, i0, i1, i2);
+            for (out_quad, &(base, i0, i1, i2)) in slice.chunks_exact_mut(quad_bytes).zip(&kept_tris) {
+                encode_quad(out_quad, base, i0, i1, i2);
             }
         }
         return Ok(out_count);
@@ -774,7 +755,7 @@ pub fn copy_iris_quads(
                 let i1 = indices[base + 1] as usize;
                 let i2 = indices[base + 2] as usize;
                 if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
-                    encode_quad(out_quad, i0, i1, i2);
+                    encode_quad(out_quad, base, i0, i1, i2);
                 } else {
                     out_quad.fill(0);
                 }
@@ -786,7 +767,7 @@ pub fn copy_iris_quads(
             let i1 = indices[base + 1] as usize;
             let i2 = indices[base + 2] as usize;
             if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
-                encode_quad(out_quad, i0, i1, i2);
+                encode_quad(out_quad, base, i0, i1, i2);
             } else {
                 out_quad.fill(0);
             }
@@ -855,7 +836,84 @@ pub fn copy_draw_commands(model: &MmdModel, destination: &mut [u8]) -> BridgeRes
     Ok(byte_count)
 }
 
-/// 随静态模型几何与材质绑定的只读缓存，避免每帧重复扫索引校验、算质心和匹配轮廓材质。
+/// 仅依赖静态 UV 坐标的三角形缓存项（严禁缓存蒙皮后动态切线！）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StaticTriUvData {
+    pub(crate) mid_u: f32,
+    pub(crate) mid_v: f32,
+    pub(crate) dv1: f32,
+    pub(crate) dv2: f32,
+    pub(crate) inv_det: f32,
+    pub(crate) has_valid_det: bool,
+}
+
+#[inline]
+fn compute_static_tri_uv(uv0: glam::Vec2, uv1: glam::Vec2, uv2: glam::Vec2) -> StaticTriUvData {
+    let mid_u = (uv0.x + uv1.x + uv2.x) * (1.0 / 3.0);
+    let mid_v = (uv0.y + uv1.y + uv2.y) * (1.0 / 3.0);
+    let du1 = uv1.x - uv0.x;
+    let dv1 = uv1.y - uv0.y;
+    let du2 = uv2.x - uv0.x;
+    let dv2 = uv2.y - uv0.y;
+    let det = du1 * dv2 - du2 * dv1;
+    let has_valid_det = det.abs() > 1e-8;
+    let inv_det = if has_valid_det { 1.0 / det } else { 0.0 };
+    StaticTriUvData {
+        mid_u,
+        mid_v,
+        dv1,
+        dv2,
+        inv_det,
+        has_valid_det,
+    }
+}
+
+/// 根据静态 UV 差分与**当前帧动态蒙皮位置/法线**实时计算切线（严禁把切线缓存为静态）。
+#[inline]
+fn compute_dynamic_tangent_from_uv(
+    p0: glam::Vec3,
+    p1: glam::Vec3,
+    p2: glam::Vec3,
+    n0: glam::Vec3,
+    uv_data: StaticTriUvData,
+) -> (u8, u8, u8) {
+    let mut tx_b: i8 = 127;
+    let mut ty_b: i8 = 0;
+    let mut tz_b: i8 = 0;
+    if uv_data.has_valid_det {
+        let e1 = p1 - p0;
+        let e2 = p2 - p0;
+        let inv_det = uv_data.inv_det;
+        let tx = (uv_data.dv2 * e1.x - uv_data.dv1 * e2.x) * inv_det;
+        let ty = (uv_data.dv2 * e1.y - uv_data.dv1 * e2.y) * inv_det;
+        let tz = (uv_data.dv2 * e1.z - uv_data.dv1 * e2.z) * inv_det;
+        let t_len_sq = tx * tx + ty * ty + tz * tz;
+        if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+            let inv_len = 1.0 / t_len_sq.sqrt();
+            tx_b = quantize_normal(tx * inv_len);
+            ty_b = quantize_normal(ty * inv_len);
+            tz_b = quantize_normal(tz * inv_len);
+        }
+    } else {
+        let qnx = quantize_normal(n0.x) as f32 / 127.0;
+        let qny = quantize_normal(n0.y) as f32 / 127.0;
+        let qnz = quantize_normal(n0.z) as f32 / 127.0;
+        let (ax, ay) = if qnx.abs() < 0.9 { (1.0, 0.0) } else { (0.0, 1.0) };
+        let tx = ay * qnz;
+        let ty = -ax * qnz;
+        let tz = ax * qny - ay * qnx;
+        let t_len_sq = tx * tx + ty * ty + tz * tz;
+        if t_len_sq > 1e-12 && t_len_sq.is_finite() {
+            let inv_len = 1.0 / t_len_sq.sqrt();
+            tx_b = quantize_normal(tx * inv_len);
+            ty_b = quantize_normal(ty * inv_len);
+            tz_b = quantize_normal(tz * inv_len);
+        }
+    }
+    (tx_b as u8, ty_b as u8, tz_b as u8)
+}
+
+/// 随静态模型几何与材质绑定的只读缓存，避免每帧重复扫索引校验、算质心、匹配轮廓材质和重算静态 UV 差分。
 pub(crate) struct StaticRenderCache {
     vertex_count: usize,
     index_count: usize,
@@ -865,6 +923,7 @@ pub(crate) struct StaticRenderCache {
     should_outline: Vec<bool>,
     is_face: Vec<bool>,
     submesh_centers: Vec<[f32; 3]>,
+    tri_uv_data: Vec<StaticTriUvData>,
 }
 
 fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
@@ -909,6 +968,26 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
             static_center(model, &model.indices[begin..end])
         })
         .collect();
+    let tri_count = model.indices.len() / 3;
+    let base_vertices = model.vertices.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+    let max_vertex = base_vertices.len();
+    let read_uv = |vi: usize| -> glam::Vec2 {
+        update_uvs.get(vi).copied().unwrap_or(base_vertices[vi].uv)
+    };
+    let tri_uv_data: Vec<StaticTriUvData> = (0..tri_count)
+        .map(|t| {
+            let base = t * 3;
+            let i0 = model.indices[base] as usize;
+            let i1 = model.indices[base + 1] as usize;
+            let i2 = model.indices[base + 2] as usize;
+            if i0 < max_vertex && i1 < max_vertex && i2 < max_vertex {
+                compute_static_tri_uv(read_uv(i0), read_uv(i1), read_uv(i2))
+            } else {
+                compute_static_tri_uv(glam::Vec2::ZERO, glam::Vec2::ZERO, glam::Vec2::ZERO)
+            }
+        })
+        .collect();
     let built = std::sync::Arc::new(StaticRenderCache {
         vertex_count: key.0,
         index_count: key.1,
@@ -918,6 +997,7 @@ fn static_render_cache(model: &MmdModel) -> std::sync::Arc<StaticRenderCache> {
         should_outline,
         is_face,
         submesh_centers,
+        tri_uv_data,
     });
     let mut guard = model
         .render_data_cache
@@ -1743,5 +1823,180 @@ mod tests {
         ] {
             assert!(!is_face_material_name(excluded), "expected exclusion for {excluded}");
         }
+    }
+
+    fn build_varied_vertex_model(count: usize) -> MmdModel {
+        let mut model = model_with_vertices(count);
+        for i in 0..count {
+            let f = i as f32;
+            let pos = Vec3::new(
+                (f * 0.13).sin() * 10.0,
+                (f * 0.29).cos() * 5.0 + f * 0.001,
+                (f * 0.07).sin() - 2.0,
+            );
+            let norm = Vec3::new((f * 0.17).sin() * 1.3, (f * 0.11).cos() * 1.2, (f * 0.23).sin());
+            let uv = Vec2::new((i % 97) as f32 / 97.0, (i % 53) as f32 / 53.0);
+            model.vertices[i] = RuntimeVertex {
+                position: pos,
+                normal: norm,
+                uv,
+            };
+            model.update_positions[i] = pos + Vec3::new(0.25, -0.5, 1.0);
+            model.update_normals[i] = norm;
+            model.update_uvs[i] = uv + Vec2::new(0.01, -0.02);
+        }
+        model
+    }
+
+    #[test]
+    fn copy_frame_vertices_serial_and_parallel_should_match_byte_for_byte_at_boundaries() {
+        for count in [0_usize, 1, 4095, 4096, 4097] {
+            let model = build_varied_vertex_model(count);
+            let byte_count = count * VERTEX_STRIDE;
+
+            let mut serial = vec![0xCC_u8; byte_count];
+            let mut parallel = vec![0xDD_u8; byte_count];
+            let mut dispatch = vec![0xEE_u8; byte_count];
+
+            copy_cpu_frame_vertices_serial(&model, &mut serial);
+            copy_cpu_frame_vertices_parallel(&model, &mut parallel);
+            let written =
+                copy_frame_vertices(&model, &mut dispatch).expect("copy_frame_vertices should succeed");
+
+            assert_eq!(written, byte_count, "count={count}");
+            assert_eq!(serial, parallel, "serial vs parallel mismatch for count={count}");
+            assert_eq!(dispatch, serial, "dispatch vs serial mismatch for count={count}");
+        }
+    }
+
+    #[test]
+    fn static_render_cache_should_cache_static_uv_and_outline_flags() {
+        let mut model = model_with_vertices(6);
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        model.vertices[3].uv = Vec2::new(0.5, 0.5);
+        model.vertices[4].uv = Vec2::new(0.5, 0.5);
+        model.vertices[5].uv = Vec2::new(0.5, 0.5);
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        model.indices = vec![0, 1, 2, 3, 4, 5];
+
+        let mut body_mat = MmdMaterial::default();
+        body_mat.name = "body_cloth".to_string();
+        let mut eye_mat = MmdMaterial::default();
+        eye_mat.name = "left_eye".to_string();
+        model.materials = vec![body_mat, eye_mat];
+        model.submeshes = vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)];
+
+        let cache = static_render_cache(&model);
+        assert!(cache.indices_valid);
+        assert_eq!(cache.should_outline, vec![true, false]);
+        assert_eq!(cache.tri_uv_data.len(), 2);
+
+        let t0 = cache.tri_uv_data[0];
+        assert!((t0.mid_u - 1.0 / 3.0).abs() < 1e-6);
+        assert!((t0.mid_v - 1.0 / 3.0).abs() < 1e-6);
+        assert_eq!(t0.dv1, 0.0);
+        assert_eq!(t0.dv2, 1.0);
+        assert!(t0.has_valid_det);
+        assert!((t0.inv_det - 1.0).abs() < 1e-6);
+
+        let t1 = cache.tri_uv_data[1];
+        assert!((t1.mid_u - 0.5).abs() < 1e-6);
+        assert!((t1.mid_v - 0.5).abs() < 1e-6);
+        assert!(!t1.has_valid_det);
+        assert_eq!(t1.inv_det, 0.0);
+    }
+
+    #[test]
+    fn iris_quads_tangent_must_update_when_dynamic_vertices_move_with_cached_static_uv() {
+        let mut model = model_with_vertices(3);
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        model.indices = vec![0, 1, 2];
+
+        // Frame 1: edge p1-p0 points along +X -> tangent = (+1, 0, 0)
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        model.update_normals = vec![Vec3::Z; 3];
+
+        let mut buf1 = vec![0_u8; 4 * 56];
+        let mut cmd_meta = vec![0_u8; IRIS_BATCH_CMD_STRIDE];
+        put_u32(&mut cmd_meta, 0, 0);
+        put_u32(&mut cmd_meta, 4, 3);
+        put_i32(&mut cmd_meta, 8, 0);
+        put_f32(&mut cmd_meta, 12, 1.0);
+        let mut batch1 = vec![0_u8; 4 * 56];
+
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf1).unwrap(), 1);
+        assert_eq!(copy_iris_quads_batch(&model, &cmd_meta, 1, 0, 0, 56, 0, &mut batch1).unwrap(), 1);
+        assert_eq!(buf1, batch1);
+        assert_eq!((buf1[52] as i8, buf1[53] as i8, buf1[54] as i8), (127, 0, 0));
+
+        // 确认静态缓存已建立且后续复用同一个 Arc
+        let cache_ptr_before = Arc::as_ptr(&static_render_cache(&model));
+
+        // Frame 2: 模拟骨骼蒙皮旋转 90° 绕 Z 轴，edge p1-p0 指向 +Y -> tangent 必须实时更新为 (0, +1, 0)
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+        ];
+
+        let mut buf2 = vec![0_u8; 4 * 56];
+        let mut batch2 = vec![0_u8; 4 * 56];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf2).unwrap(), 1);
+        assert_eq!(copy_iris_quads_batch(&model, &cmd_meta, 1, 0, 0, 56, 0, &mut batch2).unwrap(), 1);
+        assert_eq!(buf2, batch2);
+
+        let cache_ptr_after = Arc::as_ptr(&static_render_cache(&model));
+        assert_eq!(cache_ptr_before, cache_ptr_after, "static cache should be reused across frames");
+        assert_eq!((buf2[52] as i8, buf2[53] as i8, buf2[54] as i8), (0, 127, 0));
+        // 静态 mid_uv 保持一致
+        assert_eq!(read_f32(&buf2, 44), 1.0 / 3.0);
+        assert_eq!(read_f32(&buf2, 48), 1.0 / 3.0);
+    }
+
+    #[test]
+    fn iris_quads_should_bypass_static_uv_cache_when_uv_morph_active_or_unaligned() {
+        let mut model = model_with_vertices(4);
+        model.vertices[0].uv = Vec2::new(0.0, 0.0);
+        model.vertices[1].uv = Vec2::new(1.0, 0.0);
+        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        model.vertices[3].uv = Vec2::new(1.0, 1.0);
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        model.update_positions = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+        ];
+        model.indices = vec![0, 1, 2, 3];
+
+        // 预热静态缓存
+        let _ = static_render_cache(&model);
+
+        // 1) UV Morph 激活：必须读到更新后的 mid_uv
+        model.uv_morph_active = true;
+        model.update_uvs[0] = Vec2::new(0.3, 0.6);
+        model.update_uvs[1] = Vec2::new(0.3, 0.6);
+        model.update_uvs[2] = Vec2::new(0.3, 0.6);
+        let mut buf = vec![0_u8; 4 * 56];
+        assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf).unwrap(), 1);
+        assert!((read_f32(&buf, 44) - 0.3).abs() < 1e-6);
+        assert!((read_f32(&buf, 48) - 0.6).abs() < 1e-6);
+
+        // 2) 非 3 倍数 first_index：不能误用 tri 0 的静态缓存
+        model.uv_morph_active = false;
+        model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
+        assert_eq!(copy_iris_quads(&model, 1, 3, 0, 0, 0, 1.0, 0.0, 56, 0, &mut buf).unwrap(), 1);
+        // indices[1..4] = [1, 2, 3] => u=(1+0+1)/3=2/3, v=(0+1+1)/3=2/3
+        assert!((read_f32(&buf, 44) - 2.0 / 3.0).abs() < 1e-6);
+        assert!((read_f32(&buf, 48) - 2.0 / 3.0).abs() < 1e-6);
     }
 }

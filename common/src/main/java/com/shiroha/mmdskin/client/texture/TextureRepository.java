@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class TextureRepository implements TextureMetricsPort, AutoCloseable {
+    public static final int DEFAULT_MAX_UPLOADS_PER_FRAME = 4;
     private static final Logger LOGGER = LogManager.getLogger();
 
     private final NativeTexturePort decoder;
@@ -33,7 +34,9 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
     private final Clock clock;
     private final long timeToLiveMillis;
     private final long retryDelayMillis;
+    private final int maxUploadsPerFrame;
     private final Map<TextureKey, Entry> entries = new ConcurrentHashMap<>();
+    private final Queue<TextureKey> readyQueue = new ConcurrentLinkedQueue<>();
     private final Queue<Entry> retiredEntries = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile long budgetBytes;
@@ -43,6 +46,14 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
     public TextureRepository(NativeTexturePort decoder, TextureDevice device, TexturePathResolver pathResolver,
                              Executor decodeExecutor,
                              Clock clock, Duration timeToLive, Duration retryDelay, long budgetBytes) {
+        this(decoder, device, pathResolver, decodeExecutor, clock, timeToLive, retryDelay, budgetBytes,
+                DEFAULT_MAX_UPLOADS_PER_FRAME);
+    }
+
+    public TextureRepository(NativeTexturePort decoder, TextureDevice device, TexturePathResolver pathResolver,
+                             Executor decodeExecutor,
+                             Clock clock, Duration timeToLive, Duration retryDelay, long budgetBytes,
+                             int maxUploadsPerFrame) {
         this.decoder = Objects.requireNonNull(decoder, "decoder");
         this.device = Objects.requireNonNull(device, "device");
         this.pathResolver = Objects.requireNonNull(pathResolver, "pathResolver");
@@ -50,6 +61,10 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         this.clock = Objects.requireNonNull(clock, "clock");
         this.timeToLiveMillis = requireNonNegative(timeToLive, "timeToLive");
         this.retryDelayMillis = requireNonNegative(retryDelay, "retryDelay");
+        if (maxUploadsPerFrame <= 0) {
+            throw new IllegalArgumentException("maxUploadsPerFrame must be positive");
+        }
+        this.maxUploadsPerFrame = maxUploadsPerFrame;
         setBudgetBytes(budgetBytes);
     }
 
@@ -103,9 +118,30 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         ensureOpen();
         tickId++;
         closeReleasedRetiredEntries();
-        entries.forEach(this::completeDecodeIfReady);
+        drainReadyUploads();
         evictExpired();
         evictOverBudget();
+    }
+
+    int maxUploadsPerFrame() {
+        return maxUploadsPerFrame;
+    }
+
+    private void drainReadyUploads() {
+        int uploadsThisTick = 0;
+        while (uploadsThisTick < maxUploadsPerFrame) {
+            TextureKey key = readyQueue.poll();
+            if (key == null) {
+                break;
+            }
+            Entry entry = entries.get(key);
+            if (entry == null) {
+                continue;
+            }
+            if (completeDecodeIfReady(key, entry)) {
+                uploadsThisTick++;
+            }
+        }
     }
 
     public void invalidate(TextureKey key) {
@@ -148,22 +184,27 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         if (entry.pending != null || clock.millis() < entry.retryAfterMillis) {
             return;
         }
-        entry.pending = CompletableFuture.supplyAsync(() -> decoder.decode(key.nativePath()), decodeExecutor);
+        CompletableFuture<NativeTexturePort.DecodedTexture> future =
+                CompletableFuture.supplyAsync(() -> decoder.decode(key.nativePath()), decodeExecutor);
+        entry.pending = future;
+        future.whenComplete((ignored, error) -> readyQueue.offer(key));
     }
 
-    private void completeDecodeIfReady(TextureKey key, Entry entry) {
+    private boolean completeDecodeIfReady(TextureKey key, Entry entry) {
         CompletableFuture<NativeTexturePort.DecodedTexture> pending = entry.pending;
         if (pending == null || !pending.isDone()) {
-            return;
+            return false;
         }
         synchronized (entry) {
             if (entry.retired || entry.pending != pending) {
-                return;
+                return false;
             }
             entry.pending = null;
             TextureResource uploaded = null;
+            boolean attemptedUpload = false;
             try {
                 NativeTexturePort.DecodedTexture decoded = pending.join();
+                attemptedUpload = true;
                 uploaded = device.createAndUpload(new TextureDevice.Upload(
                         key, decoded.width(), decoded.height(), decoded.hasAlpha(), decoded.rgbaPixels()));
                 validateResource(decoded, uploaded);
@@ -185,6 +226,7 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
                     uploaded.close();
                 }
             }
+            return attemptedUpload;
         }
     }
 
@@ -330,6 +372,7 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         }
         entries.values().forEach(this::forceDisposeEntry);
         entries.clear();
+        readyQueue.clear();
         retiredEntries.forEach(this::forceDisposeEntry);
         retiredEntries.clear();
     }

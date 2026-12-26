@@ -111,4 +111,29 @@ public interface IRagdollConfig {
     default boolean isRagdollForceCreateOnDeath() {
         return false;
     }
+
+    /** 布娃娃刚体摩擦系数（0.00 ~ 2.00，默认 0.70）。 */
+    default float getRagdollFriction() {
+        return 0.70f;
+    }
+
+    /** 布娃娃刚体弹性/恢复系数（0.00 ~ 1.00，默认 0.04）。 */
+    default float getRagdollRestitution() {
+        return 0.04f;
+    }
+
+    /** 布娃娃刚体线性阻尼（0.00 ~ 0.99，默认 0.22）。 */
+    default float getRagdollLinearDamping() {
+        return 0.22f;
+    }
+
+    /** 布娃娃刚体角阻尼（0.00 ~ 0.99，默认 0.55）。 */
+    default float getRagdollAngularDamping() {
+        return 0.55f;
+    }
+
+    /** 布娃娃重力倍率（0.00 ~ 3.00，默认 1.00）。 */
+    default float getRagdollGravityMultiplier() {
+        return 1.00f;
+    }
 }

@@ -4,12 +4,16 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Iris 光影模组运行时兼容检测。
  */
 public class IrisCompat {
     private static final Logger logger = LogManager.getLogger();
+    private static final AtomicBoolean warnedShaderActiveInvoke = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedShadowInvoke = new AtomicBoolean(false);
+    private static final AtomicBoolean warnedShadowDetect = new AtomicBoolean(false);
 
     private static volatile Boolean irisPresent = null;
     private static Method isShaderPackInUseMethod = null;
@@ -27,6 +31,9 @@ public class IrisCompat {
         try {
             return (Boolean) isShaderPackInUseMethod.invoke(irisApiInstance);
         } catch (Exception e) {
+            if (warnedShaderActiveInvoke.compareAndSet(false, true)) {
+                logger.warn("[IrisCompat] 调用 Iris API isShaderPackInUse 失败", e);
+            }
             return false;
         }
     }
@@ -55,6 +62,9 @@ public class IrisCompat {
         try {
             return (Boolean) areShadowsBeingRenderedMethod.invoke(null);
         } catch (Exception e) {
+            if (warnedShadowInvoke.compareAndSet(false, true)) {
+                logger.warn("[IrisCompat] 调用 Iris ShadowRenderingState 失败", e);
+            }
             return false;
         }
     }
@@ -71,7 +81,13 @@ public class IrisCompat {
                 Class<?> clazz = Class.forName(className);
                 areShadowsBeingRenderedMethod = clazz.getMethod("areShadowsCurrentlyBeingRendered");
                 return;
-            } catch (Exception ignored) {}
+            } catch (ClassNotFoundException ignored) {
+                // 未安装 Iris 或该版本阴影类包名不同，继续尝试下一个候选名
+            } catch (ReflectiveOperationException e) {
+                if (warnedShadowDetect.compareAndSet(false, true)) {
+                    logger.warn("[IrisCompat] 探测 {} 阴影状态方法失败", className, e);
+                }
+            }
         }
     }
 
@@ -81,5 +97,8 @@ public class IrisCompat {
         irisApiInstance = null;
         shadowStateDetected = false;
         areShadowsBeingRenderedMethod = null;
+        warnedShaderActiveInvoke.set(false);
+        warnedShadowInvoke.set(false);
+        warnedShadowDetect.set(false);
     }
 }

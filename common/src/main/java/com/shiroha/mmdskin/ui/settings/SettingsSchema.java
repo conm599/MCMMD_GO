@@ -1,4 +1,4 @@
-/* 文件职责：声明式定义 MMD 自研设置界面的全部页签、分组、设置项、默认值、依赖关系与提示文案。 */
+/* 文件职责：声明式定义 MMD GO 设置界面的全部页签、分组、设置项、默认值、依赖关系与简易/严谨双文案。 */
 package com.shiroha.mmdskin.ui.settings;
 
 import com.shiroha.mmdskin.config.ConfigData;
@@ -20,10 +20,31 @@ public final class SettingsSchema {
         NUMBER
     }
 
-    public record EnumOption(String value, String label) {
+    public record EnumOption(String value, String label, String rigorousLabel) {
+        public EnumOption(String value, String label) {
+            this(value, label, label);
+        }
+
+        public String displayLabel(String itemKey, boolean simpleMode) {
+            String key = "mmdskin.settings.item." + itemKey + ".opt." + value;
+            return SettingsI18n.resolveMode(key, simpleMode, label, rigorousLabel);
+        }
     }
 
-    public record SettingTab(String id, String name, boolean specialMobList, List<SettingGroup> groups) {
+    public record SettingTab(
+            String id,
+            String name,
+            String rigorousName,
+            boolean specialMobList,
+            List<SettingGroup> groups) {
+        public SettingTab(String id, String name, boolean specialMobList, List<SettingGroup> groups) {
+            this(id, name, name, specialMobList, groups);
+        }
+
+        public String displayName(boolean simpleMode) {
+            return SettingsI18n.resolveMode("mmdskin.settings.tab." + id, simpleMode, name, rigorousName);
+        }
+
         public List<SettingItem> allItems() {
             ArrayList<SettingItem> list = new ArrayList<>();
             for (SettingGroup group : groups) {
@@ -33,7 +54,21 @@ public final class SettingsSchema {
         }
     }
 
-    public record SettingGroup(String name, List<SettingItem> items) {
+    public record SettingGroup(String id, String name, String rigorousName, List<SettingItem> items) {
+        public SettingGroup(String name, List<SettingItem> items) {
+            this(name, name, name, items);
+        }
+
+        public SettingGroup(String id, String name, List<SettingItem> items) {
+            this(id, name, name, items);
+        }
+
+        public String displayName(boolean simpleMode) {
+            if (id == null || id.isEmpty()) {
+                return simpleMode ? name : rigorousName;
+            }
+            return SettingsI18n.resolveMode("mmdskin.settings.group." + id, simpleMode, name, rigorousName);
+        }
     }
 
     public static final class SettingItem {
@@ -41,6 +76,9 @@ public final class SettingsSchema {
         public final String label;
         public final String hint;
         public final String warning;
+        private String rigorousLabel;
+        private String rigorousHint;
+        private String rigorousWarning;
         public final ItemType type;
         public final boolean basic;
         public final boolean experimental;
@@ -54,6 +92,7 @@ public final class SettingsSchema {
         public final List<EnumOption> options;
         public final Predicate<ConfigData> enabledWhen;
         public final String dependsHint;
+        private String rigorousDependsHint;
         public final Function<ConfigData, Object> getter;
         public final BiConsumer<ConfigData, Object> setter;
         public SettingTab tab;
@@ -68,6 +107,9 @@ public final class SettingsSchema {
             this.label = label;
             this.hint = hint;
             this.warning = warning;
+            this.rigorousLabel = label;
+            this.rigorousHint = hint;
+            this.rigorousWarning = warning;
             this.type = type;
             this.basic = basic;
             this.experimental = experimental;
@@ -81,8 +123,59 @@ public final class SettingsSchema {
             this.options = options == null ? List.of() : options;
             this.enabledWhen = enabledWhen;
             this.dependsHint = dependsHint;
+            this.rigorousDependsHint = dependsHint;
             this.getter = getter;
             this.setter = setter;
+        }
+
+        private SettingItem rigorous(String rigorousLabel, String rigorousHint) {
+            if (rigorousLabel != null && !rigorousLabel.isEmpty()) {
+                this.rigorousLabel = rigorousLabel;
+            }
+            if (rigorousHint != null) {
+                this.rigorousHint = rigorousHint;
+            }
+            return this;
+        }
+
+        private SettingItem rigorousWarning(String rigorousWarning) {
+            this.rigorousWarning = rigorousWarning;
+            return this;
+        }
+
+        private SettingItem rigorousDepends(String rigorousDependsHint) {
+            this.rigorousDependsHint = rigorousDependsHint;
+            return this;
+        }
+
+        public String displayLabel(boolean simpleMode) {
+            return SettingsI18n.resolveMode(
+                    "mmdskin.settings.item." + key + ".label", simpleMode, label, rigorousLabel);
+        }
+
+        public String displayHint(boolean simpleMode) {
+            if ((hint == null || hint.isEmpty()) && (rigorousHint == null || rigorousHint.isEmpty())) {
+                return "";
+            }
+            return SettingsI18n.resolveMode(
+                    "mmdskin.settings.item." + key + ".hint", simpleMode, hint, rigorousHint);
+        }
+
+        public String displayWarning(boolean simpleMode) {
+            if ((warning == null || warning.isEmpty()) && (rigorousWarning == null || rigorousWarning.isEmpty())) {
+                return "";
+            }
+            return SettingsI18n.resolveMode(
+                    "mmdskin.settings.item." + key + ".warning", simpleMode, warning, rigorousWarning);
+        }
+
+        public String displayDependsHint(boolean simpleMode) {
+            if ((dependsHint == null || dependsHint.isEmpty())
+                    && (rigorousDependsHint == null || rigorousDependsHint.isEmpty())) {
+                return "";
+            }
+            return SettingsI18n.resolveMode(
+                    "mmdskin.settings.item." + key + ".depends", simpleMode, dependsHint, rigorousDependsHint);
         }
 
         public Object get(ConfigData data) {
@@ -106,14 +199,20 @@ public final class SettingsSchema {
         }
 
         public String formatValue(Object value) {
+            return formatValue(value, true);
+        }
+
+        public String formatValue(Object value, boolean simpleMode) {
             if (type == ItemType.BOOL) {
-                return Boolean.TRUE.equals(value) ? "是" : "否";
+                return Boolean.TRUE.equals(value)
+                        ? SettingsI18n.resolve("mmdskin.settings.ui.yes", "是")
+                        : SettingsI18n.resolve("mmdskin.settings.ui.no", "否");
             }
             if (type == ItemType.ENUM) {
                 String raw = String.valueOf(value);
                 for (EnumOption option : options) {
                     if (option.value().equals(raw)) {
-                        return option.label();
+                        return option.displayLabel(key, simpleMode);
                     }
                 }
                 return raw;
@@ -133,11 +232,21 @@ public final class SettingsSchema {
         }
 
         public boolean matchesSearch(String queryLower) {
+            return matchesSearch(queryLower, true);
+        }
+
+        public boolean matchesSearch(String queryLower, boolean simpleMode) {
             if (queryLower == null || queryLower.isEmpty()) {
                 return true;
             }
-            String haystack = (label + " " + (hint == null ? "" : hint) + " "
-                    + (tab == null ? "" : tab.name()) + " " + key).toLowerCase(Locale.ROOT);
+            String haystack = (displayLabel(simpleMode)
+                    + " " + displayHint(simpleMode)
+                    + " " + label
+                    + " " + rigorousLabel
+                    + " " + (hint == null ? "" : hint)
+                    + " " + (rigorousHint == null ? "" : rigorousHint)
+                    + " " + (tab == null ? "" : tab.displayName(simpleMode) + " " + tab.name() + " " + tab.rigorousName())
+                    + " " + key).toLowerCase(Locale.ROOT);
             return haystack.contains(queryLower);
         }
 
@@ -196,377 +305,563 @@ public final class SettingsSchema {
     public static List<SettingTab> buildTabs() {
         List<SettingTab> tabs = new ArrayList<>();
 
-        tabs.add(new SettingTab("render", "渲染设置", false, List.of(
-                new SettingGroup("光照与蒙皮", List.of(
-                        SettingItem.bool("lightingEnabled", "启用模型光照", "根据游戏内亮度调整模型明暗。", null,
+        tabs.add(new SettingTab("render", "画面与视角", "渲染设置", false, List.of(
+                new SettingGroup("interface", "界面与文案", "界面与本地化", List.of(
+                        SettingItem.enumChoice("simpleTextMode", "文案风格",
+                                "简易模式用直白好懂的说法，严谨模式显示完整技术术语。",
+                                true, false, false, "SIMPLE",
+                                List.of(
+                                        new EnumOption("SIMPLE", "简易", "简易"),
+                                        new EnumOption("RIGOROUS", "严谨", "严谨")
+                                ),
+                                null, null,
+                                d -> d.simpleTextMode ? "SIMPLE" : "RIGOROUS",
+                                (d, v) -> d.simpleTextMode = !"RIGOROUS".equals(v))
+                                .rigorous("文案模式", "控制设置项说明文本的详细程度（简易白话 / 严谨工程术语）。")
+                )),
+                new SettingGroup("lighting", "明暗与亮度", "光照与蒙皮", List.of(
+                        SettingItem.bool("lightingEnabled", "角色受光", "让角色跟着环境明暗变化，白天亮、夜里暗。", null,
                                 true, false, false, true, null, null,
-                                d -> d.lightingEnabled, (d, v) -> d.lightingEnabled = v),
-                        SettingItem.bool("gpuSkinningEnabled", "GPU 蒙皮", "将骨骼蒙皮计算交由显卡完成，显著提升帧率。", null,
-                                true, false, true, true, null, null,
-                                d -> d.gpuSkinningEnabled, (d, v) -> d.gpuSkinningEnabled = v),
-                        SettingItem.floatNum("modelEmission", "模型自发光 / 夜间补光", "抬高暗处与夜间的角色亮度，保留 3渲2 立体层次（建议开启光影时调整为 0）。",
+                                d -> d.lightingEnabled, (d, v) -> d.lightingEnabled = v)
+                                .rigorous("启用模型光照", "根据游戏内光照贴图与实体亮度计算模型明暗。"),
+                        SettingItem.bool("gpuSkinningEnabled", "显卡加速动作", "把模型动作计算交给显卡处理，通常更流畅。", null,
+                                false, false, true, true, null, null,
+                                d -> d.gpuSkinningEnabled, (d, v) -> d.gpuSkinningEnabled = v)
+                                .rigorous("GPU 蒙皮", "将骨骼蒙皮计算交由顶点着色器完成，不可用时自动回退 CPU。"),
+                        SettingItem.floatNum("modelEmission", "夜间补光", "让角色在黑夜或山洞里稍微更亮一点（开光影时建议调成 0）。",
                                 true, false, false, 0.0f, 0.0f, 1.0f, 0.05f, 2, "",
                                 null, null,
                                 d -> d.modelEmission, (d, v) -> d.modelEmission = v)
+                                .rigorous("模型自发光 / 夜间补光", "抬高暗处与夜间的角色亮度下限并保留 3渲2 立体层次（建议开启光影时调整为 0）。")
                 )),
-                new SettingGroup("第一人称", List.of(
-                        SettingItem.bool("firstPersonModelEnabled", "第一人称模型显示", "低头时在第一人称视角显示自身 MMD 模型身体。", null,
+                new SettingGroup("first_person", "第一人称", "第一人称", List.of(
+                        SettingItem.bool("firstPersonModelEnabled", "低头看见身体", "第一人称低头时能看到自己的角色身体。", null,
                                 true, false, false, false, null, null,
-                                d -> d.firstPersonModelEnabled, (d, v) -> d.firstPersonModelEnabled = v),
-                        SettingItem.bool("firstPersonHeadFollowEnabled", "完全跟随头部运动", null,
-                                "开启后，角色动作歪头以及死亡布娃娃翻滚会导致第一人称视角剧烈晃动 / 倒转。",
+                                d -> d.firstPersonModelEnabled, (d, v) -> d.firstPersonModelEnabled = v)
+                                .rigorous("第一人称模型显示", "第一人称视角下渲染自身 MMD 模型身体并自动隐藏头部。"),
+                        SettingItem.bool("firstPersonHeadFollowEnabled", "镜头跟着头歪", null,
+                                "开启后，做动作歪头或倒地翻滚时画面会跟着晃动，容易头晕。",
                                 false, false, false, false, null, null,
-                                d -> d.firstPersonHeadFollowEnabled, (d, v) -> d.firstPersonHeadFollowEnabled = v),
-                        SettingItem.floatNum("firstPersonCameraForwardOffset", "第一人称相机前后偏移", "调整相机相对头部的 Z 轴前后位置。",
+                                d -> d.firstPersonHeadFollowEnabled, (d, v) -> d.firstPersonHeadFollowEnabled = v)
+                                .rigorous("完全跟随头部运动", null)
+                                .rigorousWarning("开启后，角色动作歪头以及死亡布娃娃翻滚会导致第一人称视角剧烈晃动 / 倒转。"),
+                        SettingItem.floatNum("firstPersonCameraForwardOffset", "视角前后位置", "调大往前移，调小往后移。",
                                 false, false, false, 0.0f, -2.0f, 2.0f, 0.005f, 3, "",
                                 null, null,
-                                d -> d.firstPersonCameraForwardOffset, (d, v) -> d.firstPersonCameraForwardOffset = v),
-                        SettingItem.floatNum("firstPersonCameraVerticalOffset", "第一人称相机上下偏移", "调整相机相对头部的 Y 轴上下位置。",
+                                d -> d.firstPersonCameraForwardOffset, (d, v) -> d.firstPersonCameraForwardOffset = v)
+                                .rigorous("第一人称相机前后偏移", "调整相机相对头骨基准位置的 Z 轴前后偏移量。"),
+                        SettingItem.floatNum("firstPersonCameraVerticalOffset", "视角上下位置", "调大往上抬，调小往下压。",
                                 false, false, false, 0.0f, -2.0f, 2.0f, 0.005f, 3, "",
                                 null, null,
-                                d -> d.firstPersonCameraVerticalOffset, (d, v) -> d.firstPersonCameraVerticalOffset = v),
-                        SettingItem.bool("firstPersonNeckCutEnabled", "手动脖子切割平面", "替代自动骨骼权重隐藏，按指定高度裁切头部。", null,
+                                d -> d.firstPersonCameraVerticalOffset, (d, v) -> d.firstPersonCameraVerticalOffset = v)
+                                .rigorous("第一人称相机上下偏移", "调整相机相对头骨基准位置的 Y 轴上下偏移量。"),
+                        SettingItem.bool("firstPersonNeckCutEnabled", "手动隐藏头部高度", "自动隐藏领口不对时，可以自己定一条线切掉头部。", null,
                                 false, false, false, false, null, null,
-                                d -> d.firstPersonNeckCutEnabled, (d, v) -> d.firstPersonNeckCutEnabled = v),
-                        SettingItem.floatNum("firstPersonNeckCutOffset", "脖子切割平面高度", "仅在开启「手动脖子切割平面」时生效。",
+                                d -> d.firstPersonNeckCutEnabled, (d, v) -> d.firstPersonNeckCutEnabled = v)
+                                .rigorous("手动脖子切割平面", "替代自动骨骼权重隐藏，按指定水平平面高度裁切头部顶点。"),
+                        SettingItem.floatNum("firstPersonNeckCutOffset", "头部裁切高度", "需要先打开「手动隐藏头部高度」。",
                                 false, false, false, 0.0f, -4.0f, 4.0f, 0.01f, 3, "",
-                                d -> d.firstPersonNeckCutEnabled, "未生效",
-                                d -> d.firstPersonNeckCutOffset, (d, v) -> d.firstPersonNeckCutOffset = v),
-                        SettingItem.bool("modelHeightArmReachEnabled", "按模型身高缩放交互距离", "根据模型身高与臂长缩放第一人称与服务端触及距离。", null,
+                                d -> d.firstPersonNeckCutEnabled, "未开启",
+                                d -> d.firstPersonNeckCutOffset, (d, v) -> d.firstPersonNeckCutOffset = v)
+                                .rigorous("脖子切割平面高度", "相对脖子基准高度的 Y 轴偏移（仅在开启「手动脖子切割平面」时生效）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("modelHeightArmReachEnabled", "按身高调伸手距离", "高个子模型摸得更远，矮个子模型更近（默认保持原版距离）。", null,
                                 false, false, false, false, null, null,
                                 d -> d.modelHeightArmReachEnabled, (d, v) -> d.modelHeightArmReachEnabled = v)
+                                .rigorous("按模型身高缩放交互距离", "根据已加载模型的身高与臂长比例缩放第一人称与服务端触及距离。")
                 ))
         )));
 
-        tabs.add(new SettingTab("perf", "性能设置", false, List.of(
-                new SettingGroup("预算与距离", List.of(
-                        SettingItem.bool("highPrecisionModelLimitEnabled", "同屏高精度上限", "超过上限的远距角色按距离递增降频，不会直接消失。", null,
-                                true, true, true, true, null, null,
-                                d -> d.highPrecisionModelLimitEnabled, (d, v) -> d.highPrecisionModelLimitEnabled = v),
-                        SettingItem.intNum("highPrecisionModelLimit", "高精度模型数量上限", "本地玩家永远优先；超出数量后自动拉大更新间隔。",
+        tabs.add(new SettingTab("perf", "流畅度", "性能设置", false, List.of(
+                new SettingGroup("budget", "数量与距离限制", "预算与距离", List.of(
+                        SettingItem.bool("highPrecisionModelLimitEnabled", "远人自动省电", "人太多时自动让远处的人动作更新慢一点，但不会消失。", null,
+                                false, true, true, true, null, null,
+                                d -> d.highPrecisionModelLimitEnabled, (d, v) -> d.highPrecisionModelLimitEnabled = v)
+                                .rigorous("同屏高精度上限", "超过上限的远距角色按距离递增降频，不会直接从视野消失。"),
+                        SettingItem.intNum("highPrecisionModelLimit", "满帧角色上限", "你自己永远满帧；超过这个人数后，远处的人会降低刷新。",
                                 false, true, true, 16, 1, 64, 1, " 个",
-                                d -> d.highPrecisionModelLimitEnabled, "未生效",
-                                d -> d.highPrecisionModelLimit, (d, v) -> d.highPrecisionModelLimit = v),
-                        SettingItem.bool("frustumCullingEnabled", "视锥体剔除", "跳过视野范围外模型的更新（豁免第一人称与尸体交接）。", null,
-                                true, true, true, true, null, null,
-                                d -> d.frustumCullingEnabled, (d, v) -> d.frustumCullingEnabled = v),
-                        SettingItem.intNum("modelPoolMaxCount", "模型池缓存上限", "内存/显存中保留的最大已加载模型数量。",
+                                d -> d.highPrecisionModelLimitEnabled, "未开启",
+                                d -> d.highPrecisionModelLimit, (d, v) -> d.highPrecisionModelLimit = v)
+                                .rigorous("高精度模型数量上限", "本地玩家永远优先；超出数量后按距离拉大动画更新间隔。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("frustumCullingEnabled", "不画背对的角色", "屏幕外看不到的角色暂时跳过更新，省下不少性能。", null,
+                                false, true, true, true, null, null,
+                                d -> d.frustumCullingEnabled, (d, v) -> d.frustumCullingEnabled = v)
+                                .rigorous("视锥体剔除", "跳过视锥体范围外非豁免模型的更新（豁免第一人称与尸体交接）。"),
+                        SettingItem.intNum("modelPoolMaxCount", "已加载模型缓存", "留着常用模型下次切换更快，但会占内存和显存。",
                                 false, false, false, 20, 4, 128, 1, "",
                                 null, null,
-                                d -> d.modelPoolMaxCount, (d, v) -> d.modelPoolMaxCount = v),
-                        SettingItem.intNum("maxVisibleModelsPerFrame", "每帧最大可见模型数", "超出该数量的远距模型不再提交绘制。",
-                                true, false, true, 20, 1, 128, 1, "",
+                                d -> d.modelPoolMaxCount, (d, v) -> d.modelPoolMaxCount = v)
+                                .rigorous("模型池缓存上限", "内存/显存中保留的最大已加载模型实例数量（上限 128）。"),
+                        SettingItem.intNum("maxVisibleModelsPerFrame", "同屏最多显示人数", "超过这个数量的远距离角色暂时不画。",
+                                false, false, true, 20, 1, 128, 1, "",
                                 null, null,
-                                d -> d.maxVisibleModelsPerFrame, (d, v) -> d.maxVisibleModelsPerFrame = v),
-                        SettingItem.floatNum("modelLoadMaxDistance", "模型加载距离闸门", "0 = 不限制；超过距离且尚未加载时不触发加载。",
+                                d -> d.maxVisibleModelsPerFrame, (d, v) -> d.maxVisibleModelsPerFrame = v)
+                                .rigorous("每帧最大可见模型数", "单帧允许提交绘制的最大 MMD 模型数量（上限 128）。"),
+                        SettingItem.floatNum("modelLoadMaxDistance", "多远开始加载模型", "填 0 表示不限距离；太远还没加载的人先不加载。",
                                 false, false, true, 64.0f, 0.0f, 256.0f, 4.0f, 0, " 格",
                                 null, null,
-                                d -> d.modelLoadMaxDistance, (d, v) -> d.modelLoadMaxDistance = v),
-                        SettingItem.intNum("textureCacheBudgetMB", "纹理缓存预算", "显存中缓存的贴图最大占用上限。",
+                                d -> d.modelLoadMaxDistance, (d, v) -> d.modelLoadMaxDistance = v)
+                                .rigorous("模型加载距离闸门", "0 = 不限制；超过距离且尚未加载时不触发 PMX 解析与 GPU 缓冲创建。"),
+                        SettingItem.intNum("textureCacheBudgetMB", "贴图缓存上限", "数值越大切换模型越顺滑，但更吃显存。",
                                 false, false, false, 256, 64, 2048, 32, " MB",
                                 null, null,
                                 d -> d.textureCacheBudgetMB, (d, v) -> d.textureCacheBudgetMB = v)
+                                .rigorous("纹理缓存预算", "未引用待释放贴图的显存软预算上限（64 ~ 2048 MB）。")
                 )),
-                new SettingGroup("动画降频", List.of(
-                        SettingItem.enumChoice("lodPreset", "远距 LOD 预设", "根据相机距离降低动画与物理更新频率；微调下方参数后自动保留手动值。",
-                                true, true, true, "BALANCED",
+                new SettingGroup("lod", "远处动作降频", "动画降频", List.of(
+                        SettingItem.enumChoice("lodPreset", "省电档位", "离镜头远的人自动少算几帧动作，改了下面数值会变成自定义。",
+                                false, true, true, "BALANCED",
                                 List.of(
-                                        new EnumOption("OFF", "关闭"),
-                                        new EnumOption("BALANCED", "均衡"),
-                                        new EnumOption("AGGRESSIVE", "激进")
+                                        new EnumOption("OFF", "关闭", "关闭"),
+                                        new EnumOption("BALANCED", "均衡", "均衡"),
+                                        new EnumOption("AGGRESSIVE", "激进", "激进")
                                 ),
                                 null, null,
                                 d -> SettingsPresets.detectLodPreset(d).id(),
-                                (d, v) -> SettingsPresets.applyLodPreset(d, SettingsPresets.LodPreset.fromId(v))),
-                        SettingItem.floatNum("animationLodMediumDistance", "中距降频起始距离", "超过该距离按中距间隔更新动画。",
+                                (d, v) -> SettingsPresets.applyLodPreset(d, SettingsPresets.LodPreset.fromId(v)))
+                                .rigorous("远距 LOD 预设", "根据相机距离降低动画与物理更新频率；微调下方参数后自动保持自定义值。"),
+                        SettingItem.floatNum("animationLodMediumDistance", "中距离分界", "超过这个距离开始轻度降频。",
                                 false, false, true, 24.0f, 4.0f, 128.0f, 2.0f, 0, " 格",
                                 null, null,
-                                d -> d.animationLodMediumDistance, (d, v) -> d.animationLodMediumDistance = v),
-                        SettingItem.intNum("animationLodMediumUpdateInterval", "中距更新间隔", "每 N 帧推进一次动画（自动累计时间防止变慢）。",
+                                d -> d.animationLodMediumDistance, (d, v) -> d.animationLodMediumDistance = v)
+                                .rigorous("中距降频起始距离", "超过该距离后切换为中距动画更新间隔。"),
+                        SettingItem.intNum("animationLodMediumUpdateInterval", "中距离刷新间隔", "每几帧算一次动作（会自动补时间，不会变慢动作）。",
                                 false, false, true, 2, 1, 8, 1, " 帧",
                                 null, null,
-                                d -> d.animationLodMediumUpdateInterval, (d, v) -> d.animationLodMediumUpdateInterval = v),
-                        SettingItem.floatNum("animationLodFarDistance", "远距降频起始距离", "超过该距离按远距间隔更新动画。",
+                                d -> d.animationLodMediumUpdateInterval, (d, v) -> d.animationLodMediumUpdateInterval = v)
+                                .rigorous("中距更新间隔", "中距离区间每 N 帧推进一次动画求值（累计 delta 保持速率一致）。"),
+                        SettingItem.floatNum("animationLodFarDistance", "远距离分界", "超过这个距离开始大幅降频。",
                                 false, false, true, 48.0f, 8.0f, 192.0f, 4.0f, 0, " 格",
                                 null, null,
-                                d -> d.animationLodFarDistance, (d, v) -> d.animationLodFarDistance = v),
-                        SettingItem.intNum("animationLodFarUpdateInterval", "远距更新间隔", "每 N 帧推进一次动画（自动累计时间防止变慢）。",
+                                d -> d.animationLodFarDistance, (d, v) -> d.animationLodFarDistance = v)
+                                .rigorous("远距降频起始距离", "超过该距离后切换为远距动画更新间隔。"),
+                        SettingItem.intNum("animationLodFarUpdateInterval", "远距离刷新间隔", "每几帧算一次动作（同样不会变慢动作）。",
                                 false, false, true, 4, 1, 16, 1, " 帧",
                                 null, null,
                                 d -> d.animationLodFarUpdateInterval, (d, v) -> d.animationLodFarUpdateInterval = v)
+                                .rigorous("远距更新间隔", "远距离区间每 N 帧推进一次动画求值（累计 delta 保持速率一致）。")
                 )),
-                new SettingGroup("性能采样", List.of(
-                        SettingItem.bool("performanceProfilingEnabled", "启用性能统计日志", "定期向日志输出帧耗时与资源占用统计。", null,
+                new SettingGroup("profiling", "卡顿日志", "性能采样", List.of(
+                        SettingItem.bool("performanceProfilingEnabled", "记录卡顿信息", "每隔一段时间往日志里写一次耗时统计。", null,
                                 false, false, false, false, null, null,
-                                d -> d.performanceProfilingEnabled, (d, v) -> d.performanceProfilingEnabled = v),
-                        SettingItem.intNum("performanceLogIntervalSeconds", "统计输出间隔", "日志输出周期。",
+                                d -> d.performanceProfilingEnabled, (d, v) -> d.performanceProfilingEnabled = v)
+                                .rigorous("启用性能统计日志", "定期向日志输出帧耗时与运行时资源占用采样。"),
+                        SettingItem.intNum("performanceLogIntervalSeconds", "记录间隔", "多久写一次日志。",
                                 false, false, false, 5, 1, 60, 1, " 秒",
-                                d -> d.performanceProfilingEnabled, "未生效",
+                                d -> d.performanceProfilingEnabled, "未开启",
                                 d -> d.performanceLogIntervalSeconds, (d, v) -> d.performanceLogIntervalSeconds = v)
+                                .rigorous("统计输出间隔", "性能采样日志刷新周期（1 ~ 60 秒）。")
+                                .rigorousDepends("未生效")
                 ))
         )));
 
-        tabs.add(new SettingTab("toon", "卡通渲染设置", false, List.of(
-                new SettingGroup("主开关与色阶", List.of(
-                        SettingItem.bool("toonRenderingEnabled", "启用卡通渲染", "开启阶梯阴影、边缘光与描边效果。", null,
+        tabs.add(new SettingTab("toon", "动漫风格", "卡通渲染设置", false, List.of(
+                new SettingGroup("toon_main", "基础开关与画风", "主开关与色阶", List.of(
+                        SettingItem.bool("toonRenderingEnabled", "开启 3渲2 效果", "让角色更像二次元动画，明暗分明还带描边。", null,
                                 true, false, false, false, null, null,
-                                d -> d.toonRenderingEnabled, (d, v) -> d.toonRenderingEnabled = v),
-                        SettingItem.enumChoice("toonStyle", "渲染风格", "经典保留原有 3渲2 算法；二次元使用干净赛璐珞色块、暖色过渡带、贴图同色描边与太阳方向联动。",
+                                d -> d.toonRenderingEnabled, (d, v) -> d.toonRenderingEnabled = v)
+                                .rigorous("启用卡通渲染", "开启阶梯化漫反射阴影、边缘光与外轮廓描边管线。"),
+                        SettingItem.enumChoice("toonStyle", "渲染风格", "经典是原来的效果；二次元色块更干净，还会跟着太阳方向变化。",
                                 true, false, false, "CLASSIC",
                                 List.of(
-                                        new EnumOption("CLASSIC", "经典"),
-                                        new EnumOption("ANIME", "二次元")
+                                        new EnumOption("CLASSIC", "经典", "经典"),
+                                        new EnumOption("ANIME", "二次元", "二次元")
                                 ),
-                                d -> d.toonRenderingEnabled, "未生效",
+                                d -> d.toonRenderingEnabled, "未开启",
                                 d -> d.toonStyle == 1 ? "ANIME" : "CLASSIC",
-                                (d, v) -> d.toonStyle = "ANIME".equals(v) ? 1 : 0),
-                        SettingItem.intNum("toonLevels", "色阶数量", "明暗分层的阶数（2-5，仅经典风格生效）。",
+                                (d, v) -> d.toonStyle = "ANIME".equals(v) ? 1 : 0)
+                                .rigorous("渲染风格", "经典保留原有 3渲2 算法；二次元使用赛璐珞色块、暖色过渡带、同色描边与太阳方向联动。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("toonLevels", "明暗层次", "只在「经典」风格下有用，数字越大过渡越柔和。",
                                 false, false, false, 4, 2, 5, 1, "",
-                                d -> d.toonRenderingEnabled && d.toonStyle == 0, "仅经典生效",
-                                d -> d.toonLevels, (d, v) -> d.toonLevels = v),
-                        SettingItem.floatNum("toonRimPower", "边缘光锐度", "边缘光衰减指数。",
+                                d -> d.toonRenderingEnabled && d.toonStyle == 0, "仅经典可用",
+                                d -> d.toonLevels, (d, v) -> d.toonLevels = v)
+                                .rigorous("色阶数量", "明暗分层的阶数（2 ~ 5，仅经典风格生效）。")
+                                .rigorousDepends("仅经典生效"),
+                        SettingItem.floatNum("toonRimPower", "轮廓光清晰度", "控制角色边缘那一圈高光的宽窄。",
                                 false, false, false, 5.6f, 0.1f, 10.0f, 0.1f, 1, "",
-                                d -> d.toonRenderingEnabled, "未生效",
-                                d -> d.toonRimPower, (d, v) -> d.toonRimPower = v),
-                        SettingItem.floatNum("toonRimIntensity", "边缘光强度", "边缘光亮度。",
+                                d -> d.toonRenderingEnabled, "未开启",
+                                d -> d.toonRimPower, (d, v) -> d.toonRimPower = v)
+                                .rigorous("边缘光锐度", "Fresnel 边缘光衰减指数（0.1 ~ 10.0）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("toonRimIntensity", "轮廓光亮度", "调大边缘高光更明显，调到 0 关掉。",
                                 false, false, false, 0.02f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled, "未生效",
+                                d -> d.toonRenderingEnabled, "未开启",
                                 d -> d.toonRimIntensity, (d, v) -> d.toonRimIntensity = v)
+                                .rigorous("边缘光强度", "边缘光混合亮度系数（0.00 ~ 1.00）。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("高光与描边", List.of(
-                        SettingItem.floatNum("toonSpecularPower", "高光锐度", "高光边界锐度（1-128）。",
+                new SettingGroup("toon_outline", "高光与描边", "高光与描边", List.of(
+                        SettingItem.floatNum("toonSpecularPower", "高光锐利度", "头发/衣服反光斑的大小。",
                                 false, false, false, 96.0f, 1.0f, 128.0f, 1.0f, 0, "",
-                                d -> d.toonRenderingEnabled, "未生效",
-                                d -> d.toonSpecularPower, (d, v) -> d.toonSpecularPower = v),
-                        SettingItem.floatNum("toonSpecularIntensity", "高光强度", "高光亮度。",
+                                d -> d.toonRenderingEnabled, "未开启",
+                                d -> d.toonSpecularPower, (d, v) -> d.toonSpecularPower = v)
+                                .rigorous("高光锐度", "Blinn-Phong 高光边界指数（1 ~ 128）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("toonSpecularIntensity", "高光亮度", "反光有多明显。",
                                 false, false, false, 0.015f, 0.0f, 1.0f, 0.005f, 3, "",
-                                d -> d.toonRenderingEnabled, "未生效",
-                                d -> d.toonSpecularIntensity, (d, v) -> d.toonSpecularIntensity = v),
-                        SettingItem.bool("toonOutlineEnabled", "启用描边", "绘制模型外轮廓线。", null,
-                                false, false, false, false,
-                                d -> d.toonRenderingEnabled, "未生效",
-                                d -> d.toonOutlineEnabled, (d, v) -> d.toonOutlineEnabled = v),
-                        SettingItem.floatNum("toonOutlineWidth", "描边宽度", "外轮廓线粗细。",
-                                false, false, false, 0.0022f, 0.001f, 0.02f, 0.0005f, 4, "",
-                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "未生效",
+                                d -> d.toonRenderingEnabled, "未开启",
+                                d -> d.toonSpecularIntensity, (d, v) -> d.toonSpecularIntensity = v)
+                                .rigorous("高光强度", "高光贡献权重（0.000 ~ 1.000）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("toonOutlineEnabled", "开启描边", "给角色外面画一圈细线，更有手绘动漫感。", null,
+                                true, false, false, false,
+                                d -> d.toonRenderingEnabled, "先开 3渲2",
+                                d -> d.toonOutlineEnabled, (d, v) -> d.toonOutlineEnabled = v)
+                                .rigorous("启用描边", "使用背面法线外扩绘制模型外轮廓线。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("toonOutlineWidth", "描边粗细", "外轮廓线的宽度，调太大线会变粗重。",
+                                true, false, false, 0.0022f, 0.001f, 0.02f, 0.0005f, 4, "",
+                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "先开描边",
                                 d -> d.toonOutlineWidth, (d, v) -> d.toonOutlineWidth = v)
+                                .rigorous("描边宽度", "外轮廓线顶点外扩系数（0.0010 ~ 0.0200）。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("阴影与描边颜色", List.of(
+                new SettingGroup("toon_color", "阴影与描边配色", "阴影与描边颜色", List.of(
                         SettingItem.floatNum("toonShadowR", "阴影红 (R)", null, false, false, false, 0.78f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled, "未生效", d -> d.toonShadowR, (d, v) -> d.toonShadowR = v),
+                                d -> d.toonRenderingEnabled, "未开启", d -> d.toonShadowR, (d, v) -> d.toonShadowR = v)
+                                .rigorousDepends("未生效"),
                         SettingItem.floatNum("toonShadowG", "阴影绿 (G)", null, false, false, false, 0.84f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled, "未生效", d -> d.toonShadowG, (d, v) -> d.toonShadowG = v),
+                                d -> d.toonRenderingEnabled, "未开启", d -> d.toonShadowG, (d, v) -> d.toonShadowG = v)
+                                .rigorousDepends("未生效"),
                         SettingItem.floatNum("toonShadowB", "阴影蓝 (B)", null, false, false, false, 0.94f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled, "未生效", d -> d.toonShadowB, (d, v) -> d.toonShadowB = v),
+                                d -> d.toonRenderingEnabled, "未开启", d -> d.toonShadowB, (d, v) -> d.toonShadowB = v)
+                                .rigorousDepends("未生效"),
                         SettingItem.floatNum("toonOutlineR", "描边红 (R)", null, false, false, false, 0.06f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "未生效", d -> d.toonOutlineR, (d, v) -> d.toonOutlineR = v),
+                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "先开描边", d -> d.toonOutlineR, (d, v) -> d.toonOutlineR = v)
+                                .rigorousDepends("未生效"),
                         SettingItem.floatNum("toonOutlineG", "描边绿 (G)", null, false, false, false, 0.08f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "未生效", d -> d.toonOutlineG, (d, v) -> d.toonOutlineG = v),
+                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "先开描边", d -> d.toonOutlineG, (d, v) -> d.toonOutlineG = v)
+                                .rigorousDepends("未生效"),
                         SettingItem.floatNum("toonOutlineB", "描边蓝 (B)", null, false, false, false, 0.12f, 0.0f, 1.0f, 0.01f, 2, "",
-                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "未生效", d -> d.toonOutlineB, (d, v) -> d.toonOutlineB = v)
+                                d -> d.toonRenderingEnabled && d.toonOutlineEnabled, "先开描边", d -> d.toonOutlineB, (d, v) -> d.toonOutlineB = v)
+                                .rigorousDepends("未生效")
                 ))
         )));
 
-        tabs.add(new SettingTab("physics", "物理引擎设置（Bullet3）", false, List.of(
-                new SettingGroup("主控与预算", List.of(
-                        SettingItem.bool("physicsEnabled", "启用物理模拟", "控制头发、裙摆、饰品等次级物理。", null,
+        tabs.add(new SettingTab("physics", "头发与裙摆物理", "物理引擎设置（Bullet3）", false, List.of(
+                new SettingGroup("physics_main", "开关与范围", "主控与预算", List.of(
+                        SettingItem.bool("physicsEnabled", "开启头发裙摆飘动", "关掉后头发、裙子和饰品会静止不动，能省性能。", null,
                                 true, false, false, true, null, null,
-                                d -> d.physicsEnabled, (d, v) -> d.physicsEnabled = v),
-                        SettingItem.intNum("maxPhysicsModelsPerFrame", "每帧最大物理模型数", "超出预算的远距模型关闭次级物理。",
+                                d -> d.physicsEnabled, (d, v) -> d.physicsEnabled = v)
+                                .rigorous("启用物理模拟", "控制头发、裙摆、饰品等 Bullet3 次级动力学模拟。"),
+                        SettingItem.intNum("maxPhysicsModelsPerFrame", "同时算物理人数", "人太多时，超出名额的远处角色不飘动。",
                                 false, false, true, 10, 1, 64, 1, "",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.maxPhysicsModelsPerFrame, (d, v) -> d.maxPhysicsModelsPerFrame = v),
-                        SettingItem.floatNum("physicsLodMaxDistance", "物理生效距离", "0 = 不限制；超过距离关闭头发/裙摆物理。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.maxPhysicsModelsPerFrame, (d, v) -> d.maxPhysicsModelsPerFrame = v)
+                                .rigorous("每帧最大物理模型数", "单帧允许步进 Bullet 物理的最大非本地模型数（上限 64）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsLodMaxDistance", "飘动生效距离", "填 0 表示不限距离；太远的角色就不算飘动了。",
                                 false, false, true, 24.0f, 0.0f, 128.0f, 2.0f, 0, " 格",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsLodMaxDistance, (d, v) -> d.physicsLodMaxDistance = v),
-                        SettingItem.floatNum("physicsSpringBaselineOffset", "物理蓬松度偏移", "以 60 帧为 0 点，负值偏垂，正值更蓬松。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsLodMaxDistance, (d, v) -> d.physicsLodMaxDistance = v)
+                                .rigorous("物理生效距离", "0 = 不限制；超过该距离后关闭次级物理步进。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsSpringBaselineOffset", "裙摆蓬松度", "负数偏垂贴身，正数更蓬松撑开。",
                                 false, false, false, 0.0f, -45.0f, 60.0f, 1.0f, 0, "",
-                                d -> d.physicsEnabled, "未生效",
+                                d -> d.physicsEnabled, "未开启",
                                 d -> d.physicsSpringBaselineOffset, (d, v) -> d.physicsSpringBaselineOffset = v)
+                                .rigorous("物理蓬松度偏移", "以 60 FPS 为 0 点偏移弹簧基准，负值偏垂，正值更蓬松。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("求解与限速", List.of(
-                        SettingItem.floatNum("physicsGravityY", "重力加速度", "Y 轴重力强度。",
+                new SettingGroup("physics_solver", "手感与限速", "求解与限速", List.of(
+                        SettingItem.floatNum("physicsGravityY", "下落重力", "数值越负，头发裙子越往下沉。",
                                 false, false, false, -98.0f, -200.0f, 0.0f, 1.0f, 0, "",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsGravityY, (d, v) -> d.physicsGravityY = v),
-                        SettingItem.floatNum("physicsFps", "物理模拟频率", "固定步进频率。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsGravityY, (d, v) -> d.physicsGravityY = v)
+                                .rigorous("重力加速度", "Bullet 物理世界 Y 轴重力加速度。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsFps", "物理精细度", "数值越高飘得越顺，但更吃 CPU。",
                                 false, false, false, 60.0f, 30.0f, 120.0f, 10.0f, 0, " FPS",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsFps, (d, v) -> d.physicsFps = v),
-                        SettingItem.intNum("physicsMaxSubstepCount", "最大子步数", "单帧允许的最大物理子步数量。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsFps, (d, v) -> d.physicsFps = v)
+                                .rigorous("物理模拟频率", "固定步进模拟频率（30 ~ 120 Hz）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("physicsMaxSubstepCount", "最大追帧次数", "卡顿时防止物理直接炸飞。",
                                 false, false, false, 5, 1, 15, 1, "",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsMaxSubstepCount, (d, v) -> d.physicsMaxSubstepCount = v),
-                        SettingItem.floatNum("physicsInertiaStrength", "惯性强度", "运动时传递给头发/裙摆的惯性系数。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsMaxSubstepCount, (d, v) -> d.physicsMaxSubstepCount = v)
+                                .rigorous("最大子步数", "单帧允许执行的最大 Bullet 物理子步数（1 ~ 15）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsInertiaStrength", "跑动惯性", "走路转头时头发裙摆被甩开的幅度。",
                                 false, false, false, 0.5f, 0.0f, 2.0f, 0.05f, 2, "",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsInertiaStrength, (d, v) -> d.physicsInertiaStrength = v),
-                        SettingItem.floatNum("physicsMaxLinearVelocity", "最大线速度", "限制刚体线速度防止爆炸。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsInertiaStrength, (d, v) -> d.physicsInertiaStrength = v)
+                                .rigorous("惯性强度", "角色位移速度传递给次级刚体的惯性系数。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsMaxLinearVelocity", "最高移动速度限制", "避免衣物突然飞太远。",
                                 false, false, false, 20.0f, 1.0f, 100.0f, 1.0f, 0, "",
-                                d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsMaxLinearVelocity, (d, v) -> d.physicsMaxLinearVelocity = v),
-                        SettingItem.floatNum("physicsMaxAngularVelocity", "最大角速度", "限制刚体角速度防止抽搐。",
+                                d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsMaxLinearVelocity, (d, v) -> d.physicsMaxLinearVelocity = v)
+                                .rigorous("最大线速度", "刚体线速度安全钳制上限，防止极端力导致物理爆炸。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsMaxAngularVelocity", "最高旋转速度限制", "避免头发饰品疯狂抽搐。",
                                 false, false, false, 20.0f, 1.0f, 100.0f, 1.0f, 0, "",
-                                d -> d.physicsEnabled, "未生效",
+                                d -> d.physicsEnabled, "未开启",
                                 d -> d.physicsMaxAngularVelocity, (d, v) -> d.physicsMaxAngularVelocity = v)
+                                .rigorous("最大角速度", "刚体角速度安全钳制上限，防止旋转抖动与爆炸。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("防穿模与稳定性", List.of(
-                        SettingItem.bool("physicsJointsEnabled", "启用关节约束", null, null,
-                                false, false, false, true, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsJointsEnabled, (d, v) -> d.physicsJointsEnabled = v),
-                        SettingItem.bool("physicsKinematicFilter", "运动学过滤", "忽略运动学刚体之间的多余碰撞。", null,
-                                false, false, false, true, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsKinematicFilter, (d, v) -> d.physicsKinematicFilter = v),
-                        SettingItem.bool("physicsIdleStabilizeEnabled", "静止防抖稳定", "待机静止时抑制微抖并休眠省电。", null,
-                                false, false, false, true, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsIdleStabilizeEnabled, (d, v) -> d.physicsIdleStabilizeEnabled = v),
-                        SettingItem.bool("physicsGlobalCollisionEnabled", "身体全局防穿模", "用躯干/手臂/腿部胶囊抵开衣物和长发。", null,
-                                false, false, false, true, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsGlobalCollisionEnabled, (d, v) -> d.physicsGlobalCollisionEnabled = v),
-                        SettingItem.bool("physicsClothLegCollisionEnabled", "衣物防腿穿模", "物理步进后抵开穿入腿部的裙摆刚体。", null,
-                                false, false, false, false, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsClothLegCollisionEnabled, (d, v) -> d.physicsClothLegCollisionEnabled = v),
-                        SettingItem.bool("physicsArmAvoidanceEnabled", "手臂自动避让", "防止手臂/手掌穿入躯干或裙摆。", null,
-                                false, false, false, false, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsArmAvoidanceEnabled, (d, v) -> d.physicsArmAvoidanceEnabled = v),
-                        SettingItem.floatNum("physicsArmAvoidanceDistance", "手臂避让距离偏移", "额外避让间距。",
+                new SettingGroup("physics_collision", "防穿模与防抖", "防穿模与稳定性", List.of(
+                        SettingItem.bool("physicsJointsEnabled", "连接关节", "关掉后头发饰品会散架，一般别关。", null,
+                                false, false, false, true, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsJointsEnabled, (d, v) -> d.physicsJointsEnabled = v)
+                                .rigorous("启用关节约束", null).rigorousDepends("未生效"),
+                        SettingItem.bool("physicsKinematicFilter", "过滤多余碰撞", "减少头发和身体打架导致的抖动。", null,
+                                false, false, false, true, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsKinematicFilter, (d, v) -> d.physicsKinematicFilter = v)
+                                .rigorous("运动学过滤", "忽略运动学刚体之间的冗余碰撞检测。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsIdleStabilizeEnabled", "站着不动时稳住衣物", "待机时不乱抖，还能顺便省电。", null,
+                                false, false, false, true, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsIdleStabilizeEnabled, (d, v) -> d.physicsIdleStabilizeEnabled = v)
+                                .rigorous("静止防抖稳定", "待机静止时抑制微小残余抖动并在稳定后休眠刚体。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsGlobalCollisionEnabled", "身体整体防穿模", "防止衣服和长发陷进身体里面。", null,
+                                false, false, false, true, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsGlobalCollisionEnabled, (d, v) -> d.physicsGlobalCollisionEnabled = v)
+                                .rigorous("身体全局防穿模", "使用躯干/骨盆/胸/头核心胶囊抵开深陷体内的动态刚体。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsClothLegCollisionEnabled", "裙摆防穿腿", "跑步抬腿时把裙子往外顶开一点。", null,
+                                false, false, false, false, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsClothLegCollisionEnabled, (d, v) -> d.physicsClothLegCollisionEnabled = v)
+                                .rigorous("衣物防腿穿模", "物理步进后用腿部胶囊实时抵开穿入腿部的裙摆刚体。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsArmAvoidanceEnabled", "手臂自动避开裙摆", "让胳膊稍微张开点，不插进宽袖子或蓬蓬裙里。", null,
+                                false, false, false, false, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsArmAvoidanceEnabled, (d, v) -> d.physicsArmAvoidanceEnabled = v)
+                                .rigorous("手臂自动避让", "采样稳态避让角，防止手臂或手掌穿入躯干与裙摆刚体。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("physicsArmAvoidanceDistance", "手臂外张距离", "调整手臂多避开一点还是贴近一点。",
                                 false, false, false, 0.60f, -0.35f, 0.80f, 0.05f, 2, "",
-                                d -> d.physicsEnabled && d.physicsArmAvoidanceEnabled, "未生效",
-                                d -> d.physicsArmAvoidanceDistance, (d, v) -> d.physicsArmAvoidanceDistance = v),
-                        SettingItem.bool("physicsSoftSolverEnabled", "柔顺消抖求解器", "关闭 = 标准防穿模求解器（默认）。", null,
-                                false, false, false, false, d -> d.physicsEnabled, "未生效",
-                                d -> d.physicsSoftSolverEnabled, (d, v) -> d.physicsSoftSolverEnabled = v),
-                        SettingItem.bool("physicsDebugLog", "物理调试日志", "输出物理步进调试信息。", null,
-                                false, false, false, false, d -> d.physicsEnabled, "未生效",
+                                d -> d.physicsEnabled && d.physicsArmAvoidanceEnabled, "先开避让",
+                                d -> d.physicsArmAvoidanceDistance, (d, v) -> d.physicsArmAvoidanceDistance = v)
+                                .rigorous("手臂避让距离偏移", "在自动避让基础上微调手臂离身体的额外间距。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsSoftSolverEnabled", "更柔顺防抖", "待机更安静，但快跑时裙摆可能容易折角。", null,
+                                false, false, false, false, d -> d.physicsEnabled, "未开启",
+                                d -> d.physicsSoftSolverEnabled, (d, v) -> d.physicsSoftSolverEnabled = v)
+                                .rigorous("柔顺消抖求解器", "关闭 = 标准防穿模求解器（默认）；开启 = 低刚度稳态消抖预设。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("physicsDebugLog", "物理调试日志", "排错时才需要打开。", null,
+                                false, false, false, false, d -> d.physicsEnabled, "未开启",
                                 d -> d.physicsDebugLog, (d, v) -> d.physicsDebugLog = v)
+                                .rigorous("物理调试日志", "输出 Bullet 物理步进与状态调试信息。")
+                                .rigorousDepends("未生效")
                 ))
         )));
 
-        tabs.add(new SettingTab("debug", "调试设置", false, List.of(
-                new SettingGroup("调试工具", List.of(
-                        SettingItem.bool("debugHudEnabled", "调试 HUD 叠加层", "在屏幕显示 MMD 运行时与帧率信息。", null,
+        tabs.add(new SettingTab("debug", "调试", "调试设置", false, List.of(
+                new SettingGroup("debug_tools", "诊断工具", "调试工具", List.of(
+                        SettingItem.bool("debugHudEnabled", "显示调试信息", "在屏幕左上角显示模型数量、内存和帧率。", null,
                                 false, false, false, false, null, null,
-                                d -> d.debugHudEnabled, (d, v) -> d.debugHudEnabled = v),
-                        SettingItem.intNum("debugRapidDeathCount", "连续死亡压测次数", "保存时若 > 0 会触发一次连续死亡压测并自动归零。",
-                                false, true, false, 0, 0, 50, 1, " 次",
-                                null, null,
-                                d -> d.debugRapidDeathCount, (d, v) -> d.debugRapidDeathCount = v)
+                                d -> d.debugHudEnabled, (d, v) -> d.debugHudEnabled = v)
+                                .rigorous("调试 HUD 叠加层", "在屏幕叠加显示 MMD 运行时统计、内存/显存占用与帧率信息。")
                 ))
         )));
 
-        tabs.add(new SettingTab("vr", "VR 联动设置", false, List.of(
-                new SettingGroup("Vivecraft", List.of(
-                        SettingItem.bool("vrEnabled", "启用 VR 联动", "开启 Vivecraft 手部与头部追踪联动。", null,
+        tabs.add(new SettingTab("vr", "VR 模式", "VR 联动设置", false, List.of(
+                new SettingGroup("vr_vivecraft", "Vivecraft 联动", "Vivecraft", List.of(
+                        SettingItem.bool("vrEnabled", "开启 VR 追踪", "装了 Vivecraft 后，让角色跟着你的头和手动。", null,
                                 false, false, false, false, null, null,
-                                d -> d.vrEnabled, (d, v) -> d.vrEnabled = v),
-                        SettingItem.floatNum("vrArmIKStrength", "VR 手臂 IK 强度", "手臂追踪权重。",
+                                d -> d.vrEnabled, (d, v) -> d.vrEnabled = v)
+                                .rigorous("启用 VR 联动", "启用 Vivecraft 头部与手部追踪骨骼驱动联动。"),
+                        SettingItem.floatNum("vrArmIKStrength", "手部跟随强度", "0 不跟着动，1 完全跟着你的手。",
                                 false, false, false, 1.0f, 0.0f, 1.0f, 0.05f, 2, "",
-                                d -> d.vrEnabled, "未生效",
+                                d -> d.vrEnabled, "未开启",
                                 d -> d.vrArmIKStrength, (d, v) -> d.vrArmIKStrength = v)
+                                .rigorous("VR 手臂 IK 强度", "VR 手部追踪驱动手臂骨骼的 IK 权重系数（0.00 ~ 1.00）。")
+                                .rigorousDepends("未生效")
                 ))
         )));
 
-        tabs.add(new SettingTab("mob", "生物替换", true, List.of()));
+        tabs.add(new SettingTab("mob", "生物换皮", "生物替换", true, List.of()));
 
-        tabs.add(new SettingTab("ragdoll", "布娃娃系统", false, List.of(
-                new SettingGroup("核心与保留策略", List.of(
-                        SettingItem.bool("ragdollEnabled", "启用布娃娃系统", "死亡时用物理布娃娃替代原版倒地动画。", null,
+        tabs.add(new SettingTab("ragdoll", "死亡布娃娃", "布娃娃系统", false, List.of(
+                new SettingGroup("ragdoll_core", "倒地与保留", "核心与保留策略", List.of(
+                        SettingItem.bool("ragdollEnabled", "开启死亡布娃娃", "角色倒下时会软绵绵地摔倒在地上，不再是僵硬侧倒。", null,
                                 true, false, false, true, null, null,
-                                d -> d.ragdollEnabled, (d, v) -> d.ragdollEnabled = v),
-                        SettingItem.enumChoice("corpseKeepMode", "尸体保留策略", "控制死亡尸体何时被清理。",
-                                false, false, false, "NEARBY",
-                                List.of(new EnumOption("NEARBY", "附近保留"), new EnumOption("SECONDS", "定时清理"), new EnumOption("FOREVER", "永久保留")),
-                                d -> d.ragdollEnabled, "未生效",
-                                d -> d.corpseKeepMode, (d, v) -> d.corpseKeepMode = v),
-                        SettingItem.intNum("maxCorpses", "最大尸体数量", "超过数量时淘汰最早尸体。",
+                                d -> d.ragdollEnabled, (d, v) -> d.ragdollEnabled = v)
+                                .rigorous("启用布娃娃系统", "实体死亡时创建独立 MMD 尸体实例并由物理布娃娃接管倒地模拟。"),
+                        SettingItem.enumChoice("corpseKeepMode", "尸体怎么清理", "决定倒地后的模型留多久，或者走远了就清掉。",
+                                true, false, false, "NEARBY",
+                                List.of(
+                                        new EnumOption("NEARBY", "附近保留", "附近保留"),
+                                        new EnumOption("SECONDS", "定时清理", "定时清理"),
+                                        new EnumOption("FOREVER", "一直保留", "永久保留")
+                                ),
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.corpseKeepMode, (d, v) -> d.corpseKeepMode = v)
+                                .rigorous("尸体保留策略", "控制死亡尸体何时被逐出（仍始终受最大尸体数量上限约束）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("maxCorpses", "最多留几具", "超过数量就会先清理最早倒下的那具。",
                                 false, false, false, 2, 1, 64, 1, " 具",
-                                d -> d.ragdollEnabled, "未生效",
-                                d -> d.maxCorpses, (d, v) -> d.maxCorpses = v),
-                        SettingItem.floatNum("corpseKeepRadius", "附近保留半径", "仅在「附近保留」模式下生效。",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.maxCorpses, (d, v) -> d.maxCorpses = v)
+                                .rigorous("最大尸体数量", "并发尸体实例上限（1 ~ 64），超限时按死亡时间从早到晚逐出。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("corpseKeepRadius", "离开多远就清掉", "只在选了「附近保留」时有效。",
                                 false, false, false, 48.0f, 8.0f, 256.0f, 4.0f, 0, " 格",
-                                d -> d.ragdollEnabled && "NEARBY".equals(d.corpseKeepMode), "未生效",
-                                d -> (float) d.corpseKeepRadius, (d, v) -> d.corpseKeepRadius = v),
-                        SettingItem.intNum("corpseKeepSeconds", "尸体保留秒数", "仅在「定时清理」模式下生效。",
+                                d -> d.ragdollEnabled && "NEARBY".equals(d.corpseKeepMode), "仅附近模式",
+                                d -> (float) d.corpseKeepRadius, (d, v) -> d.corpseKeepRadius = v)
+                                .rigorous("附近保留半径", "仅在 NEARBY 模式下生效，超出距离后自动释放尸体（8 ~ 256 格）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("corpseKeepSeconds", "倒地后留几秒", "只在选了「定时清理」时有效。",
                                 false, false, false, 60, 5, 3600, 5, " 秒",
-                                d -> d.ragdollEnabled && "SECONDS".equals(d.corpseKeepMode), "未生效",
-                                d -> (int) d.corpseKeepSeconds, (d, v) -> d.corpseKeepSeconds = v),
-                        SettingItem.bool("hideDeathPoof", "隐藏死亡白烟", null, null,
-                                false, false, false, true, d -> d.ragdollEnabled, "未生效",
-                                d -> d.hideDeathPoof, (d, v) -> d.hideDeathPoof = v),
-                        SettingItem.bool("hijackDeathScreen", "接管死亡视角", "死亡后平滑观察倒地尸体。", null,
-                                false, false, false, true, d -> d.ragdollEnabled, "未生效",
+                                d -> d.ragdollEnabled && "SECONDS".equals(d.corpseKeepMode), "仅定时模式",
+                                d -> (int) d.corpseKeepSeconds, (d, v) -> d.corpseKeepSeconds = v)
+                                .rigorous("尸体保留秒数", "仅在 SECONDS 模式下生效，到期后自动释放尸体（5 ~ 3600 秒）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("hideDeathPoof", "关掉死亡白烟", "不让原版白烟挡住倒地的角色。", null,
+                                false, false, false, true, d -> d.ragdollEnabled, "未开启",
+                                d -> d.hideDeathPoof, (d, v) -> d.hideDeathPoof = v)
+                                .rigorous("隐藏死亡白烟", "存在 MMD 尸体时抑制原版死亡白色粒子。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("hijackDeathScreen", "倒地后自由看尸体", "死亡画面变透明，还可以点击「灵魂出窍」到处看。", null,
+                                false, false, false, true, d -> d.ragdollEnabled, "未开启",
                                 d -> d.hijackDeathScreen, (d, v) -> d.hijackDeathScreen = v)
+                                .rigorous("接管死亡视角", "透明死亡屏并切换第三人称观察倒地尸体（困难模式除外）。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("关节强度与随机物理", List.of(
-                        SettingItem.floatNum("ragdollJointStrength", "关节强度", "1.20 = 标准手感，越大越僵硬（开启死亡物理随机时被随机区间覆盖）。",
+                new SettingGroup("ragdoll_physics", "软硬与物理细节", "关节强度与底层物理参数", List.of(
+                        SettingItem.floatNum("ragdollJointStrength", "关节软硬", "越大越僵硬，越小越软趴趴（开了随机物理会被随机区间盖过）。",
                                 false, false, false, 1.20f, 0.30f, 4.00f, 0.05f, 2, "",
-                                d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollJointStrength, (d, v) -> d.ragdollJointStrength = v),
-                        SettingItem.bool("ragdollRandomPhysicsEnabled", "死亡物理随机", "每次死亡在下方区间内随机抽取关节强度。", null,
-                                false, false, false, true, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollRandomPhysicsEnabled, (d, v) -> d.ragdollRandomPhysicsEnabled = v),
-                        SettingItem.floatNum("ragdollRandomPhysicsMin", "死亡物理随机 · 最小值", "随机区间下限。",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollJointStrength, (d, v) -> d.ragdollJointStrength = v)
+                                .rigorous("关节强度", "1.20 = 标准手感，越大限位越硬（开启死亡物理随机时被随机区间覆盖）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollRandomPhysicsEnabled", "每次倒地换点手感", "每次死亡都会稍微随机软硬、弹性和摩擦，更好玩。", null,
+                                false, false, false, true, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollRandomPhysicsEnabled, (d, v) -> d.ragdollRandomPhysicsEnabled = v)
+                                .rigorous("死亡物理随机", "每次死亡启物理时在设定区间随机关节强度，并围绕下方 5 个基准值小幅扰动。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollRandomPhysicsMin", "随机软硬 · 最软", "随机抽取的下限。",
                                 false, false, false, 0.20f, 0.00f, 5.00f, 0.05f, 2, "",
-                                d -> d.ragdollEnabled && d.ragdollRandomPhysicsEnabled, "未生效",
-                                d -> d.ragdollRandomPhysicsMin, (d, v) -> d.ragdollRandomPhysicsMin = v),
-                        SettingItem.floatNum("ragdollRandomPhysicsMax", "死亡物理随机 · 最大值", "随机区间上限。",
+                                d -> d.ragdollEnabled && d.ragdollRandomPhysicsEnabled, "先开随机物理",
+                                d -> d.ragdollRandomPhysicsMin, (d, v) -> d.ragdollRandomPhysicsMin = v)
+                                .rigorous("死亡物理随机 · 最小值", "随机关节强度下限（0.00 ~ 5.00，反序自动交换）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollRandomPhysicsMax", "随机软硬 · 最硬", "随机抽取的上限。",
                                 false, false, false, 1.70f, 0.00f, 5.00f, 0.05f, 2, "",
-                                d -> d.ragdollEnabled && d.ragdollRandomPhysicsEnabled, "未生效",
-                                d -> d.ragdollRandomPhysicsMax, (d, v) -> d.ragdollRandomPhysicsMax = v),
-                        SettingItem.floatNum("ragdollDeathAnimSeconds", "死亡动作过渡时间", "启用布娃娃前先播多少秒死亡动作。",
+                                d -> d.ragdollEnabled && d.ragdollRandomPhysicsEnabled, "先开随机物理",
+                                d -> d.ragdollRandomPhysicsMax, (d, v) -> d.ragdollRandomPhysicsMax = v)
+                                .rigorous("死亡物理随机 · 最大值", "随机关节强度上限（0.00 ~ 5.00，反序自动交换）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollFriction", "地面抓地力", "越大越不容易滑行，调低像踩在冰上滑很远。",
+                                false, false, false, 0.70f, 0.00f, 2.00f, 0.05f, 2, "",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollFriction, (d, v) -> d.ragdollFriction = v)
+                                .rigorous("摩擦系数 (Friction)", "布娃娃刚体与地面的摩擦系数基准值（0.00 ~ 2.00，默认 0.70）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollRestitution", "摔地回弹", "越高落地越会弹跳，调到 0 几乎不弹。",
+                                false, false, false, 0.04f, 0.00f, 1.00f, 0.01f, 2, "",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollRestitution, (d, v) -> d.ragdollRestitution = v)
+                                .rigorous("弹性系数 (Restitution)", "布娃娃刚体碰撞恢复系数基准值（0.00 ~ 1.00，默认 0.04）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollLinearDamping", "空气阻力（滑动）", "越大滑行和下落停得越快。",
+                                false, false, false, 0.22f, 0.00f, 0.99f, 0.02f, 2, "",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollLinearDamping, (d, v) -> d.ragdollLinearDamping = v)
+                                .rigorous("线性阻尼 (Linear Damping)", "刚体线速度衰减阻尼基准值（0.00 ~ 0.99，默认 0.22）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollAngularDamping", "空气阻力（翻滚）", "越大四肢摆动和翻滚停得越快。",
+                                false, false, false, 0.55f, 0.00f, 0.99f, 0.02f, 2, "",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollAngularDamping, (d, v) -> d.ragdollAngularDamping = v)
+                                .rigorous("角阻尼 (Angular Damping)", "刚体角速度衰减阻尼基准值（0.00 ~ 0.99，默认 0.55）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollGravityMultiplier", "倒地重力倍数", "小于 1 像在月球慢飘，大于 1 砸地更重更快。",
+                                false, false, false, 1.00f, 0.00f, 3.00f, 0.05f, 2, "×",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollGravityMultiplier, (d, v) -> d.ragdollGravityMultiplier = v)
+                                .rigorous("重力倍率 (Gravity Multiplier)", "乘算至布娃娃基准重力 Y 的倍率（0.00 ~ 3.00，默认 1.00×）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("ragdollDeathAnimSeconds", "先播几秒倒地动作", "填 0 就立刻变成布娃娃倒下。",
                                 false, false, false, 0.0f, 0.0f, 5.0f, 0.1f, 1, " 秒",
-                                d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollDeathAnimSeconds, (d, v) -> d.ragdollDeathAnimSeconds = v),
-                        SettingItem.intNum("ragdollPhysicsKeepSeconds", "物理保持时长", "倒地多久后强制冻结物理。",
+                                d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollDeathAnimSeconds, (d, v) -> d.ragdollDeathAnimSeconds = v)
+                                .rigorous("死亡动作过渡时间", "启物理前先播放死亡动画的秒数（0.0 ~ 5.0 秒）。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("ragdollPhysicsKeepSeconds", "物理持续多久", "时间到了就定格成姿势，省 CPU。",
                                 false, false, false, 5, 5, 3600, 1, " 秒",
-                                d -> d.ragdollEnabled, "未生效",
+                                d -> d.ragdollEnabled, "未开启",
                                 d -> d.ragdollPhysicsKeepSeconds, (d, v) -> d.ragdollPhysicsKeepSeconds = v)
+                                .rigorous("物理保持时长", "启物理后强制冻结模拟并定格姿态的阈值（5 ~ 3600 秒）。")
+                                .rigorousDepends("未生效")
                 )),
-                new SettingGroup("世界交互与表现", List.of(
-                        SettingItem.bool("ragdollWorldInteractionEnabled", "布娃娃世界物理交互", "允许尸体互相堆叠并与方块、水流、爆炸和生物交互。",
-                                "性能开销极高，请按配置量力开启。",
-                                false, false, false, false, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollWorldInteractionEnabled, (d, v) -> d.ragdollWorldInteractionEnabled = v),
-                        SettingItem.enumChoice("ragdollWorldInteractionTier", "世界物理交互档位", "决定地形精度与求解器迭代次数。",
+                new SettingGroup("ragdoll_world", "好玩的表现与交互", "世界交互与表现", List.of(
+                        SettingItem.bool("ragdollWorldInteractionEnabled", "让尸体能被推动和炸飞", "允许尸体互相叠罗汉、被水流冲走、被 TNT 炸飞或被路过的人推开。",
+                                "非常吃电脑性能，开之前请量力而行。",
+                                false, false, false, false, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollWorldInteractionEnabled, (d, v) -> d.ragdollWorldInteractionEnabled = v)
+                                .rigorous("布娃娃世界物理交互", "将活动布娃娃纳入全局共享物理世界，支持堆叠、地形、水流、爆炸与实体碰撞。")
+                                .rigorousWarning("性能开销极高，请按配置量力开启。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.enumChoice("ragdollWorldInteractionTier", "交互精细度", "越高越真实，但也越卡。",
                                 false, false, true, "MEDIUM",
-                                List.of(new EnumOption("LOW", "低"), new EnumOption("MEDIUM", "中"), new EnumOption("HIGH", "高")),
-                                d -> d.ragdollEnabled && d.ragdollWorldInteractionEnabled, "未生效",
-                                d -> d.ragdollWorldInteractionTier, (d, v) -> d.ragdollWorldInteractionTier = v),
-                        SettingItem.bool("ragdollAutoFreezeAndLodEnabled", "尸体自动冻结与降频", "倒地静止后提前冻结物理并启用降频。", null,
-                                false, false, true, false, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollAutoFreezeAndLodEnabled, (d, v) -> d.ragdollAutoFreezeAndLodEnabled = v),
-                        SettingItem.bool("ragdollRandomPoseEnabled", "死亡随机姿势", null, null,
-                                false, false, false, false, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollRandomPoseEnabled, (d, v) -> d.ragdollRandomPoseEnabled = v),
-                        SettingItem.bool("ragdollCloseEyesOnDeath", "死亡闭眼", "关闭 = 睁眼，开启 = 强制闭眼。", null,
-                                false, false, false, false, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollCloseEyesOnDeath, (d, v) -> d.ragdollCloseEyesOnDeath = v),
-                        SettingItem.bool("ragdollForceCreateOnDeath", "死亡必建尸体", "死亡事件到达瞬间登记尸体，解决秒重生无尸体问题。", null,
-                                false, false, false, false, d -> d.ragdollEnabled, "未生效",
-                                d -> d.ragdollForceCreateOnDeath, (d, v) -> d.ragdollForceCreateOnDeath = v),
-                        SettingItem.bool("ragdollBetaReloadPreserve", "测试版重载保留尸体", "重载资源后尝试保留并重建现存布娃娃。", null,
-                                false, true, false, false, d -> d.ragdollEnabled, "未生效",
+                                List.of(
+                                        new EnumOption("LOW", "低", "低"),
+                                        new EnumOption("MEDIUM", "中", "中"),
+                                        new EnumOption("HIGH", "高", "高")
+                                ),
+                                d -> d.ragdollEnabled && d.ragdollWorldInteractionEnabled, "先开世界交互",
+                                d -> d.ragdollWorldInteractionTier, (d, v) -> d.ragdollWorldInteractionTier = v)
+                                .rigorous("世界物理交互档位", "控制 3D 地形精度、推挤生物上限、流体探针密度与求解器迭代。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollAutoFreezeAndLodEnabled", "倒稳后提前省电", "不动了就早点冻结，远一点也减少计算。", null,
+                                false, false, true, false, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollAutoFreezeAndLodEnabled, (d, v) -> d.ragdollAutoFreezeAndLodEnabled = v)
+                                .rigorous("尸体自动冻结与降频", "倒地静止后提前休眠物理并启用布娃娃后动画降频 LOD。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollRandomPoseEnabled", "倒地随机姿势", "每次倒下的方向和姿势都不一样，不会总是一个样。", null,
+                                true, false, false, false, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollRandomPoseEnabled, (d, v) -> d.ragdollRandomPoseEnabled = v)
+                                .rigorous("死亡随机姿势", "启物理时施加随机倾倒方向与肢体角速度微扰。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollCloseEyesOnDeath", "死亡闭眼", "开启后倒地的角色会闭上眼睛，关掉保持睁眼。", null,
+                                true, false, false, false, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollCloseEyesOnDeath, (d, v) -> d.ragdollCloseEyesOnDeath = v)
+                                .rigorous("死亡闭眼", "开启时强制将尸体眨眼表情设为 1.0；关闭则保持睁眼。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollForceCreateOnDeath", "秒重生也保留尸体", "解决开启「立即重生」时来不及生成尸体的问题。", null,
+                                false, false, false, false, d -> d.ragdollEnabled, "未开启",
+                                d -> d.ragdollForceCreateOnDeath, (d, v) -> d.ragdollForceCreateOnDeath = v)
+                                .rigorous("死亡必建尸体", "在客户端死亡事件/死亡包到达瞬间登记尸体，不依赖渲染帧捕获。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("ragdollBetaReloadPreserve", "重载时保留尸体", "保存设置或切模型时尽量保住地上的尸体。", null,
+                                false, true, false, false, d -> d.ragdollEnabled, "未开启",
                                 d -> d.ragdollBetaReloadPreserve, (d, v) -> d.ragdollBetaReloadPreserve = v)
+                                .rigorous("测试版重载保留尸体", "重载资源后保留尸体记录并重建实例（默认关闭以无差别清除）。")
+                                .rigorousDepends("未生效")
                 ))
         )));
 
-        tabs.add(new SettingTab("shader", "光影兼容（测试/实验性）", false, List.of(
-                new SettingGroup("Iris 实体管线 [测试 / 实验性]", List.of(
-                        SettingItem.bool("irisShaderEntityCompatEnabled", "光影时走 Iris 实体管线",
-                                "目前支持 Fabric 端；开启后角色吃光影光照与泛光，并自动停用卡通渲染与描边。",
-                                "部分光影包（如 MakeUp）可能出现表面噪点或性能下降，出现问题请关闭。",
-                                true, true, false, false, null, null,
-                                d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v),
-                        SettingItem.bool("irisSuppressVanillaShadow", "光影时隐藏原版方块人影",
-                                "避免 Iris 阴影 pass 中出现史蒂夫方块人影。", null,
+        tabs.add(new SettingTab("shader", "光影兼容", "光影兼容（测试/实验性）", false, List.of(
+                new SettingGroup("shader_iris", "Iris 光影联动", "Iris 实体管线 [测试 / 实验性]", List.of(
+                        SettingItem.bool("irisShaderEntityCompatEnabled", "让角色吃光影效果",
+                                "目前支持 Fabric；开启后角色会跟着光影包打光和泛光，同时自动关掉 3渲2。",
+                                "部分光影包可能出现画面噪点或掉帧，有问题关掉就行。",
+                                false, true, false, false, null, null,
+                                d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v)
+                                .rigorous("光影时走 Iris 实体管线", "目前支持 Fabric 端；开启后角色接入 Iris gbuffers_entities（自动停用卡通渲染与描边）。")
+                                .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降，出现问题请关闭。"),
+                        SettingItem.bool("irisSuppressVanillaShadow", "隐藏方块影子",
+                                "开光影时不要显示史蒂夫的方块人影。", null,
                                 false, true, false, true, null, null,
-                                d -> d.irisSuppressVanillaShadow, (d, v) -> d.irisSuppressVanillaShadow = v),
-                        SettingItem.enumChoice("irisSamplingLod", "Iris 抽样 LOD",
-                                "控制抽样刷新间隔与极小三角形剔除。",
+                                d -> d.irisSuppressVanillaShadow, (d, v) -> d.irisSuppressVanillaShadow = v)
+                                .rigorous("光影时隐藏原版方块人影", "在 Iris 阴影 pass 中抑制原版玩家方块影子。"),
+                        SettingItem.enumChoice("irisSamplingLod", "光影刷新省电",
+                                "越高越省性能，但动作更新会稍慢一些。",
                                 false, true, true, "2",
-                                List.of(new EnumOption("0", "关闭"), new EnumOption("1", "低"), new EnumOption("2", "中"), new EnumOption("3", "高")),
-                                d -> d.irisShaderEntityCompatEnabled, "未生效",
+                                List.of(
+                                        new EnumOption("0", "关闭", "关闭"),
+                                        new EnumOption("1", "低", "低"),
+                                        new EnumOption("2", "中", "中"),
+                                        new EnumOption("3", "高", "高")
+                                ),
+                                d -> d.irisShaderEntityCompatEnabled, "未开启",
                                 d -> String.valueOf(d.irisSamplingLod),
                                 (d, v) -> {
                                     try {
@@ -574,12 +869,16 @@ public final class SettingsSchema {
                                     } catch (NumberFormatException ignored) {
                                         d.irisSamplingLod = 2;
                                     }
-                                }),
-                        SettingItem.bool("irisStaticSkipEnabled", "Iris 静态/慢动抽样复用",
-                                "调试：抽样 LOD 关闭时隔帧复用上一帧 GPU 顶点缓冲。", null,
+                                })
+                                .rigorous("Iris 抽样 LOD", "控制 Iris 实体管线的抽样刷新间隔与极小三角形剔除强度。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("irisStaticSkipEnabled", "静止时复用上一帧",
+                                "调试选项：不动的时候少算几次。", null,
                                 false, true, false, false,
-                                d -> d.irisShaderEntityCompatEnabled, "未生效",
+                                d -> d.irisShaderEntityCompatEnabled, "未开启",
                                 d -> d.irisStaticSkipEnabled, (d, v) -> d.irisStaticSkipEnabled = v)
+                                .rigorous("Iris 静态/慢动抽样复用", "调试：抽样 LOD 关闭时隔帧复用上一帧 GPU 顶点缓冲，跳过 CPU 展开与上传。")
+                                .rigorousDepends("未生效")
                 ))
         )));
 

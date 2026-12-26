@@ -143,10 +143,24 @@ public class ConfigData {
     public boolean ragdollBetaReloadPreserve = false;
     /** 死亡一定创建尸体（默认关闭）：开启后在死亡事件/死亡包到达瞬间登记尸体，不依赖渲染帧捕获（解决立即重生不生成尸体的问题）。 */
     public boolean ragdollForceCreateOnDeath = false;
+    /** 布娃娃刚体摩擦系数（默认 0.70，范围 0.00 ~ 2.00）。 */
+    public float ragdollFriction = 0.70f;
+    /** 布娃娃刚体弹性/恢复系数（默认 0.04，范围 0.00 ~ 1.00）。 */
+    public float ragdollRestitution = 0.04f;
+    /** 布娃娃刚体线性阻尼（默认 0.22，范围 0.00 ~ 0.99）。 */
+    public float ragdollLinearDamping = 0.22f;
+    /** 布娃娃刚体角阻尼（默认 0.55，范围 0.00 ~ 0.99）。 */
+    public float ragdollAngularDamping = 0.55f;
+    /** 布娃娃重力倍率（默认 1.00，范围 0.00 ~ 3.00）。 */
+    public float ragdollGravityMultiplier = 1.00f;
 
     public int textureCacheBudgetMB = 256;
     public boolean debugHudEnabled = false;
-    /** 临时调试项：保存设置时若 > 0，触发一次连续死亡压测后自动归零。 */
+    /**
+     * 临时调试项：保存设置时若 > 0，触发一次连续死亡压测后自动归零。
+     * @deprecated 已从新设置界面隐藏，仅保留字段以兼容旧配置 JSON 反序列化。
+     */
+    @Deprecated
     public int debugRapidDeathCount = 0;
 
     public boolean vrEnabled = false;
@@ -154,6 +168,8 @@ public class ConfigData {
 
     /** 设置界面是否展开高级选项（false=普通界面，true=高级选项全量页签）。 */
     public boolean settingsAdvancedMode = false;
+    /** 设置界面文案风格（true=简易模式，说人话；false=严谨模式，展示技术术语与工程说明）。 */
+    public boolean simpleTextMode = true;
     /** 全局质量（性能权衡）预设：LOW / MEDIUM / HIGH / ULTRA / CUSTOM。 */
     public String globalQualityPreset = "MEDIUM";
 
@@ -236,35 +252,44 @@ public class ConfigData {
             mobModelReplacements = new LinkedHashMap<>();
         }
 
-        modelPoolMaxCount = Math.max(1, modelPoolMaxCount);
-        performanceLogIntervalSeconds = Math.max(1, performanceLogIntervalSeconds);
-        maxVisibleModelsPerFrame = Math.max(1, maxVisibleModelsPerFrame);
+        modelPoolMaxCount = Math.max(1, Math.min(128, modelPoolMaxCount));
+        performanceLogIntervalSeconds = Math.max(1, Math.min(60, performanceLogIntervalSeconds));
+        maxVisibleModelsPerFrame = Math.max(1, Math.min(128, maxVisibleModelsPerFrame));
         // 0 = 不限制（闸门关闭）；NaN 必须单独挡掉，否则距离比较恒不成立（等于永不加载）。
         modelLoadMaxDistance = Float.isFinite(modelLoadMaxDistance)
-                ? Math.max(0.0f, modelLoadMaxDistance)
+                ? clamp(modelLoadMaxDistance, 0.0f, 512.0f)
                 : 64.0f;
-        animationLodMediumDistance = Math.max(0.0f, animationLodMediumDistance);
-        animationLodFarDistance = Math.max(animationLodMediumDistance, animationLodFarDistance);
-        animationLodMediumUpdateInterval = Math.max(1, animationLodMediumUpdateInterval);
-        animationLodFarUpdateInterval = Math.max(animationLodMediumUpdateInterval, animationLodFarUpdateInterval);
+        animationLodMediumDistance = Float.isFinite(animationLodMediumDistance)
+                ? clamp(animationLodMediumDistance, 0.0f, 256.0f)
+                : 24.0f;
+        animationLodFarDistance = Float.isFinite(animationLodFarDistance)
+                ? Math.max(animationLodMediumDistance, Math.min(512.0f, animationLodFarDistance))
+                : Math.max(animationLodMediumDistance, 48.0f);
+        animationLodMediumUpdateInterval = Math.max(1, Math.min(16, animationLodMediumUpdateInterval));
+        animationLodFarUpdateInterval = Math.max(animationLodMediumUpdateInterval, Math.min(32, animationLodFarUpdateInterval));
         highPrecisionModelLimit = Math.max(1, Math.min(64, highPrecisionModelLimit));
         lodPreset = com.shiroha.mmdskin.ui.settings.SettingsPresets.LodPreset.fromId(lodPreset).id();
         toonStyle = toonStyle == 1 ? 1 : 0;
         modelEmission = Float.isFinite(modelEmission) ? clamp(modelEmission, 0.0f, 1.0f) : 0.0f;
         toonLevels = Math.max(2, Math.min(5, toonLevels));
-        toonRimPower = clamp(toonRimPower, 0.1f, 10.0f);
-        toonRimIntensity = clamp(toonRimIntensity, 0.0f, 1.0f);
-        toonShadowR = clamp(toonShadowR, 0.0f, 1.0f);
-        toonShadowG = clamp(toonShadowG, 0.0f, 1.0f);
-        toonShadowB = clamp(toonShadowB, 0.0f, 1.0f);
-        toonSpecularPower = clamp(toonSpecularPower, 1.0f, 128.0f);
-        toonSpecularIntensity = clamp(toonSpecularIntensity, 0.0f, 1.0f);
-        toonOutlineWidth = clamp(toonOutlineWidth, 0.001f, 0.02f);
-        toonOutlineR = clamp(toonOutlineR, 0.0f, 1.0f);
-        toonOutlineG = clamp(toonOutlineG, 0.0f, 1.0f);
-        toonOutlineB = clamp(toonOutlineB, 0.0f, 1.0f);
-        maxPhysicsModelsPerFrame = Math.max(1, maxPhysicsModelsPerFrame);
-        physicsLodMaxDistance = Math.max(0.0f, physicsLodMaxDistance);
+        toonRimPower = Float.isFinite(toonRimPower) ? clamp(toonRimPower, 0.1f, 10.0f) : 5.6f;
+        toonRimIntensity = Float.isFinite(toonRimIntensity) ? clamp(toonRimIntensity, 0.0f, 1.0f) : 0.02f;
+        toonShadowR = Float.isFinite(toonShadowR) ? clamp(toonShadowR, 0.0f, 1.0f) : 0.78f;
+        toonShadowG = Float.isFinite(toonShadowG) ? clamp(toonShadowG, 0.0f, 1.0f) : 0.84f;
+        toonShadowB = Float.isFinite(toonShadowB) ? clamp(toonShadowB, 0.0f, 1.0f) : 0.94f;
+        toonSpecularPower = Float.isFinite(toonSpecularPower) ? clamp(toonSpecularPower, 1.0f, 128.0f) : 96.0f;
+        toonSpecularIntensity = Float.isFinite(toonSpecularIntensity) ? clamp(toonSpecularIntensity, 0.0f, 1.0f) : 0.015f;
+        toonOutlineWidth = Float.isFinite(toonOutlineWidth) ? clamp(toonOutlineWidth, 0.001f, 0.02f) : 0.0022f;
+        toonOutlineR = Float.isFinite(toonOutlineR) ? clamp(toonOutlineR, 0.0f, 1.0f) : 0.06f;
+        toonOutlineG = Float.isFinite(toonOutlineG) ? clamp(toonOutlineG, 0.0f, 1.0f) : 0.08f;
+        toonOutlineB = Float.isFinite(toonOutlineB) ? clamp(toonOutlineB, 0.0f, 1.0f) : 0.12f;
+        maxPhysicsModelsPerFrame = Math.max(1, Math.min(64, maxPhysicsModelsPerFrame));
+        physicsMaxSubstepCount = Math.max(1, Math.min(15, physicsMaxSubstepCount));
+        physicsLodMaxDistance = Float.isFinite(physicsLodMaxDistance)
+                ? clamp(physicsLodMaxDistance, 0.0f, 256.0f)
+                : 24.0f;
+        textureCacheBudgetMB = Math.max(64, Math.min(2048, textureCacheBudgetMB));
+        debugRapidDeathCount = Math.max(0, Math.min(50, debugRapidDeathCount));
         physicsSpringBaselineOffset = Float.isFinite(physicsSpringBaselineOffset)
                 ? clamp(physicsSpringBaselineOffset, -45.0f, 60.0f)
                 : 0.0f;
@@ -299,6 +324,11 @@ public class ConfigData {
                 : 0.0f;
         ragdollPhysicsKeepSeconds = Math.max(5, Math.min(3600, ragdollPhysicsKeepSeconds));
         ragdollWorldInteractionTier = normalizeRagdollWorldInteractionTier(ragdollWorldInteractionTier);
+        ragdollFriction = Float.isFinite(ragdollFriction) ? clamp(ragdollFriction, 0.0f, 2.0f) : 0.70f;
+        ragdollRestitution = Float.isFinite(ragdollRestitution) ? clamp(ragdollRestitution, 0.0f, 1.0f) : 0.04f;
+        ragdollLinearDamping = Float.isFinite(ragdollLinearDamping) ? clamp(ragdollLinearDamping, 0.0f, 0.99f) : 0.22f;
+        ragdollAngularDamping = Float.isFinite(ragdollAngularDamping) ? clamp(ragdollAngularDamping, 0.0f, 0.99f) : 0.55f;
+        ragdollGravityMultiplier = Float.isFinite(ragdollGravityMultiplier) ? clamp(ragdollGravityMultiplier, 0.0f, 3.0f) : 1.00f;
         firstPersonNeckCutOffset = !Float.isFinite(firstPersonNeckCutOffset)
                 ? 0.0f
                 : clamp(firstPersonNeckCutOffset, -4.0f, 4.0f);
@@ -400,6 +430,30 @@ public class ConfigData {
         }
         if (!root.has("modelEmission")) {
             root.addProperty("modelEmission", 0.0);
+            changed = true;
+        }
+        if (!root.has("simpleTextMode")) {
+            root.addProperty("simpleTextMode", true);
+            changed = true;
+        }
+        if (!root.has("ragdollFriction")) {
+            root.addProperty("ragdollFriction", 0.70);
+            changed = true;
+        }
+        if (!root.has("ragdollRestitution")) {
+            root.addProperty("ragdollRestitution", 0.04);
+            changed = true;
+        }
+        if (!root.has("ragdollLinearDamping")) {
+            root.addProperty("ragdollLinearDamping", 0.22);
+            changed = true;
+        }
+        if (!root.has("ragdollAngularDamping")) {
+            root.addProperty("ragdollAngularDamping", 0.55);
+            changed = true;
+        }
+        if (!root.has("ragdollGravityMultiplier")) {
+            root.addProperty("ragdollGravityMultiplier", 1.00);
             changed = true;
         }
         if (previousVersion < 4 && (!root.has("ragdollPhysicsKeepSeconds")
