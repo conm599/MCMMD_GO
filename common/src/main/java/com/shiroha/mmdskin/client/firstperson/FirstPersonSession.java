@@ -297,6 +297,12 @@ public final class FirstPersonSession implements AutoCloseable {
             return;
         }
         if (vrStillRequested) {
+            if (desktopActive && modelHandle != 0L) {
+                modelPort.setFirstPersonNeckCut(modelHandle, false, 0.0F);
+                modelPort.setFirstPersonMode(modelHandle, false);
+                lastNeckCutEnabled = false;
+                lastNeckCutOffset = Float.NaN;
+            }
             desktopActive = false;
             vrEyePassActive = false;
             return;

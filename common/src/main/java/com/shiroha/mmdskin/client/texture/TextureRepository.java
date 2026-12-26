@@ -71,8 +71,8 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
 
     public Optional<TextureLease> acquire(TextureKey key) {
         Objects.requireNonNull(key, "key");
-        ensureOpen();
         while (true) {
+            ensureOpen();
             Entry entry = entries.computeIfAbsent(key, ignored -> new Entry(clock.millis()));
             synchronized (entry) {
                 if (entry.retired) {
@@ -206,10 +206,10 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
             try {
                 NativeTexturePort.DecodedTexture decoded = pending.join();
                 long incomingBytes = decoded.estimatedGpuBytes();
-                if (incomingBytes > 0L && residentBytes + incomingBytes > budgetBytes) {
+                if (incomingBytes > 0L && (residentBytes > budgetBytes || incomingBytes > budgetBytes - residentBytes)) {
                     long targetBudget = Math.max(0L, budgetBytes - incomingBytes);
                     evictToBudget(targetBudget);
-                    if (residentBytes + incomingBytes > budgetBytes
+                    if ((residentBytes > budgetBytes || incomingBytes > budgetBytes - residentBytes)
                             && warnedPreUploadOverBudget.compareAndSet(false, true)) {
                         LOGGER.warn("纹理上传前显存仍超过预算（resident={}B, incoming={}B, budget={}B），所有旧纹理均在使用中，暂放行上传",
                                 residentBytes, incomingBytes, budgetBytes);

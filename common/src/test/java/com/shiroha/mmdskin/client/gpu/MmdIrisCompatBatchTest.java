@@ -108,6 +108,21 @@ class MmdIrisCompatBatchTest {
         }
     }
 
+    @Test
+    void appendCommandRejectsIntegerOverflowIndexRange() {
+        ByteBuffer verts = ByteBuffer.allocateDirect(28 * 3).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer indices = ByteBuffer.allocateDirect(12).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        NativeDrawCommand overflowCmd = new NativeDrawCommand(
+                Integer.MAX_VALUE - 1, 6, 0, 1.0F, 0, NativeDrawCommand.FLAG_VISIBLE,
+                0.0F, 0.0F, 0.0F, 0xFFFFFFFF);
+        try (MmdIrisCompatBatch batch = new MmdIrisCompatBatch()) {
+            batch.beginFrame(0.0F);
+            assertEquals(-1, batch.appendCommand(
+                    verts, indices, NativeRenderDataPort.IndexType.INT,
+                    overflowCmd, new org.joml.Matrix4f(), 0xF000F0, new float[]{1.0F, 1.0F, 1.0F}));
+        }
+    }
+
     private static class StubPort implements NativeRenderDataPort {
         private final int result;
         StubPort(int result) { this.result = result; }

@@ -102,6 +102,10 @@ public class StageAudioPlayer {
         AL10.alSourcei(alSource, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
         AL10.alSource3f(alSource, AL10.AL_POSITION, 0, 0, 0);
 
+        if (pcm.sampleRate <= 0 || pcm.channels <= 0) {
+            MemoryUtil.memFree(pcm.data);
+            return false;
+        }
         int totalSamples = pcm.data.remaining() / (pcm.channels * (pcm.bitsPerSample / 8));
         durationSeconds = (float) totalSamples / pcm.sampleRate;
 
@@ -249,26 +253,26 @@ public class StageAudioPlayer {
     private PcmData decodeOgg(File file) throws Exception {
         byte[] fileBytes = Files.readAllBytes(file.toPath());
         ByteBuffer fileBuffer = MemoryUtil.memAlloc(fileBytes.length);
-        fileBuffer.put(fileBytes).flip();
-        
+        ShortBuffer decoded = null;
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            fileBuffer.put(fileBytes).flip();
             IntBuffer channelsBuffer = stack.mallocInt(1);
             IntBuffer sampleRateBuffer = stack.mallocInt(1);
-            
-            ShortBuffer decoded = STBVorbis.stb_vorbis_decode_memory(
+
+            decoded = STBVorbis.stb_vorbis_decode_memory(
                 fileBuffer, channelsBuffer, sampleRateBuffer
             );
-            
             MemoryUtil.memFree(fileBuffer);
-            
+            fileBuffer = null;
+
             if (decoded == null) {
                 logger.error("[StageAudio] STB Vorbis 解码失败");
                 return null;
             }
-            
+
             int channels = channelsBuffer.get(0);
             int sampleRate = sampleRateBuffer.get(0);
-            
+
             ByteBuffer pcmBuffer = MemoryUtil.memAlloc(decoded.remaining() * 2);
             while (decoded.hasRemaining()) {
                 short s = decoded.get();
@@ -276,10 +280,14 @@ public class StageAudioPlayer {
                 pcmBuffer.put((byte) ((s >> 8) & 0xFF));
             }
             pcmBuffer.flip();
-            
-            MemoryUtil.memFree(decoded);
-            
             return new PcmData(pcmBuffer, sampleRate, channels, 16);
+        } finally {
+            if (fileBuffer != null) {
+                MemoryUtil.memFree(fileBuffer);
+            }
+            if (decoded != null) {
+                MemoryUtil.memFree(decoded);
+            }
         }
     }
     

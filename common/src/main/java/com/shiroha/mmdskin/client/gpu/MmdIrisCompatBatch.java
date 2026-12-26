@@ -60,7 +60,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     private byte[] gCache = new byte[0];
     private byte[] bCache = new byte[0];
     private byte[] aCache = new byte[0];
-    private long lastTransformedHandle = -1L;
+    private ByteBuffer lastTransformedBuffer;
     private int lastTransformedLight = -1;
     private int lastTransformedColorPacked = 0;
     private float lastTransformedAlpha = -1.0F;
@@ -92,7 +92,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     void resetFrame() {
         totalQuads = 0;
         frameTransform = null;
-        lastTransformedHandle = -1L;
+        lastTransformedBuffer = null;
         if (staging != null) {
             staging.clear();
         }
@@ -190,7 +190,8 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         cmdMetaStaging.position(0).limit(metaBytes);
 
         int startQuad = totalQuads;
-        int neededBytes = Math.multiplyExact(totalQuads + totalTris, 4 * vertexStride);
+        int nextTotalQuads = Math.addExact(totalQuads, totalTris);
+        int neededBytes = Math.multiplyExact(nextTotalQuads, Math.multiplyExact(4, vertexStride));
         ensureStaging(neededBytes);
         staging.clear();
         int writtenQuads = nativeData.copyIrisQuadsBatch(
@@ -234,7 +235,8 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             return NATIVE_RESULT_EMPTY;
         }
         int startQuad = totalQuads;
-        int neededBytes = Math.multiplyExact(totalQuads + triCount, 4 * vertexStride);
+        int nextTotalQuads = Math.addExact(totalQuads, triCount);
+        int neededBytes = Math.multiplyExact(nextTotalQuads, Math.multiplyExact(4, vertexStride));
         ensureStaging(neededBytes);
         staging.clear();
         int writtenQuads = nativeData.copyIrisQuads(
@@ -278,12 +280,13 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         }
         int firstIndex = command.firstIndex();
         int indexWidth = indexType.bytes();
-        if (firstIndex < 0 || (long) (firstIndex + triCount * 3) * indexWidth > indexData.capacity()) {
+        if (firstIndex < 0 || ((long) firstIndex + (long) triCount * 3L) * indexWidth > indexData.capacity()) {
             return -1;
         }
 
         int startQuad = totalQuads;
-        int neededBytes = Math.multiplyExact(totalQuads + triCount, 4 * vertexStride);
+        int nextTotalQuads = Math.addExact(totalQuads, triCount);
+        int neededBytes = Math.multiplyExact(nextTotalQuads, Math.multiplyExact(4, vertexStride));
         ensureStaging(neededBytes);
 
         float matR = materialColor != null ? materialColor[0] : 1.0F;
@@ -297,8 +300,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         ensureVertexCache(maxVertexIndex);
 
         int packedMatColor = command.materialColor();
-        int bufferIdentity = System.identityHashCode(cpuVertices);
-        boolean cacheHit = lastTransformedHandle == bufferIdentity
+        boolean cacheHit = lastTransformedBuffer == cpuVertices
                 && lastTransformedColorPacked == packedMatColor
                 && Float.compare(lastTransformedAlpha, matA) == 0
                 && lastTransformedLight == packedLight;
@@ -325,7 +327,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
                 nyCache[v] = cpuVertices.get(srcOff + 25);
                 nzCache[v] = cpuVertices.get(srcOff + 26);
             }
-            lastTransformedHandle = bufferIdentity;
+            lastTransformedBuffer = cpuVertices;
             lastTransformedLight = packedLight;
             lastTransformedColorPacked = packedMatColor;
             lastTransformedAlpha = matA;
@@ -426,7 +428,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         if (totalQuads <= 0) {
             return;
         }
-        int payloadBytes = totalQuads * 4 * vertexStride;
+        int payloadBytes = Math.multiplyExact(totalQuads, Math.multiplyExact(4, vertexStride));
         if (vertexBuffer == null || vertexBuffer.isClosed() || vertexBuffer.size() < payloadBytes) {
             long previous = vertexBuffer == null || vertexBuffer.isClosed() ? 0L : vertexBuffer.size();
             if (vertexBuffer != null) {
@@ -477,10 +479,14 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         }
         GpuTextureView overlayView = state != null ? state.cachedOverlayView : null;
         GpuTextureView lightmapView = state != null ? state.cachedLightmapView : null;
-        if (overlayView == null || lightmapView == null) {
+        if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
             Minecraft mc = Minecraft.getInstance();
             overlayView = mc.gameRenderer.overlayTexture().getTextureView();
             lightmapView = mc.gameRenderer.lightmap();
+            if (state != null) {
+                state.cachedOverlayView = overlayView;
+                state.cachedLightmapView = lightmapView;
+            }
         }
         if (overlayView == null || overlayView.isClosed() || lightmapView == null || lightmapView.isClosed()) {
             return;
@@ -643,7 +649,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         gCache = new byte[0];
         bCache = new byte[0];
         aCache = new byte[0];
-        lastTransformedHandle = -1L;
+        lastTransformedBuffer = null;
     }
 
     @Override
