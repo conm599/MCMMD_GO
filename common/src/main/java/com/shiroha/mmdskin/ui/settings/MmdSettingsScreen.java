@@ -1,10 +1,11 @@
-/* 文件职责：基于 HTML 设计稿风格的自研纯原版 MC 设置界面，支持普通/高级双模式、全局质量预设、实时搜索、侧视预览与生物替换。 */
+/* 文件职责：自研纯原版 MC 设置界面（MMD GO），采用冷灰白毛玻璃视觉风格，支持普通/高级双模式、简易/严谨双文案、i18n、全局质量预设、实时搜索、侧视预览与生物替换。 */
 package com.shiroha.mmdskin.ui.settings;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.asset.catalog.ModelInfo;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.selector.MobReplacementPickerScreen;
 import com.shiroha.mmdskin.ui.settings.SettingsPresets.QualityPreset;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.EnumOption;
@@ -31,31 +32,42 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public final class MmdSettingsScreen extends Screen {
-    // 主题色板（MC 26.3 必须带全 0xFF Alpha 前缀，否则 text() 会静默跳过）
-    private static final int COL_BACKDROP = 0xAA07090C;
-    private static final int COL_SHELL_BG = 0xEB0E1218;
-    private static final int COL_SHELL_BAR = 0xE6080A0D;
-    private static final int COL_TAB_BAR = 0xFF10141A;
-    private static final int COL_LINE = 0x17FFFFFF;
-    private static final int COL_LINE_2 = 0x26FFFFFF;
-    private static final int COL_RAISE = 0xFF1A2029;
-    private static final int COL_RAISE_HOVER = 0xFF252D39;
-    private static final int COL_TEXT = 0xFFE9EDF0;
-    private static final int COL_DIM = 0xFF9099A3;
-    private static final int COL_FAINT = 0xFF5D6670;
-    private static final int COL_ACCENT = 0xFFB6F24A;
-    private static final int COL_ACCENT_DIM = 0x22B6F24A;
-    private static final int COL_ACCENT_BORDER = 0x77B6F24A;
-    private static final int COL_ACCENT_INK = 0xFF0A0F03;
-    private static final int COL_WARN = 0xFFFFB638;
-    private static final int COL_WARN_BG = 0x18FFB638;
-    private static final int COL_WARN_BG_HOT = 0x28FFB638;
-    private static final int COL_WARN_BORDER = 0x66FFB638;
-    private static final int COL_DANGER = 0xFFFF5D52;
-    private static final int COL_EXP = 0xFF7AD7F0;
-    private static final int COL_EXP_BG = 0x1A7AD7F0;
-    private static final int COL_TRACK_BG = 0xFF2A313B;
-    private static final int COL_SEG_OFF = 0xFF2B323C;
+    // 冷灰白毛玻璃色板（向 TranslucentTrayChrome 靠拢；MC 26.3 必须带全 Alpha 前缀）
+    private static final int COL_BACKDROP = 0x6E0A0F16;
+    private static final int COL_SHELL_BG = 0xDC121821;
+    private static final int COL_SHELL_INNER = 0x16DCE8F5;
+    private static final int COL_SHELL_BAR = 0xCC0E131B;
+    private static final int COL_TAB_BAR = 0xB8111720;
+    private static final int COL_CARD_BG = 0x26FFFFFF;
+    private static final int COL_LINE = 0x1EFFFFFF;
+    private static final int COL_LINE_2 = 0x36DCE8F5;
+    private static final int COL_RAISE = 0x28FFFFFF;
+    private static final int COL_RAISE_HOVER = 0x42FFFFFF;
+    private static final int COL_TEXT = TranslucentTrayChrome.TITLE_TEXT;
+    private static final int COL_DIM = TranslucentTrayChrome.SUBTITLE_TEXT;
+    private static final int COL_FAINT = TranslucentTrayChrome.MUTED_TEXT;
+    private static final int COL_ACCENT = 0xFF7BB8E6;
+    private static final int COL_ACCENT_HOVER = 0xFF96CBF2;
+    private static final int COL_ACCENT_DIM = 0x2E60A0D0;
+    private static final int COL_ACCENT_DIM_HOVER = 0x487BB8E6;
+    private static final int COL_ACCENT_BORDER = 0x80A8D8FF;
+    private static final int COL_ACCENT_INK = 0xFF0C1722;
+    private static final int COL_WARN = 0xFFE8BA6A;
+    private static final int COL_WARN_BG = 0x1BE8BA6A;
+    private static final int COL_WARN_BG_HOT = 0x2EE8BA6A;
+    private static final int COL_WARN_BORDER = 0x66E8BA6A;
+    private static final int COL_DANGER = 0xFFE67373;
+    private static final int COL_EXP = 0xFF9CD4F0;
+    private static final int COL_EXP_BG = 0x209CD4F0;
+    private static final int COL_TRACK_BG = 0x32DCE8F5;
+    private static final int COL_SEG_OFF = 0x24DCE8F5;
+    private static final int COL_TOP_HIGHLIGHT = 0x66A8D8FF;
+    private static final int COL_PREVIEW_BG = 0xAA0C1118;
+    private static final int COL_PREVIEW_BODY_FILL = 0x448ABBD9;
+    private static final int COL_PREVIEW_BODY_EDGE = 0x88CBE6F7;
+    private static final int COL_PREVIEW_RAY = 0x5CA8D8FF;
+    private static final int COL_TOAST_BG = 0xE8161E28;
+    private static final int COL_TOOLTIP_BG = 0xF2121821;
 
     private static final int TOP_H = 44;
     private static final int TAB_H = 26;
@@ -93,6 +105,7 @@ public final class MmdSettingsScreen extends Screen {
 
     private EditBox searchBox;
     private String lastQuery = "";
+    private Boolean lastSimpleHintMode = null;
 
     private int shellX, shellY, shellW, shellH;
     private int contentX, contentY, contentW, contentH;
@@ -109,18 +122,63 @@ public final class MmdSettingsScreen extends Screen {
         }
     }
 
-    private record SliderZone(int x, int y, int w, int h, SettingItem item) {
+    /** 命中判定严格受裁剪后的可视矩形限制；比例计算使用原始滑块轨道坐标。 */
+    private record SliderZone(
+            int hitX, int hitY, int hitW, int hitH,
+            int trackX, int trackW,
+            SettingItem item) {
         boolean contains(double mx, double my) {
-            return mx >= x && mx < x + w && my >= y && my < y + h;
+            return mx >= hitX && mx < hitX + hitW && my >= hitY && my < hitY + hitH;
         }
 
         void apply(double mx, ConfigData data) {
-            double ratio = Math.clamp((mx - x) / Math.max(1.0, w), 0.0, 1.0);
-            double raw = item.min + ratio * (item.max - item.min);
-            double snapped = item.step > 0 ? Math.round(raw / item.step) * item.step : raw;
-            double clamped = Math.clamp(snapped, item.min, item.max);
-            item.set(data, clamped);
+            item.set(data, computeSliderValue(mx, trackX, trackW, item.min, item.max, item.step));
         }
+    }
+
+    static double computeSliderValue(double mx, int trackX, int trackW, double min, double max, double step) {
+        double ratio = Math.clamp((mx - trackX) / Math.max(1.0, trackW), 0.0, 1.0);
+        double raw = min + ratio * (max - min);
+        double snapped = step > 0 ? Math.round(raw / step) * step : raw;
+        return Math.clamp(snapped, min, max);
+    }
+
+    enum NumberParseStatus {
+        OK,
+        IGNORED,
+        INVALID_NUMBER,
+        INVALID_FORMAT
+    }
+
+    record NumberParseResult(NumberParseStatus status, double value, boolean clamped) {
+    }
+
+    static NumberParseResult parseNumberInput(String raw, double min, double max) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.isEmpty() || "-".equals(trimmed) || ".".equals(trimmed) || "-.".equals(trimmed)) {
+            return new NumberParseResult(NumberParseStatus.IGNORED, 0.0, false);
+        }
+        try {
+            double parsed = Double.parseDouble(trimmed);
+            if (!Double.isFinite(parsed)) {
+                return new NumberParseResult(NumberParseStatus.INVALID_NUMBER, 0.0, false);
+            }
+            double clamped = Math.clamp(parsed, min, max);
+            return new NumberParseResult(NumberParseStatus.OK, clamped, Math.abs(clamped - parsed) > 1e-6);
+        } catch (NumberFormatException ignored) {
+            return new NumberParseResult(NumberParseStatus.INVALID_FORMAT, 0.0, false);
+        }
+    }
+
+    static int[] clipRect(int x, int y, int w, int h, int clipX, int clipY, int clipW, int clipH) {
+        int ix0 = Math.max(x, clipX);
+        int iy0 = Math.max(y, clipY);
+        int ix1 = Math.min(x + w, clipX + clipW);
+        int iy1 = Math.min(y + h, clipY + clipH);
+        if (ix1 <= ix0 || iy1 <= iy0) {
+            return null;
+        }
+        return new int[]{ix0, iy0, ix1 - ix0, iy1 - iy0};
     }
 
     public MmdSettingsScreen(
@@ -129,7 +187,7 @@ public final class MmdSettingsScreen extends Screen {
             Consumer<ConfigData> onSave,
             Supplier<List<MobTarget>> mobTargetsSupplier,
             Supplier<List<String>> modelSelectionsSupplier) {
-        super(Component.literal("MMD皮肤 · 设置"));
+        super(Component.literal(SettingsI18n.resolve("mmdskin.settings.ui.screen_title", "MMD GO · 设置")));
         this.parent = parent;
         this.liveData = liveData;
         this.workingData = new ConfigData();
@@ -145,15 +203,37 @@ public final class MmdSettingsScreen extends Screen {
         this.advancedMode = this.workingData.settingsAdvancedMode;
     }
 
+    private boolean isSimpleMode() {
+        return workingData.simpleTextMode;
+    }
+
+    private String ui(String key, String fallback) {
+        return SettingsI18n.resolve("mmdskin.settings.ui." + key, fallback);
+    }
+
+    private String uiMode(String key, String simpleFallback, String rigorousFallback) {
+        return SettingsI18n.resolveMode("mmdskin.settings.ui." + key, isSimpleMode(), simpleFallback, rigorousFallback);
+    }
+
+    private String presetLabel(QualityPreset preset) {
+        return SettingsI18n.resolveMode(
+                "mmdskin.settings.preset.quality." + preset.id(),
+                isSimpleMode(),
+                preset.label(),
+                preset.label());
+    }
+
     @Override
     protected void init() {
         super.init();
         computeLayout();
-        int searchW = Math.min(180, Math.max(100, shellW / 4));
+        int searchW = Math.min(168, Math.max(92, shellW / 4));
         int searchX = shellX + shellW - 14 - searchW;
-        int searchY = shellY + 11;
-        this.searchBox = new EditBox(this.font, searchX, searchY, searchW, 20, Component.literal("搜索设置"));
-        this.searchBox.setHint(Component.literal("搜索全部设置 (/)" ).withColor(COL_FAINT));
+        int searchY = shellY + 12;
+        this.searchBox = new EditBox(this.font, searchX, searchY, searchW, 20,
+                Component.literal(ui("search_title", "搜索设置")));
+        this.lastSimpleHintMode = null;
+        refreshSearchBoxHint();
         this.searchBox.setMaxLength(64);
         this.searchBox.setValue(lastQuery);
         this.searchBox.setResponder(q -> {
@@ -166,6 +246,18 @@ public final class MmdSettingsScreen extends Screen {
         updateSearchBoxVisibility();
     }
 
+    private void refreshSearchBoxHint() {
+        if (searchBox == null) {
+            return;
+        }
+        boolean simple = isSimpleMode();
+        if (lastSimpleHintMode == null || lastSimpleHintMode != simple) {
+            lastSimpleHintMode = simple;
+            String hintText = uiMode("search_hint", "搜设置 (/)", "搜索全部设置 (/)");
+            searchBox.setHint(Component.literal(hintText).withColor(COL_FAINT));
+        }
+    }
+
     private void updateSearchBoxVisibility() {
         if (searchBox != null) {
             boolean show = advancedMode;
@@ -176,8 +268,8 @@ public final class MmdSettingsScreen extends Screen {
 
     private void computeLayout() {
         int margin = Math.max(8, Math.min(16, width / 50));
-        shellW = Math.min(680, Math.max(320, width - margin * 2));
-        shellH = Math.min(460, Math.max(220, height - margin * 2));
+        shellW = Math.min(690, Math.max(320, width - margin * 2));
+        shellH = Math.min(468, Math.max(220, height - margin * 2));
         shellX = (width - shellW) / 2;
         shellY = (height - shellH) / 2;
 
@@ -189,7 +281,7 @@ public final class MmdSettingsScreen extends Screen {
         contentH = Math.max(60, barY - contentY - 6);
 
         if (searchBox != null) {
-            int searchW = Math.min(180, Math.max(100, shellW / 4));
+            int searchW = Math.min(168, Math.max(92, shellW / 4));
             searchBox.setX(shellX + shellW - 14 - searchW);
             searchBox.setY(shellY + 12);
             searchBox.setWidth(searchW);
@@ -200,15 +292,19 @@ public final class MmdSettingsScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         computeLayout();
         updateSearchBoxVisibility();
+        refreshSearchBoxHint();
         clickZones.clear();
         sliderZones.clear();
         hoverTooltip = null;
 
-        // 暗色背景遮罩 + 主面板外壳
+        // 柔和冷灰毛玻璃主面板（取消酸橙绿赛博角标）
         g.fill(0, 0, width, height, COL_BACKDROP);
         g.fill(shellX, shellY, shellX + shellW, shellY + shellH, COL_SHELL_BG);
+        if (shellW > 2 && shellH > 2) {
+            g.fill(shellX + 1, shellY + 1, shellX + shellW - 1, shellY + 2, COL_SHELL_INNER);
+        }
         drawOutline(g, shellX, shellY, shellW, shellH, COL_LINE_2);
-        drawCornerBrackets(g, shellX, shellY, shellW, shellH, 10, COL_ACCENT);
+        g.fill(shellX + 1, shellY, shellX + shellW - 1, shellY + 1, COL_TOP_HIGHLIGHT);
 
         drawTopBar(g, mouseX, mouseY);
         if (advancedMode) {
@@ -217,7 +313,6 @@ public final class MmdSettingsScreen extends Screen {
         drawContent(g, mouseX, mouseY);
         drawBottomBar(g, mouseX, mouseY);
 
-        // 搜索框由原版 EditBox 绘制（放在最上层避免被面板覆盖）
         super.extractRenderState(g, mouseX, mouseY, partialTick);
 
         if (toastText != null && System.currentTimeMillis() < toastUntilMs) {
@@ -229,31 +324,37 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private void drawTopBar(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        // 品牌标志（酸橙绿 / 白 / 灰 三色块）
+        // 品牌标志（冷天蓝 / 柔白 / 冷灰 三段）
         int mx = shellX + 14;
         int my = shellY + 12;
         g.fill(mx, my, mx + 20, my + 7, COL_ACCENT);
         g.fill(mx, my + 7, mx + 20, my + 13, COL_TEXT);
-        g.fill(mx, my + 13, mx + 20, my + 20, 0xFF4A5563);
+        g.fill(mx, my + 13, mx + 20, my + 20, 0xFF5A6B7D);
 
-        g.text(font, "MMD皮肤", mx + 27, shellY + 12, COL_TEXT, false);
-        g.text(font, advancedMode ? "SETTINGS · 高级" : "SETTINGS · 普通", mx + 27, shellY + 23, COL_FAINT, false);
+        String brand = ui("brand", "MMD GO");
+        g.text(font, brand, mx + 27, shellY + 12, COL_TEXT, false);
+        String subtitle = advancedMode
+                ? uiMode("subtitle_adv", "设置 · 高级", "SETTINGS · 高级")
+                : uiMode("subtitle_basic", "设置 · 常用", "SETTINGS · 普通");
+        g.text(font, subtitle, mx + 27, shellY + 23, COL_FAINT, false);
 
-        // 模式切换按钮（普通界面 ↔ 高级选项）
-        String modeLabel = advancedMode ? "返回普通界面" : "高级选项";
-        int modeW = font.width(modeLabel) + 18;
+        // 右侧按钮组：[文案: 简易/严谨] [高级选项/返回常用] [搜索框(仅高级)]
+        String modeLabel = advancedMode
+                ? uiMode("mode_to_basic", "返回常用", "返回普通界面")
+                : uiMode("mode_to_adv", "高级选项", "高级选项");
+        int modeW = font.width(modeLabel) + 16;
         int modeX = advancedMode && searchBox != null
-                ? (searchBox.getX() - modeW - 8)
+                ? (searchBox.getX() - modeW - 6)
                 : (shellX + shellW - 14 - modeW);
         int modeY = shellY + 12;
         boolean modeHover = inRect(mouseX, mouseY, modeX, modeY, modeW, 20);
         int modeBg = advancedMode
-                ? (modeHover ? 0xFF2C3440 : COL_RAISE)
-                : (modeHover ? 0xFFC5FF5E : COL_ACCENT);
+                ? (modeHover ? COL_RAISE_HOVER : COL_RAISE)
+                : (modeHover ? COL_ACCENT_HOVER : COL_ACCENT);
         int modeInk = advancedMode ? COL_TEXT : COL_ACCENT_INK;
         g.fill(modeX, modeY, modeX + modeW, modeY + 20, modeBg);
-        drawOutline(g, modeX, modeY, modeW, 20, advancedMode ? COL_LINE_2 : COL_ACCENT);
-        g.text(font, modeLabel, modeX + 9, modeY + 6, modeInk, false);
+        drawOutline(g, modeX, modeY, modeW, 20, advancedMode ? COL_LINE_2 : COL_ACCENT_BORDER);
+        g.text(font, modeLabel, modeX + 8, modeY + 6, modeInk, false);
         addClick(modeX, modeY, modeW, 20, () -> {
             advancedMode = !advancedMode;
             workingData.settingsAdvancedMode = advancedMode;
@@ -264,19 +365,53 @@ public final class MmdSettingsScreen extends Screen {
                 onlyModified = false;
             }
             updateSearchBoxVisibility();
-            showToast(advancedMode ? "已切换到高级选项（全部 9 个页签）" : "已返回普通界面");
+            showToast(advancedMode
+                    ? uiMode("toast_adv", "已进入高级设置", "已切换到高级选项（全部 9 个页签）")
+                    : uiMode("toast_basic", "已回到常用设置", "已返回普通界面"));
         });
+
+        // 简易 / 严谨 文案风格切换按钮
+        boolean simple = isSimpleMode();
+        String simpleOpt = ui("text_simple", "简易");
+        String rigorousOpt = ui("text_rigorous", "严谨");
+        int sw1 = font.width(simpleOpt) + 10;
+        int sw2 = font.width(rigorousOpt) + 10;
+        int pillW = sw1 + sw2;
+        int pillX = modeX - pillW - 6;
+        if (pillX > mx + 115) {
+            boolean hover1 = inRect(mouseX, mouseY, pillX, modeY, sw1, 20);
+            boolean hover2 = inRect(mouseX, mouseY, pillX + sw1, modeY, sw2, 20);
+            g.fill(pillX, modeY, pillX + sw1, modeY + 20, simple ? COL_ACCENT_DIM_HOVER : (hover1 ? COL_RAISE_HOVER : COL_RAISE));
+            g.fill(pillX + sw1, modeY, pillX + pillW, modeY + 20, !simple ? COL_ACCENT_DIM_HOVER : (hover2 ? COL_RAISE_HOVER : COL_RAISE));
+            drawOutline(g, pillX, modeY, pillW, 20, COL_LINE_2);
+            g.text(font, simpleOpt, pillX + 5, modeY + 6, simple ? COL_TEXT : COL_FAINT, false);
+            g.text(font, rigorousOpt, pillX + sw1 + 5, modeY + 6, !simple ? COL_TEXT : COL_FAINT, false);
+            addClick(pillX, modeY, sw1, 20, () -> setSimpleTextMode(true));
+            addClick(pillX + sw1, modeY, sw2, 20, () -> setSimpleTextMode(false));
+        }
 
         g.fill(shellX, shellY + TOP_H - 1, shellX + shellW, shellY + TOP_H, COL_LINE);
     }
 
+    private void setSimpleTextMode(boolean simple) {
+        if (workingData.simpleTextMode == simple) {
+            return;
+        }
+        workingData.simpleTextMode = simple;
+        refreshSearchBoxHint();
+        showToast(simple
+                ? ui("toast_text_simple", "已切换到简易文案")
+                : ui("toast_text_rigorous", "已切换到严谨文案"));
+    }
+
     private void drawTabBar(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+        boolean simple = isSimpleMode();
         g.fill(shellX, tabBarY, shellX + shellW, tabBarY + TAB_H, COL_TAB_BAR);
         g.fill(shellX, tabBarY + TAB_H - 1, shellX + shellW, tabBarY + TAB_H, COL_LINE);
 
         int totalW = 0;
         for (SettingTab tab : tabs) {
-            totalW += font.width(tab.name()) + 22;
+            totalW += font.width(tab.displayName(simple)) + 22;
         }
         maxTabScrollX = Math.max(0.0, totalW - (shellW - 20));
         tabScrollX = Math.clamp(tabScrollX, 0.0, maxTabScrollX);
@@ -284,21 +419,22 @@ public final class MmdSettingsScreen extends Screen {
         g.enableScissor(shellX + 1, tabBarY, shellX + shellW - 1, tabBarY + TAB_H);
         int x = shellX + 10 - (int) tabScrollX;
         for (SettingTab tab : tabs) {
+            String tabName = tab.displayName(simple);
             boolean isOn = tab.id().equals(activeTabId) && lastQuery.isBlank() && !onlyModified;
             boolean hasMod = tabHasModified(tab);
-            int tw = font.width(tab.name()) + 22;
+            int tw = font.width(tabName) + 22;
             boolean hover = inRect(mouseX, mouseY, x, tabBarY, tw, TAB_H)
                     && mouseX >= shellX + 1 && mouseX < shellX + shellW - 1;
             if (isOn) {
                 g.fill(x, tabBarY, x + tw, tabBarY + TAB_H - 1, COL_ACCENT_DIM);
                 g.fill(x, tabBarY + TAB_H - 2, x + tw, tabBarY + TAB_H, COL_ACCENT);
             } else if (hover) {
-                g.fill(x, tabBarY, x + tw, tabBarY + TAB_H - 1, 0x0AFFFFFF);
+                g.fill(x, tabBarY, x + tw, tabBarY + TAB_H - 1, 0x16FFFFFF);
             }
             if (hasMod) {
                 g.fill(x + 6, tabBarY + TAB_H / 2 - 2, x + 10, tabBarY + TAB_H / 2 + 2, COL_ACCENT);
             }
-            g.text(font, tab.name(), x + (hasMod ? 13 : 9), tabBarY + 9, isOn ? COL_TEXT : (hover ? COL_TEXT : COL_DIM), false);
+            g.text(font, tabName, x + (hasMod ? 13 : 9), tabBarY + 9, isOn ? COL_TEXT : (hover ? COL_TEXT : COL_DIM), false);
             String tid = tab.id();
             addClippedClick(x, tabBarY, tw, TAB_H, shellX + 1, tabBarY, shellW - 2, TAB_H, () -> {
                 activeTabId = tid;
@@ -315,6 +451,7 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private void drawContent(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+        boolean simple = isSimpleMode();
         boolean showPreview = advancedMode
                 && lastQuery.isBlank()
                 && !onlyModified
@@ -331,15 +468,17 @@ public final class MmdSettingsScreen extends Screen {
             curY = drawFilteredView(g, contentX, curY, listW, mouseX, mouseY);
         } else {
             SettingTab tab = findTab(activeTabId);
-            // 工具栏：仅看已修改 chip
-            curY = drawToolbar(g, contentX, curY, listW, mouseX, mouseY,
-                    tab.specialMobList() ? "配置生物模型替换映射（点击选择打开选择器）。" : "未改动的项保持灰显，改动后左侧出现高亮标记。");
+            String note = tab.specialMobList()
+                    ? uiMode("mob_note", "给原版生物换成 MMD 模型（点「选择」挑选）。", "配置生物模型替换映射（点击选择打开选择器）。")
+                    : uiMode("tab_note", "改过的选项左侧会有蓝色标记。", "未改动的项保持灰显，改动后左侧出现高亮标记。");
+            curY = drawToolbar(g, contentX, curY, listW, mouseX, mouseY, note);
             if (tab.specialMobList()) {
                 curY = drawMobReplacementList(g, contentX, curY, listW, mouseX, mouseY);
             } else {
                 int idx = 1;
                 for (SettingGroup group : tab.groups()) {
-                    curY = drawSectionHeader(g, contentX, curY, listW, idx++, group.name(), group.items().size() + " 项", null);
+                    String countText = SettingsI18n.format("mmdskin.settings.ui.item_count", "%d 项", group.items().size());
+                    curY = drawSectionHeader(g, contentX, curY, listW, idx++, group.displayName(simple), countText, null);
                     for (SettingItem item : group.items()) {
                         curY = drawSettingRow(g, contentX, curY, listW, item, mouseX, mouseY);
                     }
@@ -352,13 +491,12 @@ public final class MmdSettingsScreen extends Screen {
         scrollY = Math.clamp(scrollY, 0.0, maxScrollY);
         g.disableScissor();
 
-        // 简易滚动条
         if (maxScrollY > 1.0) {
             int trackX = contentX + listW + (showPreview ? 2 : 0) - 3;
             int barH = Math.max(20, (int) (contentH * (contentH / (double) Math.max(1, totalContentH))));
             int barPos = contentY + (int) ((scrollY / maxScrollY) * (contentH - barH));
-            g.fill(trackX, contentY, trackX + 2, contentY + contentH, 0x16FFFFFF);
-            g.fill(trackX, barPos, trackX + 2, barPos + barH, 0x66FFFFFF);
+            g.fill(trackX, contentY, trackX + 2, contentY + contentH, TranslucentTrayChrome.SCROLL_TRACK);
+            g.fill(trackX, barPos, trackX + 2, barPos + barH, TranslucentTrayChrome.SCROLL_THUMB);
         }
 
         if (showPreview) {
@@ -367,12 +505,13 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private int drawBasicView(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
-        y = drawSectionHeader(g, x, y + 2, w, 1, "全局质量（性能权衡）", "一键预设", null);
+        y = drawSectionHeader(g, x, y + 2, w, 1,
+                uiMode("basic_quality_section", "一键画质档位", "全局质量（性能权衡）"),
+                ui("preset_badge", "一键预设"), null);
 
-        // 置顶预设卡
         QualityPreset detected = SettingsPresets.detectQualityPreset(workingData);
         int cardH = 44;
-        g.fill(x, y, x + w, y + cardH, 0xFF12161C);
+        g.fill(x, y, x + w, y + cardH, COL_CARD_BG);
         drawOutline(g, x, y, w, cardH, COL_LINE_2);
         g.fill(x, y, x + 2, y + cardH, COL_ACCENT);
         QualityPreset[] presets = QualityPreset.selectable();
@@ -380,49 +519,57 @@ public final class MmdSettingsScreen extends Screen {
         int sx = x + w - 10 - segW;
         int sy = y + 12;
         int maxTextW = Math.max(40, sx - x - 18);
-        g.text(font, trimToWidth("画质与性能档位", maxTextW), x + 10, y + 9, COL_TEXT, false);
+        g.text(font, trimToWidth(uiMode("quality_card_title", "流畅与画质平衡", "画质与性能档位"), maxTextW), x + 10, y + 9, COL_TEXT, false);
         String hint = detected == QualityPreset.CUSTOM
-                ? "当前为自定义（已在高级选项微调）"
-                : "联动调整可见上限、LOD、物理距离与采样档位";
+                ? uiMode("quality_card_custom", "已手动微调部分选项", "当前为自定义（已在高级选项微调）")
+                : uiMode("quality_card_hint", "一键自动调整人数上限、省电距离与光影细节", "联动调整可见上限、LOD、物理距离与采样档位");
         g.text(font, trimToWidth(hint, maxTextW), x + 10, y + 23, detected == QualityPreset.CUSTOM ? COL_WARN : COL_FAINT, false);
 
-        g.fill(sx, sy, sx + segW, sy + 20, 0x0AFFFFFF);
+        g.fill(sx, sy, sx + segW, sy + 20, 0x16FFFFFF);
         drawOutline(g, sx, sy, segW, 20, COL_LINE_2);
         for (int i = 0; i < presets.length; i++) {
             QualityPreset p = presets[i];
+            String pLabel = presetLabel(p);
             boolean on = p == detected;
             int bx = sx + i * 44;
             boolean hover = inRect(mouseX, mouseY, bx, sy, 44, 20) && inRect(mouseX, mouseY, contentX, contentY, contentW, contentH);
             if (on) {
                 g.fill(bx, sy, bx + 44, sy + 20, COL_ACCENT);
             } else if (hover) {
-                g.fill(bx, sy, bx + 44, sy + 20, 0x16FFFFFF);
+                g.fill(bx, sy, bx + 44, sy + 20, 0x24FFFFFF);
             }
-            int tw = font.width(p.label());
-            g.text(font, p.label(), bx + (44 - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
+            int tw = font.width(pLabel);
+            g.text(font, pLabel, bx + (44 - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
             addContentClick(bx, sy, 44, 20, () -> {
                 cancelNumberEdit();
                 SettingsPresets.applyQualityPreset(workingData, p);
-                showToast("已切换全局质量为「" + p.label() + "」");
+                showToast(SettingsI18n.format("mmdskin.settings.ui.toast_quality", "已切换画质档位为「%s」", pLabel));
             });
         }
         y += cardH + 10;
 
-        y = drawSectionHeader(g, x, y, w, 2, "常用直白设置", basicItems.size() + " 项", null);
+        String countText = SettingsI18n.format("mmdskin.settings.ui.item_count", "%d 项", basicItems.size());
+        y = drawSectionHeader(g, x, y, w, 2,
+                uiMode("basic_common_section", "常用设置", "常用直白设置"),
+                countText, null);
         for (SettingItem item : basicItems) {
             y = drawSettingRow(g, x, y, w, item, mouseX, mouseY);
         }
         y += 8;
-        g.text(font, "需要调整滑块、物理细节、生物替换或实验功能？请点击右上角「高级选项」。", x + 6, y, COL_FAINT, false);
+        g.text(font, uiMode("basic_footer_hint",
+                        "想微调物理参数、性能上限、生物换皮或光影联动？点击右上角「高级选项」。",
+                        "需要调整滑块、物理细节、生物替换或实验功能？请点击右上角「高级选项」。"),
+                x + 6, y, COL_FAINT, false);
         return y + 18;
     }
 
     private int drawFilteredView(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
+        boolean simple = isSimpleMode();
         String qLower = lastQuery.trim().toLowerCase(Locale.ROOT);
         Map<String, List<SettingItem>> grouped = new LinkedHashMap<>();
         int count = 0;
         for (SettingItem item : allItems) {
-            if (!qLower.isEmpty() && !item.matchesSearch(qLower)) {
+            if (!qLower.isEmpty() && !item.matchesSearch(qLower, simple)) {
                 continue;
             }
             if (onlyModified && !item.isModified(workingData)) {
@@ -432,19 +579,21 @@ public final class MmdSettingsScreen extends Screen {
             count++;
         }
         String note = qLower.isEmpty()
-                ? "共 " + count + " 项已修改 · 跨全部页签"
-                : "“" + lastQuery.trim() + "” 匹配 " + count + " 项";
+                ? SettingsI18n.format("mmdskin.settings.ui.filter_modified_count", "共 %d 项已修改 · 跨全部页签", count)
+                : SettingsI18n.format("mmdskin.settings.ui.filter_search_count", "“%s” 匹配 %d 项", lastQuery.trim(), count);
         y = drawToolbar(g, x, y, w, mouseX, mouseY, note);
         if (count == 0) {
-            g.text(font, "没有匹配的设置项", x + w / 2 - font.width("没有匹配的设置项") / 2, y + 36, COL_DIM, false);
-            g.text(font, "换个关键词，或取消「仅看已修改」。", x + w / 2 - font.width("换个关键词，或取消「仅看已修改」。") / 2, y + 52, COL_FAINT, false);
+            String emptyTitle = ui("filter_empty_title", "没有匹配的设置项");
+            String emptyHint = ui("filter_empty_hint", "换个关键词，或取消「仅看已修改」。");
+            g.text(font, emptyTitle, x + w / 2 - font.width(emptyTitle) / 2, y + 36, COL_DIM, false);
+            g.text(font, emptyHint, x + w / 2 - font.width(emptyHint) / 2, y + 52, COL_FAINT, false);
             return y + 80;
         }
         int idx = 1;
         for (Map.Entry<String, List<SettingItem>> entry : grouped.entrySet()) {
             SettingTab tab = findTab(entry.getKey());
             String tid = tab.id();
-            y = drawSectionHeader(g, x, y, w, idx++, tab.name(), "前往该页签 →", () -> {
+            y = drawSectionHeader(g, x, y, w, idx++, tab.displayName(simple), ui("go_to_tab", "前往该页签 →"), () -> {
                 activeTabId = tid;
                 lastQuery = "";
                 if (searchBox != null) {
@@ -461,12 +610,12 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private int drawToolbar(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY, String note) {
-        String chipLabel = "仅看已修改";
+        String chipLabel = ui("only_modified", "仅看已修改");
         int chipW = font.width(chipLabel) + 14;
         int cy = y + 4;
         boolean hover = inRect(mouseX, mouseY, x, cy, chipW, 18) && mouseY >= contentY && mouseY < contentY + contentH;
-        g.fill(x, cy, x + chipW, cy + 18, onlyModified ? COL_ACCENT : (hover ? 0x18FFFFFF : 0x08FFFFFF));
-        drawOutline(g, x, cy, chipW, 18, onlyModified ? COL_ACCENT : COL_LINE_2);
+        g.fill(x, cy, x + chipW, cy + 18, onlyModified ? COL_ACCENT : (hover ? 0x28FFFFFF : 0x12FFFFFF));
+        drawOutline(g, x, cy, chipW, 18, onlyModified ? COL_ACCENT_BORDER : COL_LINE_2);
         g.text(font, chipLabel, x + 7, cy + 5, onlyModified ? COL_ACCENT_INK : COL_DIM, false);
         addContentClick(x, cy, chipW, 18, () -> {
             onlyModified = !onlyModified;
@@ -501,10 +650,16 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private int drawSettingRow(GuiGraphicsExtractor g, int x, int y, int w, SettingItem item, int mouseX, int mouseY) {
+        boolean simple = isSimpleMode();
+        String itemLabel = item.displayLabel(simple);
+        String itemHint = item.displayHint(simple);
+        String itemWarn = item.displayWarning(simple);
+        String itemDepends = item.displayDependsHint(simple);
+
         boolean mod = item.isModified(workingData);
         boolean active = item.isActive(workingData);
-        boolean hasHint = item.hint != null && !item.hint.isEmpty();
-        boolean hasWarn = item.warning != null && !item.warning.isEmpty();
+        boolean hasHint = itemHint != null && !itemHint.isEmpty();
+        boolean hasWarn = itemWarn != null && !itemWarn.isEmpty();
         int rowH = 30 + (hasHint ? 11 : 0) + (hasWarn ? 22 : 0);
 
         boolean visible = y + rowH >= contentY && y < contentY + contentH;
@@ -514,7 +669,7 @@ public final class MmdSettingsScreen extends Screen {
 
         boolean hover = inRect(mouseX, mouseY, x, y, w, rowH) && mouseY >= contentY && mouseY < contentY + contentH;
         if (hover) {
-            g.fill(x, y, x + w, y + rowH, 0x07FFFFFF);
+            g.fill(x, y, x + w, y + rowH, 0x10FFFFFF);
         }
         if (mod) {
             g.fill(x, y + 4, x + 2, y + rowH - 4, COL_ACCENT);
@@ -524,67 +679,72 @@ public final class MmdSettingsScreen extends Screen {
         int lx = x + 9;
         int ly = y + 7;
         int labelCol = active ? COL_TEXT : COL_FAINT;
-        g.text(font, item.label, lx, ly, labelCol, false);
-        int bx = lx + font.width(item.label) + 6;
+        g.text(font, itemLabel, lx, ly, labelCol, false);
+        int bx = lx + font.width(itemLabel) + 6;
         if (item.experimental) {
-            String tag = "实验";
+            String tag = ui("badge_experimental", "实验");
             int tw = font.width(tag) + 6;
             g.fill(bx, ly - 1, bx + tw, ly + 9, COL_EXP_BG);
             g.text(font, tag, bx + 3, ly, COL_EXP, false);
             bx += tw + 4;
         }
-        String defBadge = "默认 " + item.formatValue(item.defaultValue);
+        String defBadge = SettingsI18n.format("mmdskin.settings.ui.default_prefix", "默认 %s", item.formatValue(item.defaultValue, simple));
         if (bx + font.width(defBadge) + 8 < x + w - 190) {
             g.text(font, defBadge, bx, ly, mod ? COL_ACCENT : COL_FAINT, false);
             bx += font.width(defBadge) + 6;
         }
-        if (!active && item.dependsHint != null && bx + 32 < x + w - 180) {
-            g.text(font, "[" + item.dependsHint + "]", bx, ly, COL_FAINT, false);
+        if (!active && itemDepends != null && !itemDepends.isEmpty() && bx + 32 < x + w - 180) {
+            g.text(font, "[" + itemDepends + "]", bx, ly, COL_FAINT, false);
         }
 
         int curTextY = ly + 11;
         if (hasHint) {
             int hintMaxW = Math.max(80, w - 210);
-            g.text(font, trimToWidth(item.hint, hintMaxW), lx, curTextY, COL_FAINT, false);
-            maybeRecordTooltip(item.hint, hintMaxW, lx, curTextY, 10, mouseX, mouseY, true);
+            g.text(font, trimToWidth(itemHint, hintMaxW), lx, curTextY, COL_FAINT, false);
+            maybeRecordTooltip(itemHint, hintMaxW, lx, curTextY, 10, mouseX, mouseY, true);
             curTextY += 11;
         }
         if (hasWarn) {
             boolean hot = item.type == ItemType.BOOL && Boolean.TRUE.equals(item.get(workingData));
             int ww = Math.max(120, w - 190);
-            String warnText = "注意: " + item.warning;
+            String warnText = SettingsI18n.format("mmdskin.settings.ui.warn_prefix", "注意: %s", itemWarn);
             g.fill(lx, curTextY, lx + ww, curTextY + 18, hot ? COL_WARN_BG_HOT : COL_WARN_BG);
             drawOutline(g, lx, curTextY, ww, 18, hot ? COL_WARN : COL_WARN_BORDER);
-            g.text(font, trimToWidth(warnText, ww - 10), lx + 5, curTextY + 5, hot ? COL_WARN : 0xFFC9B48A, false);
+            g.text(font, trimToWidth(warnText, ww - 10), lx + 5, curTextY + 5, hot ? COL_WARN : 0xFFD8C49E, false);
             maybeRecordTooltip(warnText, ww - 10, lx, curTextY, 18, mouseX, mouseY, true);
         }
 
         // 右侧控件区
-        int resetW = 34;
+        String resetLabel = ui("reset", "重置");
+        int resetW = Math.max(34, font.width(resetLabel) + 12);
         int rx = x + w - 4 - resetW;
         int cy = y + 6;
         boolean resetHover = mod && inRect(mouseX, mouseY, rx, cy, resetW, 18) && mouseY >= contentY && mouseY < contentY + contentH;
-        g.fill(rx, cy, rx + resetW, cy + 18, mod ? (resetHover ? 0x33B6F24A : COL_ACCENT_DIM) : 0x06FFFFFF);
+        g.fill(rx, cy, rx + resetW, cy + 18, mod ? (resetHover ? COL_ACCENT_DIM_HOVER : COL_ACCENT_DIM) : 0x0CFFFFFF);
         drawOutline(g, rx, cy, resetW, 18, mod ? COL_ACCENT_BORDER : COL_LINE);
-        g.text(font, "重置", rx + (resetW - font.width("重置")) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
+        g.text(font, resetLabel, rx + (resetW - font.width(resetLabel)) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
         if (mod) {
             addContentClick(rx, cy, resetW, 18, () -> {
                 cancelNumberEdit();
                 item.set(workingData, item.defaultValue);
-                showToast("「" + item.label + "」已恢复默认值");
+                showToast(SettingsI18n.format("mmdskin.settings.ui.toast_item_reset", "「%s」已恢复默认值", itemLabel));
             });
         }
 
         int ctlRight = rx - 8;
         if (item.type == ItemType.BOOL) {
             boolean val = Boolean.TRUE.equals(item.get(workingData));
-            int bw = 30;
+            String yesLabel = ui("yes", "是");
+            String noLabel = ui("no", "否");
+            int bw = Math.max(30, Math.max(font.width(yesLabel), font.width(noLabel)) + 12);
             int sx = ctlRight - bw * 2;
             drawOutline(g, sx, cy, bw * 2, 18, active ? COL_LINE_2 : COL_LINE);
-            g.fill(sx, cy, sx + bw, cy + 18, val ? (active ? COL_ACCENT : 0x33B6F24A) : 0x06FFFFFF);
-            g.fill(sx + bw, cy, sx + bw * 2, cy + 18, !val ? (active ? COL_SEG_OFF : 0x18FFFFFF) : 0x06FFFFFF);
-            g.text(font, "是", sx + (bw - font.width("是")) / 2, cy + 5, val ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
-            g.text(font, "否", sx + bw + (bw - font.width("否")) / 2, cy + 5, !val ? (active ? COL_TEXT : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
+            g.fill(sx, cy, sx + bw, cy + 18, val ? (active ? COL_ACCENT : COL_ACCENT_DIM) : 0x0CFFFFFF);
+            g.fill(sx + bw, cy, sx + bw * 2, cy + 18, !val ? (active ? COL_SEG_OFF : 0x16FFFFFF) : 0x0CFFFFFF);
+            g.text(font, yesLabel, sx + (bw - font.width(yesLabel)) / 2, cy + 5,
+                    val ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
+            g.text(font, noLabel, sx + bw + (bw - font.width(noLabel)) / 2, cy + 5,
+                    !val ? (active ? COL_TEXT : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
             if (active) {
                 addContentClick(sx, cy, bw, 18, () -> item.set(workingData, Boolean.TRUE));
                 addContentClick(sx + bw, cy, bw, 18, () -> item.set(workingData, Boolean.FALSE));
@@ -595,11 +755,14 @@ public final class MmdSettingsScreen extends Screen {
             boolean matchedAny = false;
             int totalSeg = 0;
             int[] widths = new int[opts.size()];
+            String[] labels = new String[opts.size()];
             for (int i = 0; i < opts.size(); i++) {
-                if (opts.get(i).value().equals(cur)) {
+                EnumOption opt = opts.get(i);
+                if (opt.value().equals(cur)) {
                     matchedAny = true;
                 }
-                widths[i] = Math.max(28, font.width(opts.get(i).label()) + 10);
+                labels[i] = opt.displayLabel(item.key, simple);
+                widths[i] = Math.max(28, font.width(labels[i]) + 10);
                 totalSeg += widths[i];
             }
             int sx = ctlRight - totalSeg;
@@ -608,8 +771,8 @@ public final class MmdSettingsScreen extends Screen {
             for (int i = 0; i < opts.size(); i++) {
                 EnumOption opt = opts.get(i);
                 boolean on = opt.value().equals(cur);
-                g.fill(ox, cy, ox + widths[i], cy + 18, on ? (active ? COL_ACCENT : 0x33B6F24A) : 0x06FFFFFF);
-                g.text(font, opt.label(), ox + (widths[i] - font.width(opt.label())) / 2, cy + 5,
+                g.fill(ox, cy, ox + widths[i], cy + 18, on ? (active ? COL_ACCENT : COL_ACCENT_DIM) : 0x0CFFFFFF);
+                g.text(font, labels[i], ox + (widths[i] - font.width(labels[i])) / 2, cy + 5,
                         on ? (active ? COL_ACCENT_INK : COL_FAINT) : (active ? COL_DIM : COL_FAINT), false);
                 if (active) {
                     String nextVal = opt.value();
@@ -618,12 +781,18 @@ public final class MmdSettingsScreen extends Screen {
                             cancelNumberEdit();
                         }
                         item.set(workingData, nextVal);
+                        if ("simpleTextMode".equals(item.key)) {
+                            refreshSearchBoxHint();
+                            showToast(workingData.simpleTextMode
+                                    ? ui("toast_text_simple", "已切换到简易文案")
+                                    : ui("toast_text_rigorous", "已切换到严谨文案"));
+                        }
                     });
                 }
                 ox += widths[i];
             }
             if (!matchedAny) {
-                String badge = "自定义";
+                String badge = ui("badge_custom", "自定义");
                 int btw = font.width(badge) + 8;
                 int btx = sx - btw - 6;
                 if (btx > bx + 4) {
@@ -633,7 +802,6 @@ public final class MmdSettingsScreen extends Screen {
                 }
             }
         } else {
-            // 数值：滑块 + [ - | value(可点击键盘输入) | + ]
             double val = ((Number) item.get(workingData)).doubleValue();
             boolean editing = (editingItem == item);
             String valStr = editing
@@ -643,8 +811,8 @@ public final class MmdSettingsScreen extends Screen {
             int stepBtnW = 14;
             int fieldW = stepBtnW * 2 + valW;
             int fx = ctlRight - fieldW;
-            g.fill(fx, cy, fx + fieldW, cy + 18, editing ? 0x18B6F24A : 0x08FFFFFF);
-            drawOutline(g, fx, cy, fieldW, 18, editing ? COL_ACCENT : (active ? COL_LINE_2 : COL_LINE));
+            g.fill(fx, cy, fx + fieldW, cy + 18, editing ? COL_ACCENT_DIM : 0x10FFFFFF);
+            drawOutline(g, fx, cy, fieldW, 18, editing ? COL_ACCENT_BORDER : (active ? COL_LINE_2 : COL_LINE));
             g.text(font, "-", fx + 4, cy + 5, active ? COL_DIM : COL_FAINT, false);
             g.text(font, valStr, fx + stepBtnW + (valW - font.width(valStr)) / 2, cy + 5,
                     editing ? COL_ACCENT : (active ? COL_TEXT : COL_FAINT), false);
@@ -677,7 +845,7 @@ public final class MmdSettingsScreen extends Screen {
                 int thumbX = tx + fillW - 3;
                 g.fill(thumbX, cy + 3, thumbX + 6, cy + 15, active ? COL_TEXT : COL_DIM);
                 if (active) {
-                    addContentSlider(tx - 4, cy, trackW + 8, 18, item);
+                    addContentSlider(tx - 4, cy, trackW + 8, 18, tx, trackW, item);
                 }
             }
         }
@@ -688,9 +856,11 @@ public final class MmdSettingsScreen extends Screen {
     private int drawMobReplacementList(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
         List<MobTarget> targets = mobTargetsSupplier.get();
         if (targets.isEmpty()) {
-            g.text(font, "暂无可替换生物列表（请在游戏环境打开）", x + 10, y + 16, COL_FAINT, false);
+            g.text(font, ui("mob_empty", "暂无可替换生物列表（请在游戏环境打开）"), x + 10, y + 16, COL_FAINT, false);
             return y + 40;
         }
+        String chooseLabel = ui("choose", "选择");
+        String resetLabel = ui("reset", "重置");
         for (MobTarget target : targets) {
             int rowH = 26;
             if (y + rowH >= contentY && y < contentY + contentH) {
@@ -702,23 +872,24 @@ public final class MmdSettingsScreen extends Screen {
                 g.fill(x, y + rowH - 1, x + w, y + rowH, COL_LINE);
                 g.text(font, target.displayName().getString(), x + 9, y + 9, COL_TEXT, false);
 
-                int resetW = 34;
-                int chooseW = 46;
+                int resetW = Math.max(34, font.width(resetLabel) + 12);
+                int chooseW = Math.max(46, font.width(chooseLabel) + 16);
                 int rx = x + w - 4 - resetW;
                 int cx = rx - 6 - chooseW;
                 int cy = y + 4;
-                g.text(font, trimToWidth(current, Math.max(40, cx - (x + 110))), cx - Math.min(cx - (x + 110), font.width(current) + 8), y + 9, mod ? COL_ACCENT : COL_FAINT, false);
+                g.text(font, trimToWidth(current, Math.max(40, cx - (x + 110))),
+                        cx - Math.min(cx - (x + 110), font.width(current) + 8), y + 9, mod ? COL_ACCENT : COL_FAINT, false);
                 g.fill(cx, cy, cx + chooseW, cy + 18, COL_RAISE);
                 drawOutline(g, cx, cy, chooseW, 18, COL_LINE_2);
-                g.text(font, "选择", cx + (chooseW - font.width("选择")) / 2, cy + 5, COL_TEXT, false);
-                g.fill(rx, cy, rx + resetW, cy + 18, mod ? COL_ACCENT_DIM : 0x06FFFFFF);
+                g.text(font, chooseLabel, cx + (chooseW - font.width(chooseLabel)) / 2, cy + 5, COL_TEXT, false);
+                g.fill(rx, cy, rx + resetW, cy + 18, mod ? COL_ACCENT_DIM : 0x0CFFFFFF);
                 drawOutline(g, rx, cy, resetW, 18, mod ? COL_ACCENT_BORDER : COL_LINE);
-                g.text(font, "重置", rx + (resetW - font.width("重置")) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
+                g.text(font, resetLabel, rx + (resetW - font.width(resetLabel)) / 2, cy + 5, mod ? COL_ACCENT : COL_FAINT, false);
                 addContentClick(cx, cy, chooseW, 18, () -> openMobPicker(target, current));
                 if (mod) {
                     addContentClick(rx, cy, resetW, 18, () -> {
                         workingData.mobModelReplacements.remove(target.entityTypeId());
-                        showToast("已重置「" + target.displayName().getString() + "」");
+                        showToast(SettingsI18n.format("mmdskin.settings.ui.toast_mob_reset", "已重置「%s」", target.displayName().getString()));
                     });
                 }
             }
@@ -744,13 +915,15 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     private void drawPreviewPanel(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        g.fill(x, y, x + w, y + h, 0xFF10151C);
+        g.fill(x, y, x + w, y + h, COL_CARD_BG);
         drawOutline(g, x, y, w, h, COL_LINE_2);
         g.fill(x, y, x + w, y + 1, COL_ACCENT);
 
-        g.fill(x + 8, y + 7, x + 36, y + 18, COL_ACCENT);
-        g.text(font, "视角", x + 11, y + 9, COL_ACCENT_INK, false);
-        g.text(font, "侧视预览", x + 40, y + 9, COL_TEXT, false);
+        String badge = ui("preview_badge", "视角");
+        int badgeW = font.width(badge) + 8;
+        g.fill(x + 8, y + 7, x + 8 + badgeW, y + 18, COL_ACCENT);
+        g.text(font, badge, x + 12, y + 9, COL_ACCENT_INK, false);
+        g.text(font, ui("preview_title", "侧视预览"), x + 12 + badgeW, y + 9, COL_TEXT, false);
         g.text(font, "LIVE", x + w - 8 - font.width("LIVE"), y + 9, COL_ACCENT, false);
 
         int cx = x + 8;
@@ -766,17 +939,15 @@ public final class MmdSettingsScreen extends Screen {
         float cutOff = workingData.firstPersonNeckCutOffset;
 
         if (ch >= 36 && cw >= 40) {
-            g.fill(cx, cy, cx + cw, cy + ch, 0xFF0A0F14);
+            g.fill(cx, cy, cx + cw, cy + ch, COL_PREVIEW_BG);
             drawOutline(g, cx, cy, cw, ch, COL_LINE);
 
-            // 网格
             for (int gx = cx + 18; gx < cx + cw; gx += 18) {
-                g.fill(gx, cy + 1, gx + 1, cy + ch - 1, 0x0CFFFFFF);
+                g.fill(gx, cy + 1, gx + 1, cy + ch - 1, 0x0EFFFFFF);
             }
             for (int gy = cy + 18; gy < cy + ch; gy += 18) {
-                g.fill(cx + 1, gy, cx + cw - 1, gy + 1, 0x0CFFFFFF);
+                g.fill(cx + 1, gy, cx + cw - 1, gy + 1, 0x0EFFFFFF);
             }
-            // 坐标轴
             g.fill(cx + 12, cy + ch - 14, cx + cw - 10, cy + ch - 13, 0x26FFFFFF);
             g.fill(cx + 14, cy + 10, cx + 15, cy + ch - 12, 0x20FFFFFF);
 
@@ -788,22 +959,18 @@ public final class MmdSettingsScreen extends Screen {
             int cutMaxY = Math.max(cutMinY, bodyBot - 2);
             int cutLineY = Math.clamp(bodyTop + 2 - (int) (cutOff * 16.0f), cutMinY, cutMaxY);
 
-            // 头部框
-            drawOutline(g, headCx - 13, headCy - 13, 26, 26, headFollow ? COL_WARN : 0x44FFFFFF);
-            // 身体示意
+            drawOutline(g, headCx - 13, headCy - 13, 26, 26, headFollow ? COL_WARN : 0x48FFFFFF);
             int visibleTop = fpModel ? (cutOn ? cutLineY : bodyTop) : bodyBot;
             if (visibleTop < bodyBot) {
-                g.fill(headCx - 12, visibleTop, headCx + 12, bodyBot, 0x5582AFA5);
-                drawOutline(g, headCx - 12, visibleTop, 24, bodyBot - visibleTop, 0x88D2EBE1);
+                g.fill(headCx - 12, visibleTop, headCx + 12, bodyBot, COL_PREVIEW_BODY_FILL);
+                drawOutline(g, headCx - 12, visibleTop, 24, bodyBot - visibleTop, COL_PREVIEW_BODY_EDGE);
             }
-            // 颈部切割线
             if (cutOn) {
                 for (int lx = cx + 18; lx < cx + cw - 18; lx += 8) {
                     g.fill(lx, cutLineY, Math.min(lx + 5, cx + cw - 18), cutLineY + 1, COL_ACCENT);
                 }
-                g.text(font, "切割", cx + 18, Math.max(cy + 3, cutLineY - 10), COL_ACCENT, false);
+                g.text(font, ui("preview_cut", "切割"), cx + 18, Math.max(cy + 3, cutLineY - 10), COL_ACCENT, false);
             }
-            // 相机点与视锥体扇形线
             int camMinX = cx + 6;
             int camMaxX = Math.max(camMinX, cx + cw - 10);
             int camMinY = cy + 6;
@@ -816,42 +983,41 @@ public final class MmdSettingsScreen extends Screen {
                     break;
                 }
                 int spread = step;
-                g.fill(px, Math.max(cy + 2, camY - spread), px + 2, Math.max(cy + 2, camY - spread) + 1, 0x66B6F24A);
-                g.fill(px, Math.min(cy + ch - 2, camY + spread), px + 2, Math.min(cy + ch - 2, camY + spread) + 1, 0x66B6F24A);
+                g.fill(px, Math.max(cy + 2, camY - spread), px + 2, Math.max(cy + 2, camY - spread) + 1, COL_PREVIEW_RAY);
+                g.fill(px, Math.min(cy + ch - 2, camY + spread), px + 2, Math.min(cy + ch - 2, camY + spread) + 1, COL_PREVIEW_RAY);
             }
             g.fill(camX - 3, camY - 3, camX + 3, camY + 3, COL_ACCENT);
         }
 
-        // 指标卡片
         int my = ch >= 36 ? (cy + ch + 8) : cy;
         int halfW = (cw - 6) / 2;
         if (my + 28 <= y + h - 4 && halfW > 12) {
-            drawMetricCell(g, cx, my, halfW, "前后 Z", formatSigned(zOff), Math.abs(zOff) > 1e-4f);
-            drawMetricCell(g, cx + halfW + 6, my, halfW, "上下 Y", formatSigned(yOff), Math.abs(yOff) > 1e-4f);
+            drawMetricCell(g, cx, my, halfW, ui("preview_z", "前后 Z"), formatSigned(zOff), Math.abs(zOff) > 1e-4f);
+            drawMetricCell(g, cx + halfW + 6, my, halfW, ui("preview_y", "上下 Y"), formatSigned(yOff), Math.abs(yOff) > 1e-4f);
         }
 
         int sy = my + 34;
         if (sy + 10 <= y + h - 4) {
-            g.text(font, "第一人称模型", cx, sy, COL_DIM, false);
-            String fpState = fpModel ? "显示" : "隐藏";
+            g.text(font, ui("preview_fp", "第一人称模型"), cx, sy, COL_DIM, false);
+            String fpState = fpModel ? ui("preview_show", "显示") : ui("preview_hide", "隐藏");
             g.text(font, fpState, cx + cw - font.width(fpState), sy, fpModel ? COL_ACCENT : COL_FAINT, false);
         }
         sy += 13;
         if (sy + 10 <= y + h - 4) {
-            g.text(font, "头部跟随", cx, sy, COL_DIM, false);
-            String hfState = headFollow ? "倾斜风险" : "稳定锁定";
+            g.text(font, ui("preview_head_follow", "头部跟随"), cx, sy, COL_DIM, false);
+            String hfState = headFollow ? ui("preview_tilt_risk", "倾斜风险") : ui("preview_locked", "稳定锁定");
             g.text(font, hfState, cx + cw - font.width(hfState), sy, headFollow ? COL_WARN : COL_FAINT, false);
         }
         sy += 13;
         if (sy + 10 <= y + h - 4) {
-            g.text(font, "颈部切割", cx, sy, COL_DIM, false);
-            String cutState = cutOn ? "手动" : "自动";
+            g.text(font, ui("preview_neck_cut", "颈部切割"), cx, sy, COL_DIM, false);
+            String cutState = cutOn ? ui("preview_manual", "手动") : ui("preview_auto", "自动");
             g.text(font, cutState, cx + cw - font.width(cutState), sy, cutOn ? COL_ACCENT : COL_FAINT, false);
         }
     }
 
     private void drawMetricCell(GuiGraphicsExtractor g, int x, int y, int w, String key, String val, boolean mod) {
-        g.fill(x, y, x + w, y + 28, mod ? COL_ACCENT_DIM : 0x08FFFFFF);
+        g.fill(x, y, x + w, y + 28, mod ? COL_ACCENT_DIM : 0x10FFFFFF);
         drawOutline(g, x, y, w, 28, mod ? COL_ACCENT_BORDER : COL_LINE);
         g.text(font, key, x + 5, y + 4, COL_FAINT, false);
         g.text(font, val, x + 5, y + 15, COL_TEXT, false);
@@ -864,14 +1030,16 @@ public final class MmdSettingsScreen extends Screen {
         int modCount = countModified();
         int sx = shellX + 14;
         int sy = barY + 14;
-        g.text(font, "已修改", sx, sy, COL_FAINT, false);
+        String modPrefix = ui("modified_prefix", "已修改");
+        String modSuffix = ui("modified_suffix", "项");
+        g.text(font, modPrefix, sx, sy, COL_FAINT, false);
         String num = String.valueOf(modCount);
-        g.text(font, num, sx + font.width("已修改") + 5, sy, COL_ACCENT, false);
-        g.text(font, "项", sx + font.width("已修改") + font.width(num) + 10, sy, COL_FAINT, false);
+        g.text(font, num, sx + font.width(modPrefix) + 5, sy, COL_ACCENT, false);
+        g.text(font, modSuffix, sx + font.width(modPrefix) + font.width(num) + 10, sy, COL_FAINT, false);
 
         if (modCount > 0) {
-            String resetAll = resetArmed ? "确认重置全部？" : "全部重置";
-            int rx = sx + font.width("已修改") + font.width(num) + 32;
+            String resetAll = resetArmed ? ui("reset_all_confirm", "确认重置全部？") : ui("reset_all", "全部重置");
+            int rx = sx + font.width(modPrefix) + font.width(num) + font.width(modSuffix) + 22;
             int rw = font.width(resetAll);
             g.text(font, resetAll, rx, sy, resetArmed ? COL_DANGER : COL_DIM, false);
             addClick(rx - 2, sy - 3, rw + 4, 16, () -> {
@@ -887,26 +1055,30 @@ public final class MmdSettingsScreen extends Screen {
                 workingData.mobModelReplacements.clear();
                 workingData.globalQualityPreset = SettingsPresets.detectQualityPreset(workingData).id();
                 workingData.lodPreset = SettingsPresets.detectLodPreset(workingData).id();
-                showToast("已全部恢复默认值");
+                refreshSearchBoxHint();
+                showToast(ui("toast_all_reset", "已全部恢复默认值"));
             });
         } else {
             resetArmed = false;
         }
 
-        int doneW = 78;
-        int cancelW = 54;
+        String doneLabel = ui("save_and_close", "完成并退出");
+        String cancelLabel = ui("cancel", "取消");
+        int doneW = Math.max(78, font.width(doneLabel) + 20);
+        int cancelW = Math.max(54, font.width(cancelLabel) + 18);
         int doneX = shellX + shellW - 14 - doneW;
         int cancelX = doneX - 8 - cancelW;
         int by = barY + 8;
 
         boolean cancelHover = inRect(mouseX, mouseY, cancelX, by, cancelW, 22);
         g.fill(cancelX, by, cancelX + cancelW, by + 22, cancelHover ? COL_RAISE_HOVER : COL_RAISE);
-        g.text(font, "取消", cancelX + (cancelW - font.width("取消")) / 2, by + 7, COL_TEXT, false);
+        drawOutline(g, cancelX, by, cancelW, 22, COL_LINE);
+        g.text(font, cancelLabel, cancelX + (cancelW - font.width(cancelLabel)) / 2, by + 7, COL_TEXT, false);
         addClick(cancelX, by, cancelW, 22, this::onClose);
 
         boolean doneHover = inRect(mouseX, mouseY, doneX, by, doneW, 22);
-        g.fill(doneX, by, doneX + doneW, by + 22, doneHover ? 0xFFC5FF5E : COL_ACCENT);
-        g.text(font, "完成并退出", doneX + (doneW - font.width("完成并退出")) / 2, by + 7, COL_ACCENT_INK, false);
+        g.fill(doneX, by, doneX + doneW, by + 22, doneHover ? COL_ACCENT_HOVER : COL_ACCENT);
+        g.text(font, doneLabel, doneX + (doneW - font.width(doneLabel)) / 2, by + 7, COL_ACCENT_INK, false);
         addClick(doneX, by, doneW, 22, this::saveAndClose);
     }
 
@@ -914,7 +1086,7 @@ public final class MmdSettingsScreen extends Screen {
         int tw = font.width(text) + 22;
         int tx = (width - tw) / 2;
         int ty = shellY + shellH - BAR_H - 28;
-        g.fill(tx, ty, tx + tw, ty + 20, 0xF01B2129);
+        g.fill(tx, ty, tx + tw, ty + 20, COL_TOAST_BG);
         drawOutline(g, tx, ty, tw, 20, COL_LINE_2);
         g.fill(tx + 6, ty + 8, tx + 10, ty + 12, COL_ACCENT);
         g.text(font, text, tx + 14, ty + 6, COL_TEXT, false);
@@ -984,12 +1156,9 @@ public final class MmdSettingsScreen extends Screen {
     private void addClippedClick(int x, int y, int w, int h,
                                  int clipX, int clipY, int clipW, int clipH,
                                  Runnable action) {
-        int ix0 = Math.max(x, clipX);
-        int iy0 = Math.max(y, clipY);
-        int ix1 = Math.min(x + w, clipX + clipW);
-        int iy1 = Math.min(y + h, clipY + clipH);
-        if (ix1 > ix0 && iy1 > iy0) {
-            clickZones.add(new ClickZone(ix0, iy0, ix1 - ix0, iy1 - iy0, action));
+        int[] rect = clipRect(x, y, w, h, clipX, clipY, clipW, clipH);
+        if (rect != null) {
+            clickZones.add(new ClickZone(rect[0], rect[1], rect[2], rect[3], action));
         }
     }
 
@@ -997,13 +1166,10 @@ public final class MmdSettingsScreen extends Screen {
         addClippedClick(x, y, w, h, contentX, contentY, contentW, contentH, action);
     }
 
-    private void addContentSlider(int x, int y, int w, int h, SettingItem item) {
-        int ix0 = Math.max(x, contentX);
-        int iy0 = Math.max(y, contentY);
-        int ix1 = Math.min(x + w, contentX + contentW);
-        int iy1 = Math.min(y + h, contentY + contentH);
-        if (ix1 > ix0 && iy1 > iy0) {
-            sliderZones.add(new SliderZone(x, iy0, w, iy1 - iy0, item));
+    private void addContentSlider(int hitX, int hitY, int hitW, int hitH, int trackX, int trackW, SettingItem item) {
+        int[] rect = clipRect(hitX, hitY, hitW, hitH, contentX, contentY, contentW, contentH);
+        if (rect != null) {
+            sliderZones.add(new SliderZone(rect[0], rect[1], rect[2], rect[3], trackX, trackW, item));
         }
     }
 
@@ -1044,7 +1210,7 @@ public final class MmdSettingsScreen extends Screen {
         if (ty + boxH > height - 6) {
             ty = Math.max(6, mouseY - boxH - 8);
         }
-        g.fill(tx, ty, tx + boxW, ty + boxH, 0xF510151C);
+        g.fill(tx, ty, tx + boxW, ty + boxH, COL_TOOLTIP_BG);
         drawOutline(g, tx, ty, boxW, boxH, COL_ACCENT_BORDER);
         for (int i = 0; i < lines.size(); i++) {
             g.text(font, lines.get(i), tx + 6, ty + 4 + i * lineH, COL_TEXT, false);
@@ -1056,28 +1222,29 @@ public final class MmdSettingsScreen extends Screen {
             return;
         }
         SettingItem item = editingItem;
-        String raw = editingBuffer.trim();
+        String raw = editingBuffer;
         editingItem = null;
         editingBuffer = "";
-        if (raw.isEmpty() || "-".equals(raw) || ".".equals(raw) || "-.".equals(raw)) {
-            return;
-        }
-        try {
-            double parsed = Double.parseDouble(raw);
-            if (!Double.isFinite(parsed)) {
+        NumberParseResult result = parseNumberInput(raw, item.min, item.max);
+        switch (result.status()) {
+            case IGNORED -> {
+            }
+            case INVALID_NUMBER -> {
                 if (showFeedback) {
-                    showToast("数值无效，已取消");
+                    showToast(ui("toast_num_invalid", "数值无效，已取消"));
                 }
-                return;
             }
-            double clamped = Math.clamp(parsed, item.min, item.max);
-            item.set(workingData, clamped);
-            if (showFeedback && Math.abs(clamped - parsed) > 1e-6) {
-                showToast("已钳制到范围 [" + item.formatNumberInput(item.min) + ", " + item.formatNumberInput(item.max) + "]");
+            case INVALID_FORMAT -> {
+                if (showFeedback) {
+                    showToast(ui("toast_num_format", "数值格式无效，已取消"));
+                }
             }
-        } catch (NumberFormatException ignored) {
-            if (showFeedback) {
-                showToast("数值格式无效，已取消");
+            case OK -> {
+                item.set(workingData, result.value());
+                if (showFeedback && result.clamped()) {
+                    showToast(SettingsI18n.format("mmdskin.settings.ui.toast_num_clamped",
+                            "已钳制到范围 [%s, %s]", item.formatNumberInput(item.min), item.formatNumberInput(item.max)));
+                }
             }
         }
     }
@@ -1104,11 +1271,11 @@ public final class MmdSettingsScreen extends Screen {
         return font.plainSubstrByWidth(text, target) + ell;
     }
 
-    private static String formatSigned(float v) {
+    static String formatSigned(float v) {
         return (v >= 0.0f ? "+" : "−") + String.format(Locale.ROOT, "%.3f", Math.abs(v));
     }
 
-    private static boolean inRect(double mx, double my, int x, int y, int w, int h) {
+    static boolean inRect(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
@@ -1117,17 +1284,6 @@ public final class MmdSettingsScreen extends Screen {
         g.fill(x, y + h - 1, x + w, y + h, color);
         g.fill(x, y, x + 1, y + h, color);
         g.fill(x + w - 1, y, x + w, y + h, color);
-    }
-
-    private static void drawCornerBrackets(GuiGraphicsExtractor g, int x, int y, int w, int h, int len, int color) {
-        g.fill(x - 1, y - 1, x - 1 + len, y, color);
-        g.fill(x - 1, y - 1, x, y - 1 + len, color);
-        g.fill(x + w - len + 1, y - 1, x + w + 1, y, color);
-        g.fill(x + w, y - 1, x + w + 1, y - 1 + len, color);
-        g.fill(x - 1, y + h, x - 1 + len, y + h + 1, color);
-        g.fill(x - 1, y + h - len + 1, x, y + h + 1, color);
-        g.fill(x + w - len + 1, y + h, x + w + 1, y + h + 1, color);
-        g.fill(x + w, y + h - len + 1, x + w + 1, y + h + 1, color);
     }
 
     @Override
@@ -1144,12 +1300,15 @@ public final class MmdSettingsScreen extends Screen {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             double mx = event.x();
             double my = event.y();
-            for (SliderZone sz : sliderZones) {
-                if (sz.contains(mx, my)) {
-                    commitNumberEdit(false);
-                    activeSlider = sz;
-                    sz.apply(mx, workingData);
-                    return true;
+            // P0 #1: 滑块命中必须同时处于内容可视裁剪区内，防止滚出视口的滑块抢点击
+            if (inRect(mx, my, contentX, contentY, contentW, contentH)) {
+                for (SliderZone sz : sliderZones) {
+                    if (sz.contains(mx, my)) {
+                        commitNumberEdit(false);
+                        activeSlider = sz;
+                        sz.apply(mx, workingData);
+                        return true;
+                    }
                 }
             }
             for (int i = clickZones.size() - 1; i >= 0; i--) {

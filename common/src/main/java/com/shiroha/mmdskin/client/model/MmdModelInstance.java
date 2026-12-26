@@ -17,6 +17,7 @@ import org.joml.Matrix4fc;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -43,6 +44,10 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     private volatile float heldItemScale = ModelConfigData.DEFAULT_HELD_ITEM_SCALE;
     private volatile boolean gpuSkinningRequested;
     private volatile boolean gpuSkinningEnabled;
+    private boolean modelConfigApplied;
+    private boolean appliedEyeTrackingEnabled;
+    private float appliedEyeMaxAngle;
+    private Set<Integer> appliedHiddenMaterials = Set.of();
 
     MmdModelInstance(ModelKey key, ModelSource source, long handle,
                      NativeModelLoadPort modelRuntime, NativeAnimationPort animations,
@@ -127,7 +132,53 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         properties.setProperty("size", Float.toString(normalized.modelScale));
         renderScale = BASE_RENDER_SCALE * normalized.modelScale;
         heldItemScale = normalized.heldItemScale;
+
+        long currentHandle = handle;
+        if (!closed.get() && currentHandle != 0L) {
+            if (!modelConfigApplied || appliedEyeTrackingEnabled != normalized.eyeTrackingEnabled) {
+                modelAccess.setEyeTrackingEnabled(currentHandle, normalized.eyeTrackingEnabled);
+                appliedEyeTrackingEnabled = normalized.eyeTrackingEnabled;
+            }
+            if (!modelConfigApplied || Float.compare(appliedEyeMaxAngle, normalized.eyeMaxAngle) != 0) {
+                modelAccess.setEyeMaxAngle(currentHandle, normalized.eyeMaxAngle);
+                appliedEyeMaxAngle = normalized.eyeMaxAngle;
+            }
+            Set<Integer> targetHidden = normalized.hiddenMaterials == null || normalized.hiddenMaterials.isEmpty()
+                    ? Set.of()
+                    : Set.copyOf(normalized.hiddenMaterials);
+            if (!modelConfigApplied) {
+                if (applyHiddenMaterials(currentHandle, Set.of(), targetHidden)) {
+                    appliedHiddenMaterials = targetHidden;
+                }
+            } else if (!appliedHiddenMaterials.equals(targetHidden)) {
+                if (applyHiddenMaterials(currentHandle, appliedHiddenMaterials, targetHidden)) {
+                    appliedHiddenMaterials = targetHidden;
+                }
+            }
+            modelConfigApplied = true;
+        }
         propertiesLoaded = true;
+    }
+
+    private boolean applyHiddenMaterials(long currentHandle, Set<Integer> previousHidden, Set<Integer> targetHidden) {
+        if (previousHidden.isEmpty() && targetHidden.isEmpty()) {
+            return true;
+        }
+        int materialCount = modelAccess.getMaterialCount(currentHandle);
+        if (materialCount <= 0) {
+            return false;
+        }
+        for (Integer index : previousHidden) {
+            if (index != null && index >= 0 && index < materialCount && !targetHidden.contains(index)) {
+                modelAccess.setMaterialVisible(currentHandle, index, true);
+            }
+        }
+        for (Integer index : targetHidden) {
+            if (index != null && index >= 0 && index < materialCount && !previousHidden.contains(index)) {
+                modelAccess.setMaterialVisible(currentHandle, index, false);
+            }
+        }
+        return true;
     }
 
     public Matrix4fc updateHandTransform(NativeModelMatrixPort.Hand hand) {

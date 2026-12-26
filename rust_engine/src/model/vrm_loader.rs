@@ -1,7 +1,9 @@
 //! VRM 模型加载入口
 
 use glam::{Vec2, Vec3};
+use rayon::prelude::*;
 use std::collections::HashMap;
+use std::io::BufWriter;
 use std::path::Path;
 
 use super::runtime::MmdModel;
@@ -149,55 +151,78 @@ fn remap_extensions_to_runtime_bones(
 static VRM_TEX_BATCH_COUNTER: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(1);
 
-/// 从 gltf::import 已解码的图片数据写入 PNG 临时文件，返回绝对路径与待清理路径列表
+/// 将单张已解码图片以快速 PNG 压缩写入临时文件（保持像素无损且契约不变）
+fn write_temp_png(
+    full_path: &Path,
+    img_data: &gltf::image::Data,
+) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+
+    let color_type = match img_data.format {
+        gltf::image::Format::R8G8B8 => image::ColorType::Rgb8,
+        gltf::image::Format::R8G8B8A8 => image::ColorType::Rgba8,
+        gltf::image::Format::R8 => image::ColorType::L8,
+        gltf::image::Format::R8G8 => image::ColorType::La8,
+        _ => {
+            return Err(format!("不支持的图片格式: {:?}", img_data.format).into());
+        }
+    };
+    let file = std::fs::File::create(full_path)?;
+    let writer = BufWriter::with_capacity(64 * 1024, file);
+    let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
+    encoder.write_image(
+        &img_data.pixels,
+        img_data.width,
+        img_data.height,
+        color_type.into(),
+    )?;
+    Ok(())
+}
+
+/// 从 gltf::import 已解码的图片数据写入 PNG 临时文件，返回绝对路径与待清理路径列表。
+/// 多张纹理时通过 rayon 并行导出，同时严格保持 `paths` 与 `images` 下标一一对应，
+/// 避免破坏 Java 侧按路径读取贴图文件的外部契约。
 fn extract_textures(
     model_dir: &Path,
     images: &[gltf::image::Data],
 ) -> (Vec<String>, Vec<std::path::PathBuf>) {
-    let mut paths = Vec::new();
-    let mut temp_files = Vec::new();
     let batch_id = VRM_TEX_BATCH_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pid = std::process::id();
 
-    for (i, img_data) in images.iter().enumerate() {
+    let encode_one = |(i, img_data): (usize, &gltf::image::Data)| -> (String, Option<std::path::PathBuf>) {
         let filename = format!(".vrm_tex_{}_{}_{}.png", pid, batch_id, i);
         let full_path = model_dir.join(&filename);
-
-        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let (color_type, pixels) = match img_data.format {
-                gltf::image::Format::R8G8B8 => (image::ColorType::Rgb8, &img_data.pixels[..]),
-                gltf::image::Format::R8G8B8A8 => (image::ColorType::Rgba8, &img_data.pixels[..]),
-                gltf::image::Format::R8 => (image::ColorType::L8, &img_data.pixels[..]),
-                gltf::image::Format::R8G8 => (image::ColorType::La8, &img_data.pixels[..]),
-                _ => {
-                    return Err(format!("不支持的图片格式: {:?}", img_data.format).into());
-                }
-            };
-            image::save_buffer(
-                &full_path,
-                pixels,
-                img_data.width,
-                img_data.height,
-                color_type,
-            )?;
-            Ok(())
-        })();
-
-        match result {
-            Ok(_) => {
+        match write_temp_png(&full_path, img_data) {
+            Ok(()) => {
                 log::debug!(
                     "纹理提取: {} ({}x{})",
                     filename,
                     img_data.width,
                     img_data.height
                 );
-                paths.push(full_path.to_string_lossy().replace('\\', "/"));
-                temp_files.push(full_path);
+                let normalized = full_path.to_string_lossy().replace('\\', "/");
+                (normalized, Some(full_path))
             }
             Err(e) => {
                 log::warn!("纹理写入失败 {}: {}", filename, e);
-                paths.push(String::new());
+                (String::new(), None)
             }
+        }
+    };
+
+    let results: Vec<(String, Option<std::path::PathBuf>)> = if images.len() > 1 {
+        images.par_iter().enumerate().map(encode_one).collect()
+    } else {
+        images.iter().enumerate().map(encode_one).collect()
+    };
+
+    let mut paths = Vec::with_capacity(results.len());
+    let mut temp_files = Vec::with_capacity(results.len());
+    for (path, temp_file) in results {
+        paths.push(path);
+        if let Some(file) = temp_file {
+            temp_files.push(file);
         }
     }
 
@@ -300,4 +325,111 @@ pub fn load_vrm_with_extensions<P: AsRef<Path>>(path: P) -> Result<LoadedVrmMode
         model,
         extensions: vrm_ext,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mmd_vrm_tex_test_{}_{}_{}", tag, std::process::id(), nanos));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn extract_textures_parallel_should_preserve_indices_pixels_and_error_isolation() {
+        let dir = unique_temp_dir("parallel");
+        let rgba_pixels = vec![
+            255, 0, 0, 255,
+            0, 255, 0, 128,
+            0, 0, 255, 255,
+            255, 255, 0, 0,
+        ];
+        let rgb_pixels = vec![
+            10, 20, 30,
+            40, 50, 60,
+            70, 80, 90,
+            100, 110, 120,
+        ];
+        let l8_pixels = vec![0, 64, 128, 255];
+        let la8_pixels = vec![10, 255, 200, 128, 50, 0, 255, 255];
+
+        let images = vec![
+            gltf::image::Data {
+                pixels: rgba_pixels.clone(),
+                format: gltf::image::Format::R8G8B8A8,
+                width: 2,
+                height: 2,
+            },
+            // 不支持格式：必须占空位且不进入 temp_texture_files
+            gltf::image::Data {
+                pixels: vec![0; 8],
+                format: gltf::image::Format::R16,
+                width: 2,
+                height: 2,
+            },
+            gltf::image::Data {
+                pixels: rgb_pixels.clone(),
+                format: gltf::image::Format::R8G8B8,
+                width: 2,
+                height: 2,
+            },
+            gltf::image::Data {
+                pixels: l8_pixels.clone(),
+                format: gltf::image::Format::R8,
+                width: 2,
+                height: 2,
+            },
+            gltf::image::Data {
+                pixels: la8_pixels.clone(),
+                format: gltf::image::Format::R8G8,
+                width: 2,
+                height: 2,
+            },
+        ];
+
+        let (paths, temp_files) = extract_textures(&dir, &images);
+        assert_eq!(paths.len(), 5);
+        assert_eq!(temp_files.len(), 4);
+        assert!(paths[1].is_empty(), "unsupported format must keep empty slot");
+        for &idx in &[0_usize, 2, 3, 4] {
+            assert!(!paths[idx].is_empty());
+            assert!(!paths[idx].contains('\\'), "path should use forward slashes");
+            assert!(Path::new(&paths[idx]).exists());
+        }
+
+        // 解码写出的 PNG，确认无损一致
+        assert_eq!(image::open(&paths[0]).unwrap().to_rgba8().into_raw(), rgba_pixels);
+        assert_eq!(image::open(&paths[2]).unwrap().to_rgb8().into_raw(), rgb_pixels);
+        assert_eq!(image::open(&paths[3]).unwrap().to_luma8().into_raw(), l8_pixels);
+        assert_eq!(image::open(&paths[4]).unwrap().to_luma_alpha8().into_raw(), la8_pixels);
+
+        // 清理临时目录
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_textures_single_image_serial_path_should_roundtrip_losslessly() {
+        let dir = unique_temp_dir("single");
+        let pixels = vec![12, 34, 56, 200];
+        let images = vec![gltf::image::Data {
+            pixels: pixels.clone(),
+            format: gltf::image::Format::R8G8B8A8,
+            width: 1,
+            height: 1,
+        }];
+
+        let (paths, temp_files) = extract_textures(&dir, &images);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(temp_files.len(), 1);
+        assert_eq!(image::open(&paths[0]).unwrap().to_rgba8().into_raw(), pixels);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

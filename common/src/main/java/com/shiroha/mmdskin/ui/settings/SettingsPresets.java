@@ -165,7 +165,7 @@ public final class SettingsPresets {
                 data.irisSamplingLod = 0;
                 data.highPrecisionModelLimitEnabled = false;
                 data.highPrecisionModelLimit = 64;
-                data.frustumCullingEnabled = false;
+                data.frustumCullingEnabled = true;
                 applyLodPreset(data, LodPreset.OFF);
             }
             case CUSTOM -> {

@@ -273,6 +273,168 @@ class ConfigDataTest {
         assertEquals(5, loaded.ragdollPhysicsKeepSeconds);
     }
 
+    @Test
+    void shouldClampHighRiskPerformanceFieldsAndPreserveLegacyDebugField(@TempDir Path tempDir) throws Exception {
+        ConfigData data = new ConfigData();
+        data.modelPoolMaxCount = 9999;
+        data.maxVisibleModelsPerFrame = 9999;
+        data.maxPhysicsModelsPerFrame = 9999;
+        data.modelLoadMaxDistance = 9999.0f;
+        data.animationLodMediumDistance = 9999.0f;
+        data.animationLodFarDistance = 9999.0f;
+        data.animationLodMediumUpdateInterval = 99;
+        data.animationLodFarUpdateInterval = 99;
+        data.performanceLogIntervalSeconds = 999;
+        data.physicsMaxSubstepCount = 999;
+        data.physicsLodMaxDistance = 999.0f;
+        data.textureCacheBudgetMB = 99999;
+        data.debugRapidDeathCount = 999;
+
+        invokeNormalize(data);
+
+        assertEquals(128, data.modelPoolMaxCount);
+        assertEquals(128, data.maxVisibleModelsPerFrame);
+        assertEquals(64, data.maxPhysicsModelsPerFrame);
+        assertEquals(512.0f, data.modelLoadMaxDistance);
+        assertEquals(256.0f, data.animationLodMediumDistance);
+        assertEquals(512.0f, data.animationLodFarDistance);
+        assertEquals(16, data.animationLodMediumUpdateInterval);
+        assertEquals(32, data.animationLodFarUpdateInterval);
+        assertEquals(60, data.performanceLogIntervalSeconds);
+        assertEquals(15, data.physicsMaxSubstepCount);
+        assertEquals(256.0f, data.physicsLodMaxDistance);
+        assertEquals(2048, data.textureCacheBudgetMB);
+        assertEquals(50, data.debugRapidDeathCount);
+
+        data.textureCacheBudgetMB = 1;
+        data.debugRapidDeathCount = -5;
+        invokeNormalize(data);
+        assertEquals(64, data.textureCacheBudgetMB);
+        assertEquals(0, data.debugRapidDeathCount);
+
+        // 老 JSON 仅带 debugRapidDeathCount 且缺少 simpleTextMode / 布娃娃 5 参数时必须正常反序列化与迁移
+        Files.writeString(tempDir.resolve("config.json"),
+                "{\n  \"schemaVersion\": 3,\n  \"debugRapidDeathCount\": 3\n}",
+                StandardCharsets.UTF_8);
+        ConfigData loaded = ConfigData.load(tempDir);
+        assertEquals(3, loaded.debugRapidDeathCount);
+        assertTrue(loaded.simpleTextMode);
+        assertEquals(0.70f, loaded.ragdollFriction, 1e-5f);
+        assertEquals(0.04f, loaded.ragdollRestitution, 1e-5f);
+        assertEquals(0.22f, loaded.ragdollLinearDamping, 1e-5f);
+        assertEquals(0.55f, loaded.ragdollAngularDamping, 1e-5f);
+        assertEquals(1.00f, loaded.ragdollGravityMultiplier, 1e-5f);
+    }
+
+    @Test
+    void shouldDefaultClampAndExposeRagdollFivePhysicsParamsAndSimpleTextMode() throws Exception {
+        ConfigData data = new ConfigData();
+        assertTrue(data.simpleTextMode);
+        assertEquals(0.70f, data.ragdollFriction, 1e-5f);
+        assertEquals(0.04f, data.ragdollRestitution, 1e-5f);
+        assertEquals(0.22f, data.ragdollLinearDamping, 1e-5f);
+        assertEquals(0.55f, data.ragdollAngularDamping, 1e-5f);
+        assertEquals(1.00f, data.ragdollGravityMultiplier, 1e-5f);
+
+        data.ragdollFriction = Float.NaN;
+        data.ragdollRestitution = 5.0f;
+        data.ragdollLinearDamping = 1.5f;
+        data.ragdollAngularDamping = -1.0f;
+        data.ragdollGravityMultiplier = 9.0f;
+        invokeNormalize(data);
+
+        assertEquals(0.70f, data.ragdollFriction, 1e-5f);
+        assertEquals(1.00f, data.ragdollRestitution, 1e-5f);
+        assertEquals(0.99f, data.ragdollLinearDamping, 1e-5f);
+        assertEquals(0.00f, data.ragdollAngularDamping, 1e-5f);
+        assertEquals(3.00f, data.ragdollGravityMultiplier, 1e-5f);
+
+        data.simpleTextMode = false;
+        data.ragdollFriction = 1.25f;
+        data.ragdollGravityMultiplier = 0.50f;
+        try {
+            ConfigManager.init(new AbstractMmdSkinConfig(data) {});
+            assertFalse(ConfigManager.isSimpleTextMode());
+            assertEquals(1.25f, ConfigManager.getRagdollFriction(), 1e-5f);
+            assertEquals(1.00f, ConfigManager.getRagdollRestitution(), 1e-5f);
+            assertEquals(0.99f, ConfigManager.getRagdollLinearDamping(), 1e-5f);
+            assertEquals(0.00f, ConfigManager.getRagdollAngularDamping(), 1e-5f);
+            assertEquals(0.50f, ConfigManager.getRagdollGravityMultiplier(), 1e-5f);
+        } finally {
+            ConfigManager.init(null);
+        }
+    }
+
+    @Test
+    void shouldHandleNonFiniteFloatsAndUnknownEnumStringsInNormalize() throws Exception {
+        ConfigData data = new ConfigData();
+        data.animationLodMediumDistance = Float.POSITIVE_INFINITY;
+        data.animationLodFarDistance = Float.NEGATIVE_INFINITY;
+        data.physicsLodMaxDistance = Float.NaN;
+        data.physicsSpringBaselineOffset = Float.POSITIVE_INFINITY;
+        data.corpseKeepRadius = Double.NaN;
+        data.ragdollDeathAnimSeconds = Float.NaN;
+        data.toonRimPower = Float.NaN;
+        data.toonRimIntensity = Float.POSITIVE_INFINITY;
+        data.toonShadowR = Float.NaN;
+        data.toonShadowG = Float.NEGATIVE_INFINITY;
+        data.toonShadowB = Float.NaN;
+        data.toonSpecularPower = Float.NaN;
+        data.toonSpecularIntensity = Float.NaN;
+        data.toonOutlineWidth = Float.NaN;
+        data.toonOutlineR = Float.NaN;
+        data.toonOutlineG = Float.NaN;
+        data.toonOutlineB = Float.NaN;
+        data.corpseKeepMode = "   invalid_mode ";
+        data.ragdollWorldInteractionTier = "ultra_high";
+        data.lodPreset = "mystery";
+        data.globalQualityPreset = "unknown_preset";
+
+        invokeNormalize(data);
+
+        assertEquals(24.0f, data.animationLodMediumDistance, 1e-5f);
+        assertEquals(48.0f, data.animationLodFarDistance, 1e-5f);
+        assertEquals(24.0f, data.physicsLodMaxDistance, 1e-5f);
+        assertEquals(0.0f, data.physicsSpringBaselineOffset, 1e-5f);
+        assertEquals(48.0, data.corpseKeepRadius, 1e-5);
+        assertEquals(0.0f, data.ragdollDeathAnimSeconds, 1e-5f);
+        assertEquals(5.6f, data.toonRimPower, 1e-5f);
+        assertEquals(0.02f, data.toonRimIntensity, 1e-5f);
+        assertEquals(0.78f, data.toonShadowR, 1e-5f);
+        assertEquals(0.84f, data.toonShadowG, 1e-5f);
+        assertEquals(0.94f, data.toonShadowB, 1e-5f);
+        assertEquals(96.0f, data.toonSpecularPower, 1e-5f);
+        assertEquals(0.015f, data.toonSpecularIntensity, 1e-5f);
+        assertEquals(0.0022f, data.toonOutlineWidth, 1e-5f);
+        assertEquals(0.06f, data.toonOutlineR, 1e-5f);
+        assertEquals(0.08f, data.toonOutlineG, 1e-5f);
+        assertEquals(0.12f, data.toonOutlineB, 1e-5f);
+        assertEquals("NEARBY", data.corpseKeepMode);
+        assertEquals("MEDIUM", data.ragdollWorldInteractionTier);
+        assertEquals("BALANCED", data.lodPreset);
+        assertEquals("MEDIUM", data.globalQualityPreset);
+    }
+
+    @Test
+    void shouldFallbackToDefaultsWhenJsonIsCorruptedOrMissingFields(@TempDir Path tempDir) throws IOException {
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile, "{ this is not valid json", StandardCharsets.UTF_8);
+
+        ConfigData fromCorrupted = ConfigData.load(tempDir);
+        assertNotNull(fromCorrupted);
+        assertEquals(ConfigData.CURRENT_SCHEMA_VERSION, fromCorrupted.schemaVersion);
+        assertTrue(fromCorrupted.lightingEnabled);
+        assertNotNull(fromCorrupted.mobModelReplacements);
+
+        Files.writeString(configFile, "{\"schemaVersion\": 1}", StandardCharsets.UTF_8);
+        ConfigData fromMinimal = ConfigData.load(tempDir);
+        assertEquals(ConfigData.CURRENT_SCHEMA_VERSION, fromMinimal.schemaVersion);
+        assertTrue(fromMinimal.simpleTextMode);
+        assertEquals(24.0f, fromMinimal.animationLodMediumDistance, 1e-5f);
+        assertEquals(48.0f, fromMinimal.animationLodFarDistance, 1e-5f);
+        assertEquals("NEARBY", fromMinimal.corpseKeepMode);
+    }
+
     private static void invokeNormalize(ConfigData data) throws Exception {
         Method method = ConfigData.class.getDeclaredMethod("normalize");
         method.setAccessible(true);

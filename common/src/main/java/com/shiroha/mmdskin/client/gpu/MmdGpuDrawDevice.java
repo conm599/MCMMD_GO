@@ -50,10 +50,16 @@ import java.util.Optional;
 public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPort, AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Matrix4f IDENTITY_MATRIX = new Matrix4f();
-    private static final Comparator<PreparedDraw> DRAW_ORDER = Comparator
-            .comparing(PreparedDraw::transparent)
-            .thenComparing((PreparedDraw draw) -> draw.transparent() ? -draw.distanceSquared() : 0.0D)
-            .thenComparingLong(PreparedDraw::sequence);
+    private static final Comparator<PreparedDraw> DRAW_ORDER = (a, b) -> compareDrawOrder(
+            a.transparent(), a.distanceSquared(), a.outline(), a.pipeline(), a.mesh().gpuSkinning,
+            a.mesh().meshId, a.textureViewKey(), a.sequence(),
+            b.transparent(), b.distanceSquared(), b.outline(), b.pipeline(), b.mesh().gpuSkinning,
+            b.mesh().meshId, b.textureViewKey(), b.sequence());
+    static final Comparator<DrawOrderKey> DRAW_ORDER_COMPARATOR = (a, b) -> compareDrawOrder(
+            a.transparent(), a.distanceSquared(), a.outline(), a.pipeline(), a.gpuSkinning(),
+            a.vertexBufferKey(), a.textureViewKey(), a.sequence(),
+            b.transparent(), b.distanceSquared(), b.outline(), b.pipeline(), b.gpuSkinning(),
+            b.vertexBufferKey(), b.textureViewKey(), b.sequence());
     /**
      * MMD 自有 uniform 块（std140）字节数。成员顺序必须与 MmdUniforms uniform block 一致：
      * mat4 MmdModelMat / mat4 MmdViewMat / vec4 MmdMaterialColor / vec4 MmdColorModulator /
@@ -82,6 +88,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private final TextureRepository textures;
     private final Map<Long, GpuMesh> meshes = new HashMap<>();
     private final Map<GpuTexture, GpuTextureView> textureViews = new IdentityHashMap<>();
+    private final Map<GpuTextureView, Long> textureViewIds = new IdentityHashMap<>();
+    private long nextMeshId = 1L;
+    private long nextTextureViewId = 1L;
     private final MmdIrisCompatBatch irisBatch = new MmdIrisCompatBatch();
     private final Map<Long, StaticIrisCorpse> staticIrisCorpses = new HashMap<>();
     private final SubmitState submitState = new SubmitState();
@@ -622,7 +631,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 boolean guiContext = isTargetOverride
                         || request.snapshot().context() == MmdRenderSnapshot.Context.INVENTORY;
                 boolean deferCpuVertices = irisMode && !guiContext && !description.gpuSkinningActive();
-                GpuMesh mesh = meshes.computeIfAbsent(request.model().modelInstanceId(), ignored -> new GpuMesh());
+                GpuMesh mesh = meshes.computeIfAbsent(request.model().modelInstanceId(), ignored -> new GpuMesh(nextMeshId++));
                 mesh.prepare(nativeData, encoder, request, description, deferCpuVertices);
                 Matrix4f modelMatrix = request.snapshot().transform().toMatrix()
                         .scale(request.model().renderScale());
@@ -635,6 +644,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     TextureLease textureLease = acquireTexture(mesh, commandIndex, command);
                     GpuTexture texture = texture(textureLease, fallback);
                     GpuTextureView resolvedView = textureView(texture);
+                    long resolvedViewKey = textureViewKey(resolvedView);
                     boolean transparent = requiresTransparentPipeline(request.transparent(), command);
                     double distanceSquared = commandDistanceSquared(modelMatrix, command);
                     // 开启光影并走 Iris 实体管线时自动停用卡通渲染与描边，避免与光影冲突
@@ -642,13 +652,15 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                     boolean toon = isToon(effectivePipeline);
                     draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                             selectMainPipeline(effectivePipeline, command, transparent),
-                            resolvedView, textureLease, transparent, distanceSquared, sequence++, false, guiContext, -1, 0));
+                            resolvedView, resolvedViewKey, textureLease, transparent, distanceSquared,
+                            sequence++, false, guiContext, -1, 0));
                     if (!guiContext && toon && uniforms.outlineEnabled()
                             && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
-                            && mesh.outlineIndexBuffer != null) {
+                            && mesh.ensureOutlineIndexBuffer(request.model().nativeHandle()) != null) {
                         draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                                 PipelineVariant.TOON_OUTLINE,
-                                resolvedView, null, transparent, distanceSquared, sequence++, true, false, -1, 0));
+                                resolvedView, resolvedViewKey, null, transparent, distanceSquared,
+                                sequence++, true, false, -1, 0));
                     }
                 }
             } catch (RuntimeException exception) {
@@ -811,16 +823,96 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return slices;
     }
 
-    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod, int emissionQuantized) {
+    static int compareDrawOrder(
+            boolean aTransparent, double aDistanceSquared, boolean aOutline,
+            PipelineVariant aPipeline, boolean aGpuSkinning,
+            long aVertexBufferKey, long aTextureViewKey, long aSequence,
+            boolean bTransparent, double bDistanceSquared, boolean bOutline,
+            PipelineVariant bPipeline, boolean bGpuSkinning,
+            long bVertexBufferKey, long bTextureViewKey, long bSequence) {
+        int byTransparent = Boolean.compare(aTransparent, bTransparent);
+        if (byTransparent != 0) {
+            return byTransparent;
+        }
+        if (aTransparent) {
+            int byDistance = Double.compare(-aDistanceSquared, -bDistanceSquared);
+            if (byDistance != 0) {
+                return byDistance;
+            }
+            return Long.compare(aSequence, bSequence);
+        }
+        int byOutline = Boolean.compare(aOutline, bOutline);
+        if (byOutline != 0) {
+            return byOutline;
+        }
+        int byPipeline = Integer.compare(
+                aPipeline == null ? -1 : aPipeline.ordinal(),
+                bPipeline == null ? -1 : bPipeline.ordinal());
+        if (byPipeline != 0) {
+            return byPipeline;
+        }
+        int bySkinning = Boolean.compare(aGpuSkinning, bGpuSkinning);
+        if (bySkinning != 0) {
+            return bySkinning;
+        }
+        int byVertexBuffer = Long.compare(aVertexBufferKey, bVertexBufferKey);
+        if (byVertexBuffer != 0) {
+            return byVertexBuffer;
+        }
+        int byTextureView = Long.compare(aTextureViewKey, bTextureViewKey);
+        if (byTextureView != 0) {
+            return byTextureView;
+        }
+        return Long.compare(aSequence, bSequence);
+    }
+
+    static long computeIrisBatchSignatureFromInputs(List<IrisSignatureInput> inputs, int lod, int emissionQuantized) {
+        long sig = mixIrisSignatureBase(lod, emissionQuantized, inputs.size());
+        for (int i = 0; i < inputs.size(); i++) {
+            IrisSignatureInput in = inputs.get(i);
+            sig = mixIrisSignatureEntry(
+                    sig,
+                    in.modelInstanceId(),
+                    in.firstIndex(),
+                    in.indexCount(),
+                    in.gpuSkinning(),
+                    in.materialRevision(),
+                    in.packedLight());
+        }
+        return sig;
+    }
+
+    private static long mixIrisSignatureBase(int lod, int emissionQuantized, int drawCount) {
         long sig = 1469598103934665603L ^ lod;
         sig = sig * 1099511628211L + emissionQuantized;
-        sig = sig * 1099511628211L + draws.size();
+        sig = sig * 1099511628211L + drawCount;
+        return sig;
+    }
+
+    private static long mixIrisSignatureEntry(long sig, long modelInstanceId, int firstIndex, int indexCount,
+                                              boolean gpuSkinning, long materialRevision, int packedLight) {
+        sig = sig * 1099511628211L + modelInstanceId;
+        sig = sig * 1099511628211L + firstIndex;
+        sig = sig * 1099511628211L + indexCount;
+        sig = sig * 1099511628211L + (gpuSkinning ? 1 : 0);
+        sig = sig * 1099511628211L + materialRevision;
+        sig = sig * 1099511628211L + packedLight;
+        return sig;
+    }
+
+    private static long computeIrisBatchSignature(List<PreparedDraw> draws, int lod, int emissionQuantized) {
+        long sig = mixIrisSignatureBase(lod, emissionQuantized, draws.size());
         for (int i = 0; i < draws.size(); i++) {
             PreparedDraw d = draws.get(i);
-            sig = sig * 1099511628211L + d.request().model().modelInstanceId();
-            sig = sig * 1099511628211L + d.command().firstIndex();
-            sig = sig * 1099511628211L + d.command().indexCount();
-            sig = sig * 1099511628211L + (d.mesh().gpuSkinning ? 1 : 0);
+            // 注意：严禁加入 vertexRevision 或 poseRevision，否则会破坏隔帧复用 LOD。
+            sig = mixIrisSignatureEntry(
+                    sig,
+                    d.request().model().modelInstanceId(),
+                    d.command().firstIndex(),
+                    d.command().indexCount(),
+                    d.mesh().gpuSkinning,
+                    d.mesh().commandRevision,
+                    d.request().snapshot().packedLight());
         }
         return sig;
     }
@@ -1116,14 +1208,30 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return view;
     }
 
+    private long textureViewKey(GpuTextureView view) {
+        if (view == null) {
+            return 0L;
+        }
+        Long existing = textureViewIds.get(view);
+        if (existing != null) {
+            return existing;
+        }
+        long id = nextTextureViewId++;
+        textureViewIds.put(view, id);
+        return id;
+    }
+
     private void purgeTextureViews() {
         textureViews.entrySet().removeIf(entry -> {
             if (entry.getKey().isClosed()) {
-                entry.getValue().close();
+                GpuTextureView view = entry.getValue();
+                textureViewIds.remove(view);
+                view.close();
                 return true;
             }
             return false;
         });
+        textureViewIds.keySet().removeIf(GpuTextureView::isClosed);
     }
 
     private static void closeTextureLeases(List<PreparedDraw> draws) {
@@ -1214,6 +1322,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             view.close();
         }
         textureViews.clear();
+        textureViewIds.clear();
         if (whiteTexture != null) {
             whiteTexture.close();
             whiteTexture = null;
@@ -1225,7 +1334,94 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         uniformStaging = null;
     }
 
+    static BonePaletteBatchSpan packBonePaletteBatch(ByteBuffer paletteStaging, int paletteBytes,
+                                                     List<NativeDrawCommand> commands, int boneSlotBytes,
+                                                     ByteBuffer target) {
+        if (paletteStaging == null || commands.isEmpty() || boneSlotBytes <= 0 || paletteBytes <= 0) {
+            return BonePaletteBatchSpan.EMPTY;
+        }
+        int matrixBytes = 16 * Float.BYTES;
+        int firstSlot = -1;
+        int lastSlot = -1;
+        for (int index = 0; index < commands.size(); index++) {
+            NativeDrawCommand command = commands.get(index);
+            int offset = command.paletteOffset();
+            int count = command.paletteCount();
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            int srcOffset = offset * matrixBytes;
+            int payloadBytes = count * matrixBytes;
+            if (payloadBytes > boneSlotBytes || srcOffset + payloadBytes > paletteBytes) {
+                continue;
+            }
+            if (firstSlot < 0) {
+                firstSlot = index;
+            }
+            lastSlot = index;
+        }
+        if (firstSlot < 0) {
+            return BonePaletteBatchSpan.EMPTY;
+        }
+        int spanSlots = lastSlot - firstSlot + 1;
+        int totalBytes = Math.multiplyExact(spanSlots, boneSlotBytes);
+        if (target == null || target.capacity() < totalBytes) {
+            return new BonePaletteBatchSpan(firstSlot, totalBytes, false);
+        }
+        ByteBuffer src = paletteStaging.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        target.clear();
+        target.limit(totalBytes);
+        for (int index = firstSlot; index <= lastSlot; index++) {
+            NativeDrawCommand command = commands.get(index);
+            int offset = command.paletteOffset();
+            int count = command.paletteCount();
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            int srcOffset = offset * matrixBytes;
+            int payloadBytes = count * matrixBytes;
+            if (payloadBytes > boneSlotBytes || srcOffset + payloadBytes > paletteBytes) {
+                continue;
+            }
+            int dstOffset = (index - firstSlot) * boneSlotBytes;
+            src.clear();
+            src.position(srcOffset);
+            src.limit(srcOffset + payloadBytes);
+            target.position(dstOffset);
+            target.put(src);
+        }
+        target.position(0);
+        target.limit(totalBytes);
+        return new BonePaletteBatchSpan(firstSlot, totalBytes, true);
+    }
+
+    record BonePaletteBatchSpan(int firstSlot, int totalBytes, boolean packed) {
+        static final BonePaletteBatchSpan EMPTY = new BonePaletteBatchSpan(0, 0, false);
+    }
+
+    record DrawOrderKey(
+            boolean transparent,
+            double distanceSquared,
+            boolean outline,
+            PipelineVariant pipeline,
+            boolean gpuSkinning,
+            long vertexBufferKey,
+            long textureViewKey,
+            long sequence) {
+    }
+
+    record IrisSignatureInput(
+            long modelInstanceId,
+            int firstIndex,
+            int indexCount,
+            boolean gpuSkinning,
+            long materialRevision,
+            int packedLight) {
+    }
+
     private final class GpuMesh implements AutoCloseable {
+        private final long meshId;
+        private final OutlineIndexBuilder.Lazy lazyOutlineIndices = new OutlineIndexBuilder.Lazy();
         private GpuBuffer vertexBuffer;
         private GpuBuffer indexBuffer;
         private GpuBuffer outlineIndexBuffer;
@@ -1236,6 +1432,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         private ByteBuffer vertexStaging;
         private ByteBuffer commandStaging;
         private ByteBuffer paletteStaging;
+        private ByteBuffer boneUploadStaging;
         private List<NativeDrawCommand> commands = List.of();
         private List<Optional<TextureKey>> commandTextureKeys = List.of();
         private int vertexBytes;
@@ -1251,6 +1448,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         private boolean gpuSkinning;
         private int vertexStride;
         private int paletteEntryCount;
+
+        private GpuMesh(long meshId) {
+            this.meshId = meshId;
+        }
 
         private void prepare(NativeRenderDataPort nativeData, CommandEncoder encoder,
                              MmdDrawRequest request, NativeRenderDataPort.MeshDescription description,
@@ -1323,27 +1524,37 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             if (boneBuffer == null || commands.isEmpty() || paletteStaging == null) {
                 return;
             }
-            ByteBuffer view = paletteStaging.duplicate().order(ByteOrder.LITTLE_ENDIAN);
-            int matrixBytes = 16 * Float.BYTES;
-            for (int index = 0; index < commands.size(); index++) {
-                NativeDrawCommand command = commands.get(index);
-                int offset = command.paletteOffset();
-                int count = command.paletteCount();
-                if (count <= 0 || offset < 0) {
-                    continue;
-                }
-                int byteOffset = offset * matrixBytes;
-                int payloadBytes = count * matrixBytes;
-                if (byteOffset + payloadBytes > paletteBytes) {
-                    continue;
-                }
-                // 直接从 paletteStaging 切片提交，先设 limit 再设 position 避免区间顺序异常。
-                view.limit(byteOffset + payloadBytes);
-                view.position(byteOffset);
-                encoder.writeToBuffer(
-                        boneBuffer.slice((long) index * BONE_SLOT_BYTES, payloadBytes),
-                        view.slice());
+            BonePaletteBatchSpan span = packBonePaletteBatch(
+                    paletteStaging, paletteBytes, commands, BONE_SLOT_BYTES, boneUploadStaging);
+            if (span.totalBytes() <= 0) {
+                return;
             }
+            if (!span.packed()) {
+                int previous = boneUploadStaging == null ? 0 : boneUploadStaging.capacity();
+                boneUploadStaging = direct(Math.max(span.totalBytes(), previous * 2));
+                span = packBonePaletteBatch(
+                        paletteStaging, paletteBytes, commands, BONE_SLOT_BYTES, boneUploadStaging);
+                if (!span.packed()) {
+                    return;
+                }
+            }
+            encoder.writeToBuffer(
+                    boneBuffer.slice((long) span.firstSlot() * BONE_SLOT_BYTES, span.totalBytes()),
+                    boneUploadStaging);
+        }
+
+        private GpuBuffer ensureOutlineIndexBuffer(long modelHandle) {
+            if (outlineIndexBuffer != null && !outlineIndexBuffer.isClosed()) {
+                return outlineIndexBuffer;
+            }
+            ByteBuffer outlineIndices = lazyOutlineIndices.take();
+            if (outlineIndices == null) {
+                return null;
+            }
+            outlineIndexBuffer = RenderSystem.getDevice().createBuffer(
+                    () -> "MMD outline indices " + modelHandle,
+                    GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, outlineIndices);
+            return outlineIndexBuffer;
         }
 
         private boolean matches(NativeRenderDataPort.MeshDescription description) {
@@ -1378,11 +1589,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             indexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD static indices " + modelHandle,
                     GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, indices);
-            ByteBuffer outlineIndices = OutlineIndexBuilder.reverseTriangles(
-                    indices, description.indexCount(), description.indexType());
-            outlineIndexBuffer = RenderSystem.getDevice().createBuffer(
-                    () -> "MMD outline indices " + modelHandle,
-                    GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, outlineIndices);
+            lazyOutlineIndices.reset(indices, description.indexCount(), description.indexType());
             vertexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD dynamic vertices " + modelHandle,
                     GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, description.vertexBufferBytes());
@@ -1419,6 +1626,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
 
         private void closeBuffers() {
+            lazyOutlineIndices.clear();
             if (vertexBuffer != null) {
                 vertexBuffer.close();
                 vertexBuffer = null;
@@ -1459,6 +1667,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             nativeIndexType = null;
             commandStaging = null;
             paletteStaging = null;
+            boneUploadStaging = null;
             commands = List.of();
             commandTextureKeys = List.of();
         }
@@ -1472,6 +1681,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             int commandIndex,
             PipelineVariant pipeline,
             GpuTextureView textureView,
+            long textureViewKey,
             TextureLease textureLease,
             boolean transparent,
             double distanceSquared,
@@ -1482,7 +1692,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             int irisQuadCount) {
         PreparedDraw withIrisRange(int startQuad, int quadCount) {
             return new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
-                    pipeline, textureView, textureLease, transparent, distanceSquared,
+                    pipeline, textureView, textureViewKey, textureLease, transparent, distanceSquared,
                     sequence, outline, guiContext, startQuad, quadCount);
         }
     }
