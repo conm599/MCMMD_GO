@@ -157,6 +157,15 @@ class MmdGpuDrawDeviceTest {
         assertFalse(span.packed());
     }
 
+    @Test
+    void shouldUseStandardZDepthOnlyForDeferredIrisOffWorldPass() {
+        assertTrue(MmdGpuDrawDevice.shouldUseStandardZDepth(false, false, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldUseStandardZDepth(true, false, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldUseStandardZDepth(false, true, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldUseStandardZDepth(false, false, false, true));
+        assertFalse(MmdGpuDrawDevice.shouldUseStandardZDepth(false, false, true, false));
+    }
+
     private static NativeDrawCommand command(int flags) {
         return new NativeDrawCommand(0, 0, 3, 1.0F, 0, flags,
                 0.0F, 0.0F, 0.0F, 0xFFFFFFFF);
