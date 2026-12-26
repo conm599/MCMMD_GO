@@ -159,14 +159,18 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQu
         let cmd_meta_ptr = env
             .get_direct_buffer_address(&cmd_meta_buffer)
             .map_err(|e| BridgeError::InvalidData(format!("cmd_meta buffer is not direct: {e}")))?;
+        if cmd_meta_ptr.is_null() {
+            return Err(BridgeError::NotDirectBuffer);
+        }
         let cmd_meta_cap = env
             .get_direct_buffer_capacity(&cmd_meta_buffer)
             .map_err(|e| BridgeError::InvalidData(format!("cmd_meta capacity error: {e}")))?;
-        let cmd_meta = unsafe { slice::from_raw_parts(cmd_meta_ptr, cmd_meta_cap) };
+        // 拷贝元信息到独立 Vec，彻底避免与输出 DirectByteBuffer 指向重叠内存造成 aliasing UB
+        let cmd_meta = unsafe { slice::from_raw_parts(cmd_meta_ptr, cmd_meta_cap) }.to_vec();
         with_direct_buffer(&env, &buffer, |destination| {
             copy_iris_quads_batch(
                 &model,
-                cmd_meta,
+                &cmd_meta,
                 cmd_count as usize,
                 packed_light,
                 overlay,

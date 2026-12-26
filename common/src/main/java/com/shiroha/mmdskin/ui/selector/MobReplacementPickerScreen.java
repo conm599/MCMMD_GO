@@ -188,7 +188,8 @@ public final class MobReplacementPickerScreen extends Screen {
 
     private void updateLayout() {
         int panelWidth = Math.clamp(Math.round(this.width * 0.24f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-        int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
+        int availableHeight = this.height - WINDOW_MARGIN * 2;
+        int panelHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, availableHeight), Math.max(80, availableHeight));
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 

@@ -85,23 +85,37 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
     }
 
     public Optional<ModelLease> acquire(ModelKey key) {
-        Entry entry = entries.computeIfAbsent(key, ignored -> new Entry());
-        MmdModelInstance instance = entry.instance;
-        if (instance != null) {
-            entry.leases.incrementAndGet();
-            entry.lastAccessMillis = clock.millis();
-            return Optional.of(new ModelLease(instance, () -> release(entry)));
-        }
+        while (true) {
+            Entry entry = entries.computeIfAbsent(key, ignored -> new Entry());
+            synchronized (entry) {
+                if (entry.retired) {
+                    entries.remove(key, entry);
+                    continue;
+                }
+                MmdModelInstance instance = entry.instance;
+                if (instance != null) {
+                    entry.leases.incrementAndGet();
+                    entry.lastAccessMillis = clock.millis();
+                    return Optional.of(new ModelLease(instance, () -> release(entry)));
+                }
+            }
 
-        startLoadIfAllowed(key, entry);
-        completeLoadIfReady(key, entry);
-        instance = entry.instance;
-        if (instance == null) {
-            return Optional.empty();
+            startLoadIfAllowed(key, entry);
+            completeLoadIfReady(key, entry);
+            synchronized (entry) {
+                if (entry.retired) {
+                    entries.remove(key, entry);
+                    continue;
+                }
+                MmdModelInstance instance = entry.instance;
+                if (instance == null) {
+                    return Optional.empty();
+                }
+                entry.leases.incrementAndGet();
+                entry.lastAccessMillis = clock.millis();
+                return Optional.of(new ModelLease(instance, () -> release(entry)));
+            }
         }
-        entry.leases.incrementAndGet();
-        entry.lastAccessMillis = clock.millis();
-        return Optional.of(new ModelLease(instance, () -> release(entry)));
     }
 
     public void tick() {
@@ -206,8 +220,17 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
         candidates.sort(Comparator.comparingLong(candidate -> candidate.getValue().lastAccessMillis));
         for (int i = 0; i < Math.min(overflow, candidates.size()); i++) {
             Map.Entry<ModelKey, Entry> candidate = candidates.get(i);
-            if (entries.remove(candidate.getKey(), candidate.getValue())) {
-                disposeEntry(candidate.getValue());
+            Entry entry = candidate.getValue();
+            boolean shouldDispose = false;
+            synchronized (entry) {
+                if (!entry.retired && entry.leases.get() == 0
+                        && entries.remove(candidate.getKey(), entry)) {
+                    entry.retired = true;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose) {
+                disposeEntry(entry);
             }
         }
     }
@@ -218,7 +241,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
 
     private void startLoadIfAllowed(ModelKey key, Entry entry) {
         synchronized (entry) {
-            if (entry.instance != null || entry.pending != null) {
+            if (entry.retired || entry.instance != null || entry.pending != null) {
                 return;
             }
             long now = clock.millis();
@@ -228,7 +251,6 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
             ModelSource source = sourceFinder.apply(key.modelName());
             if (source == null) {
                 entry.retryAfterMillis = now + retryDelayMillis;
-                LOGGER.warn("未找到模型源文件: modelName={}, key={}", key.modelName(), key);
                 return;
             }
             entry.pending = CompletableFuture.supplyAsync(() -> load(key, source), loadExecutor);
@@ -238,11 +260,8 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
     private LoadedModel load(ModelKey key, ModelSource source) {
         long handle = loader.loadModel(source.file(), source.directory(), source.format(), ANIMATION_LAYERS);
         if (handle == 0L) {
-            LOGGER.warn("原生引擎加载模型失败 (handle=0): modelName={}, file={}, format={}",
-                    key.modelName(), source.file(), source.format());
             return null;
         }
-        LOGGER.debug("原生引擎加载模型成功: modelName={}, handle={}", key.modelName(), handle);
         return new LoadedModel(key, source, handle, loadBounds(key.modelName(), handle));
     }
 
@@ -265,7 +284,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
             return;
         }
         synchronized (entry) {
-            if (entry.pending != pending) {
+            if (entry.retired || entry.pending != pending) {
                 return;
             }
             entry.pending = null;
@@ -294,8 +313,15 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
     }
 
     private void disposeEntry(Entry entry) {
-        CompletableFuture<LoadedModel> pending = entry.pending;
-        entry.pending = null;
+        CompletableFuture<LoadedModel> pending;
+        MmdModelInstance instance;
+        synchronized (entry) {
+            entry.retired = true;
+            pending = entry.pending;
+            entry.pending = null;
+            instance = entry.instance;
+            entry.instance = null;
+        }
         if (pending != null) {
             pending.whenComplete((loaded, error) -> {
                 if (loaded != null) {
@@ -303,8 +329,6 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                 }
             });
         }
-        MmdModelInstance instance = entry.instance;
-        entry.instance = null;
         if (instance != null) {
             disposalListener.onDisposed(instance.modelInstanceId());
             instance.close();
@@ -320,6 +344,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
 
     private static final class Entry {
         private final AtomicInteger leases = new AtomicInteger();
+        private volatile boolean retired;
         private volatile CompletableFuture<LoadedModel> pending;
         private volatile MmdModelInstance instance;
         private volatile long retryAfterMillis;

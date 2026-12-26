@@ -880,8 +880,9 @@ public final class MmdSettingsScreen extends Screen {
                 int rx = x + w - 4 - resetW;
                 int cx = rx - 6 - chooseW;
                 int cy = y + 4;
-                g.text(font, trimToWidth(current, Math.max(40, cx - (x + 110))),
-                        cx - Math.min(cx - (x + 110), font.width(current) + 8), y + 9, mod ? COL_ACCENT : COL_FAINT, false);
+                int currentRoom = Math.max(0, cx - (x + 110));
+                g.text(font, trimToWidth(current, Math.max(40, currentRoom)),
+                        cx - Math.min(currentRoom, font.width(current) + 8), y + 9, mod ? COL_ACCENT : COL_FAINT, false);
                 g.fill(cx, cy, cx + chooseW, cy + 18, COL_RAISE);
                 drawOutline(g, cx, cy, chooseW, 18, COL_LINE_2);
                 g.text(font, chooseLabel, cx + (chooseW - font.width(chooseLabel)) / 2, cy + 5, COL_TEXT, false);

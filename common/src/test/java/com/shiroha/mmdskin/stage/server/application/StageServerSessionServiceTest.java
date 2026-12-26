@@ -147,6 +147,37 @@ class StageServerSessionServiceTest {
         assertEquals(baselinePackets, platform.remotePackets().size());
     }
 
+    @Test
+    void shouldRejectUninvitedAcceptAndSelfInvite() {
+        UUID hostId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID intruderId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        FakePlatform platform = new FakePlatform(
+                player(hostId, "Host"),
+                player(memberId, "Member"),
+                player(intruderId, "Intruder")
+        );
+
+        establishAcceptedSession(platform, hostId, memberId, sessionId);
+        int baselinePackets = platform.remotePackets().size();
+
+        // 房主邀请自己应被忽略
+        StagePacket selfInvite = new StagePacket(StagePacketType.INVITE_REQUEST);
+        selfInvite.sessionId = sessionId.toString();
+        selfInvite.targetPlayerId = hostId.toString();
+        service.handlePacket(platform, platform.findPlayer(hostId), encode(selfInvite));
+        assertEquals(baselinePackets, platform.remotePackets().size());
+
+        // 未受邀玩家伪造 ACCEPT 应被拒绝
+        StagePacket forgedAccept = new StagePacket(StagePacketType.INVITE_RESPONSE);
+        forgedAccept.sessionId = sessionId.toString();
+        forgedAccept.targetPlayerId = hostId.toString();
+        forgedAccept.inviteDecision = StageInviteDecision.ACCEPT;
+        service.handlePacket(platform, platform.findPlayer(intruderId), encode(forgedAccept));
+        assertEquals(baselinePackets, platform.remotePackets().size());
+    }
+
     private void establishAcceptedSession(FakePlatform platform, UUID hostId, UUID memberId, UUID sessionId) {
         StagePacket invite = new StagePacket(StagePacketType.INVITE_REQUEST);
         invite.sessionId = sessionId.toString();
