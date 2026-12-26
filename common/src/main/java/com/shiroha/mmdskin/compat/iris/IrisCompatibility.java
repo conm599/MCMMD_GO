@@ -42,6 +42,11 @@ public final class IrisCompatibility {
         );
     }
 
+    /** 探测 Iris 26.2 是否存在 UndoReverseZThree（决定退出 LevelRenderer 后需切回标准 Z 深度比较）。 */
+    public static boolean hasUndoReverseZThree() {
+        return detection().hasUndoReverseZThree();
+    }
+
     private static Detection detection() {
         Detection current = detection;
         if (current != null) {
@@ -63,7 +68,7 @@ public final class IrisCompatibility {
             api = irisApi.getMethod("getInstance").invoke(null);
             shaderPack = irisApi.getMethod("isShaderPackInUse");
         } catch (ClassNotFoundException ignored) {
-            return new Detection(null, null, null);
+            return new Detection(null, null, null, false);
         } catch (ReflectiveOperationException exception) {
             warnOnce(warnedApiDetect, () ->
                     LOGGER.warn("[IrisCompatibility] Iris API 探测失败，将使用原版回退", exception));
@@ -83,7 +88,15 @@ public final class IrisCompatibility {
                         LOGGER.warn("[IrisCompatibility] 探测 {} 阴影状态方法失败", className, exception));
             }
         }
-        return new Detection(api, shaderPack, shadow);
+        boolean undoReverseZThree = false;
+        try {
+            Class.forName("net.irisshaders.iris.mixin.UndoReverseZThree", false,
+                    IrisCompatibility.class.getClassLoader());
+            undoReverseZThree = true;
+        } catch (ClassNotFoundException ignored) {
+            // 新版 Iris 已移除 UndoReverseZThree（保持 reversed-Z），无需切换标准 Z 管线
+        }
+        return new Detection(api, shaderPack, shadow, undoReverseZThree);
     }
 
     static boolean invokeBoolean(Method method, Object receiver, AtomicBoolean warnedFlag,
@@ -106,7 +119,8 @@ public final class IrisCompatibility {
         }
     }
 
-    private record Detection(Object apiInstance, Method shaderPackMethod, Method shadowMethod) {
+    private record Detection(Object apiInstance, Method shaderPackMethod, Method shadowMethod,
+                             boolean hasUndoReverseZThree) {
     }
 }
 
