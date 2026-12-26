@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -264,6 +265,51 @@ class TextureRepositoryTest {
         assertEquals(3, device.uploads.get());
         assertEquals(3, repository.residentCount());
         assertEquals(0, repository.pendingCount());
+        repository.close();
+    }
+
+    @Test
+    void shouldEvictUnusedTextureBeforeUploadingWhenBudgetWouldOverflow() {
+        MutableClock clock = new MutableClock();
+        List<Long> residentAtUploadStart = new ArrayList<>();
+        TextureKey firstKey = new TextureKey(Path.of("build", "texture", "pre_first.png"));
+        TextureKey secondKey = new TextureKey(Path.of("build", "texture", "pre_second.png"));
+        TextureRepository[] holder = new TextureRepository[1];
+        FakeTextureDevice delegate = new FakeTextureDevice();
+        TextureDevice recordingDevice = new TextureDevice() {
+            @Override
+            public void assertRenderThread() {
+                delegate.assertRenderThread();
+            }
+
+            @Override
+            public TextureResource createAndUpload(Upload upload) {
+                if (holder[0] != null) {
+                    residentAtUploadStart.add(holder[0].estimatedResidentBytes());
+                }
+                return delegate.createAndUpload(upload);
+            }
+        };
+        TextureRepository repository = repository(
+                new CountingDecoder(), recordingDevice, clock, Duration.ofHours(1), 16L);
+        holder[0] = repository;
+
+        // 上传第一张（16B）
+        repository.acquire(firstKey);
+        repository.tick();
+        assertEquals(16L, repository.estimatedResidentBytes());
+
+        // 推进 2 tick 使第一张成为可驱逐 LRU 候选
+        clock.advance(Duration.ofMillis(1));
+        repository.tick();
+        repository.tick();
+
+        // 上传第二张（16B）之前必须先驱逐第一张，上传瞬间的常驻显存应为 0B 而非 16B
+        repository.acquire(secondKey);
+        repository.tick();
+        assertEquals(List.of(0L, 0L), residentAtUploadStart);
+        assertEquals(16L, repository.estimatedResidentBytes());
+        assertEquals(1, repository.residentCount());
         repository.close();
     }
 

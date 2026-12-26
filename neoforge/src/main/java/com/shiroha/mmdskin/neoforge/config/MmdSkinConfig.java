@@ -43,6 +43,8 @@ public final class MmdSkinConfig extends AbstractMmdSkinConfig {
                     // 大小写不敏感文件系统（如 Windows）：两者指向同一目录，直接使用小写路径
                     return newDir;
                 }
+                logger.warn("[MmdSkinConfig] 检测到旧配置目录 {} 与新目录 {} 同时存在，将优先使用新目录（旧目录未被覆盖或删除）",
+                        legacyDir, newDir);
                 return newDir;
             }
             Files.move(legacyDir, newDir);

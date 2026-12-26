@@ -2,8 +2,11 @@
 
 use glam::{Mat4, Quat, Vec3};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{BoneLink, IkSolver};
+
+static NEXT_BONE_SET_ID: AtomicU64 = AtomicU64::new(1);
 
 /// 骨骼集合 - 类似 nphysics Multibody
 ///
@@ -12,6 +15,9 @@ use super::{BoneLink, IkSolver};
 /// - 使用排序索引确保父骨骼先于子骨骼更新
 /// - 变换传播：local_to_world = parent.local_to_world * local_to_parent
 pub struct BoneSet {
+    /// 全局唯一实例 ID（避免动画层绑定缓存用裸指针地址触发 allocator ABA 复用）
+    id: u64,
+
     /// 骨骼数组
     links: Vec<BoneLink>,
 
@@ -52,6 +58,7 @@ impl BoneSet {
     /// 创建空的骨骼集合
     pub fn new() -> Self {
         Self {
+            id: NEXT_BONE_SET_ID.fetch_add(1, Ordering::Relaxed),
             links: Vec::new(),
             name_to_index: HashMap::new(),
             sorted_indices: Vec::new(),
@@ -187,6 +194,10 @@ impl BoneSet {
     // ========================================
     // 访问器（类似 nphysics Multibody）
     // ========================================
+
+    pub fn instance_id(&self) -> u64 {
+        self.id
+    }
 
     /// 骨骼数量
     #[inline]
