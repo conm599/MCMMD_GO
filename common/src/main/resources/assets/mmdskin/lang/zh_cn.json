@@ -1132,5 +1132,13 @@
   "message.mmdskin.stage.missing.part_motion": "动作[%s]",
   "message.mmdskin.stage.missing.part_camera": "镜头[%s]",
   "message.mmdskin.stage.missing.part_audio": "音频[%s]",
-  "message.mmdskin.stage.missing.runtime_error": "§c[多人舞台] 舞台包「%s」播放启动失败。"
+  "message.mmdskin.stage.missing.runtime_error": "§c[多人舞台] 舞台包「%s」播放启动失败。",
+  "gui.mmdskin.action_wheel.source.unknown": "未知",
+  "gui.mmdskin.action_wheel.source.default": "默认动画",
+  "gui.mmdskin.action_wheel.source.custom": "自定义动画",
+  "gui.mmdskin.action_wheel.source.model": "模型专属",
+  "gui.mmdskin.action_wheel.source.model_named": "模型专属 (%s)",
+  "gui.mmdskin.anim_select.prefix.new": "[新] ",
+  "gui.mmdskin.anim_select.prefix.old": "[旧] ",
+  "gui.mmdskin.anim_select.prefix.custom": "[自定义] "
 }
