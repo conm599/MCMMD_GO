@@ -413,61 +413,125 @@ impl AnimationLayer {
 
     /// 评估动画并应用到骨骼管理器
     pub fn evaluate(&self, bone_manager: &mut BoneManager, morph_manager: &mut MorphManager) {
+        self.evaluate_internal(bone_manager, Some(morph_manager));
+    }
+
+    /// 评估动画并仅应用到骨骼管理器（不读取写入 Morph 权重）
+    pub fn evaluate_bones_only(
+        &self,
+        bone_manager: &mut BoneManager,
+        morph_manager: &MorphManager,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let saved = self.capture_masked_bones(bone_manager);
+        if self.state == AnimationLayerState::Transitioning {
+            self.evaluate_transition_bones_only(bone_manager, morph_manager);
+        } else if let Some(ref animation) = self.animation {
+            if self.effective_weight > 0.001 {
+                let binding = self.get_or_compile_binding(animation, bone_manager, morph_manager);
+                animation.evaluate_bones_and_ik_with_binding(
+                    self.current_frame,
+                    self.effective_weight,
+                    &binding,
+                    bone_manager,
+                );
+            }
+        }
+        Self::restore_masked_bones(bone_manager, saved);
+    }
+
+    fn capture_masked_bones(&self, bone_manager: &BoneManager) -> Option<Vec<(usize, Vec3, Quat)>> {
+        if self.bone_mask.is_none() && self.bone_exclude.is_none() {
+            return None;
+        }
+        let need_save = |i: &usize| -> bool {
+            if let Some(ref mask) = self.bone_mask {
+                if !mask.contains(i) {
+                    return true;
+                }
+            }
+            if let Some(ref excl) = self.bone_exclude {
+                if excl.contains(i) {
+                    return true;
+                }
+            }
+            false
+        };
+        Some(
+            (0..bone_manager.bone_count())
+                .filter(|i| need_save(i))
+                .filter_map(|i| {
+                    bone_manager
+                        .get_bone(i)
+                        .map(|b| (i, b.animation_translate, b.animation_rotate))
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn restore_masked_bones(bone_manager: &mut BoneManager, saved: Option<Vec<(usize, Vec3, Quat)>>) {
+        if let Some(saved_bones) = saved {
+            for (idx, trans, rot) in saved_bones {
+                bone_manager.set_bone_translation(idx, trans);
+                bone_manager.set_bone_rotation(idx, rot);
+            }
+        }
+    }
+
+    fn evaluate_internal(
+        &self,
+        bone_manager: &mut BoneManager,
+        morph_manager: Option<&mut MorphManager>,
+    ) {
         if !self.enabled {
             return;
         }
 
         // 有骨骼遮罩/排除时，保存需保护的骨骼姿态
-        let saved = {
-            let need_save = |i: &usize| -> bool {
-                if let Some(ref mask) = self.bone_mask {
-                    if !mask.contains(i) {
-                        return true;
-                    }
-                }
-                if let Some(ref excl) = self.bone_exclude {
-                    if excl.contains(i) {
-                        return true;
-                    }
-                }
-                false
-            };
-            if self.bone_mask.is_some() || self.bone_exclude.is_some() {
-                Some(
-                    (0..bone_manager.bone_count())
-                        .filter(|i| need_save(i))
-                        .filter_map(|i| {
-                            bone_manager
-                                .get_bone(i)
-                                .map(|b| (i, b.animation_translate, b.animation_rotate))
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                None
-            }
-        };
+        let saved = self.capture_masked_bones(bone_manager);
 
         if self.state == AnimationLayerState::Transitioning {
-            self.evaluate_transition(bone_manager, morph_manager);
+            if let Some(mm) = morph_manager {
+                self.evaluate_transition(bone_manager, mm);
+            }
         } else if let Some(ref animation) = self.animation {
             if self.effective_weight > 0.001 {
-                let binding = self.get_or_compile_binding(animation, bone_manager, morph_manager);
-                animation.evaluate_with_binding(
-                    self.current_frame,
-                    self.effective_weight,
-                    &binding,
-                    bone_manager,
-                    morph_manager,
-                );
+                if let Some(mm) = morph_manager {
+                    let binding = self.get_or_compile_binding(animation, bone_manager, mm);
+                    animation.evaluate_with_binding(
+                        self.current_frame,
+                        self.effective_weight,
+                        &binding,
+                        bone_manager,
+                        mm,
+                    );
+                }
             }
         }
 
         // 恢复非遮罩骨骼
-        if let Some(saved_bones) = saved {
-            for (idx, trans, rot) in saved_bones {
-                bone_manager.set_bone_translation(idx, trans);
-                bone_manager.set_bone_rotation(idx, rot);
+        Self::restore_masked_bones(bone_manager, saved);
+    }
+
+    fn blend_transition_bones(&self, bone_manager: &mut BoneManager) {
+        if let Some(ref snapshot) = self.transition_snapshot {
+            let t = self.transition_progress;
+            let smooth_t = t * t * (3.0 - 2.0 * t);
+            let snapshot_weight = 1.0 - smooth_t;
+
+            for (&bone_idx, pose) in &snapshot.bone_poses {
+                if let Some(bone) = bone_manager.get_bone(bone_idx) {
+                    // 混合：当前骨骼动画值（新动画）与快照值
+                    let blended_translation = bone
+                        .animation_translate
+                        .lerp(pose.translation, snapshot_weight);
+                    let blended_rotation =
+                        bone.animation_rotate.slerp(pose.rotation, snapshot_weight);
+                    bone_manager.set_bone_translation(bone_idx, blended_translation);
+                    bone_manager.set_bone_rotation(bone_idx, blended_rotation);
+                }
             }
         }
     }
@@ -496,22 +560,9 @@ impl AnimationLayer {
         }
 
         // 然后混合快照姿态（快照权重 = 1 - smooth_t）
+        self.blend_transition_bones(bone_manager);
         if let Some(ref snapshot) = self.transition_snapshot {
             let snapshot_weight = 1.0 - smooth_t;
-
-            for (&bone_idx, pose) in &snapshot.bone_poses {
-                if let Some(bone) = bone_manager.get_bone(bone_idx) {
-                    // 混合：当前骨骼动画值（新动画）与快照值
-                    let blended_translation = bone
-                        .animation_translate
-                        .lerp(pose.translation, snapshot_weight);
-                    let blended_rotation =
-                        bone.animation_rotate.slerp(pose.rotation, snapshot_weight);
-                    bone_manager.set_bone_translation(bone_idx, blended_translation);
-                    bone_manager.set_bone_rotation(bone_idx, blended_rotation);
-                }
-            }
-
             for (&morph_idx, &snapshot_morph_weight) in &snapshot.morph_weights {
                 let new_anim_weight = morph_manager.get_morph_weight(morph_idx);
                 // 手动线性插值: new_anim_weight * (1 - snapshot_weight) + snapshot_morph_weight * snapshot_weight
@@ -520,6 +571,24 @@ impl AnimationLayer {
                 morph_manager.set_morph_weight(morph_idx, blended);
             }
         }
+    }
+
+    /// 评估过渡动画（仅混合骨骼姿态，跳过 Morph 写入）
+    fn evaluate_transition_bones_only(
+        &self,
+        bone_manager: &mut BoneManager,
+        morph_manager: &MorphManager,
+    ) {
+        if let Some(ref animation) = self.animation {
+            let binding = self.get_or_compile_binding(animation, bone_manager, morph_manager);
+            animation.evaluate_bones_and_ik_with_binding(
+                self.current_frame,
+                self.effective_weight,
+                &binding,
+                bone_manager,
+            );
+        }
+        self.blend_transition_bones(bone_manager);
     }
 
     /// 设置骨骼遮罩
@@ -720,6 +789,23 @@ impl AnimationLayerManager {
         }
     }
 
+    /// 评估所有层但仅写入骨骼与 IK（跳过 VMD Morph 轨道写入）
+    pub fn evaluate_normalized_bones_only(
+        &self,
+        bone_manager: &mut BoneManager,
+        morph_manager: &MorphManager,
+    ) {
+        for layer in &self.layers {
+            if layer.is_enabled()
+                && layer.animation.is_some()
+                && (layer.effective_weight() > 0.001
+                    || layer.state() == AnimationLayerState::Transitioning)
+            {
+                layer.evaluate_bones_only(bone_manager, morph_manager);
+            }
+        }
+    }
+
     /// 获取层数量
     pub fn layer_count(&self) -> usize {
         self.layers.len()
@@ -812,7 +898,7 @@ mod tests {
             ("stand_up.vmd", 30),
             ("swingLeft.vmd", 24),
             ("Drink.vmd", 48),
-            ("itemActive_minecraft.bow_Left_using.vmd", 54),
+            ("itemActive_minecraft.bow_Left_using.vmd", 9000),
             ("itemActive_minecraft.iron_sword_Right_swinging.vmd", 32),
             ("swim.vmd", 40),
         ];

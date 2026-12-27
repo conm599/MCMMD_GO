@@ -1,4 +1,4 @@
-//! 负责把模型拓扑拆分为受 48 骨骼 uniform palette 约束的 GPU 蒙皮批次。
+//! 负责把模型拓扑拆分为受 96 骨骼 uniform palette 约束的 GPU 蒙皮批次。
 
 use std::collections::{hash_map::Entry, HashMap};
 
@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use super::{RuntimeVertex, SubMesh, VertexWeight};
 
-pub const MAX_PALETTE_BONES: usize = 48;
+pub const MAX_PALETTE_BONES: usize = 96;
 pub const IDENTITY_BONE: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

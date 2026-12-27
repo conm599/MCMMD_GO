@@ -7,7 +7,7 @@ import java.util.Optional;
 public interface NativeRenderDataPort {
     int INTERLEAVED_VERTEX_STRIDE = 28;
     int GPU_SKINNING_VERTEX_STRIDE = 36;
-    int MAX_PALETTE_BONES = 48;
+    int MAX_PALETTE_BONES = 96;
 
     MeshDescription describeMesh(long modelHandle);
 
