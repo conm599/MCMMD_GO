@@ -274,41 +274,84 @@ pub fn copy_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> BridgeRe
     Ok(byte_count)
 }
 
-pub fn copy_gpu_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<usize> {
-    let topology = require_gpu_topology(model)?;
-    let byte_count = checked_size(topology.vertices.len(), GPU_VERTEX_STRIDE)?;
-    let destination = require_direct_destination(Some(destination), byte_count)?;
+#[inline]
+fn encode_gpu_frame_vertex(
+    gpu_vertex: &crate::model::GpuSkinningVertex,
+    vertices: &[crate::model::RuntimeVertex],
+    update_positions: &[glam::Vec3],
+    update_uvs: &[glam::Vec2],
+    chunk: &mut [u8],
+) -> BridgeResult<()> {
+    let index = gpu_vertex.source_vertex as usize;
+    let source = vertices
+        .get(index)
+        .ok_or_else(|| BridgeError::InvalidData(format!("GPU 顶点源索引越界: {index}")))?;
+    let position = update_positions
+        .get(index)
+        .copied()
+        .unwrap_or(source.position);
+    let uv = update_uvs.get(index).copied().unwrap_or(source.uv);
 
-    for (chunk, gpu_vertex) in destination[..byte_count]
+    put_f32(chunk, 0, position.x);
+    put_f32(chunk, 4, position.y);
+    put_f32(chunk, 8, position.z);
+    chunk[12..16].copy_from_slice(&gpu_vertex.weights);
+    put_f32(chunk, 16, uv.x);
+    put_f32(chunk, 20, uv.y);
+    put_u16(chunk, 24, gpu_vertex.local_bones[0]);
+    put_u16(chunk, 26, gpu_vertex.local_bones[1]);
+    put_u16(chunk, 28, gpu_vertex.local_bones[2]);
+    put_u16(chunk, 30, gpu_vertex.local_bones[3]);
+    chunk[32] = quantize_normal(source.normal.x) as u8;
+    chunk[33] = quantize_normal(source.normal.y) as u8;
+    chunk[34] = quantize_normal(source.normal.z) as u8;
+    chunk[35] = 0;
+    Ok(())
+}
+
+fn copy_gpu_frame_vertices_serial(
+    model: &MmdModel,
+    topology: &GpuSkinningTopology,
+    destination: &mut [u8],
+) -> BridgeResult<()> {
+    let vertices = model.vertices.as_slice();
+    let update_positions = model.update_positions.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+    for (chunk, gpu_vertex) in destination
         .chunks_exact_mut(GPU_VERTEX_STRIDE)
         .zip(&topology.vertices)
     {
-        let index = gpu_vertex.source_vertex as usize;
-        let source = model
-            .vertices
-            .get(index)
-            .ok_or_else(|| BridgeError::InvalidData(format!("GPU 顶点源索引越界: {index}")))?;
-        let position = model
-            .update_positions
-            .get(index)
-            .copied()
-            .unwrap_or(source.position);
-        let uv = model.update_uvs.get(index).copied().unwrap_or(source.uv);
+        encode_gpu_frame_vertex(gpu_vertex, vertices, update_positions, update_uvs, chunk)?;
+    }
+    Ok(())
+}
 
-        put_f32(chunk, 0, position.x);
-        put_f32(chunk, 4, position.y);
-        put_f32(chunk, 8, position.z);
-        chunk[12..16].copy_from_slice(&gpu_vertex.weights);
-        put_f32(chunk, 16, uv.x);
-        put_f32(chunk, 20, uv.y);
-        put_u16(chunk, 24, gpu_vertex.local_bones[0]);
-        put_u16(chunk, 26, gpu_vertex.local_bones[1]);
-        put_u16(chunk, 28, gpu_vertex.local_bones[2]);
-        put_u16(chunk, 30, gpu_vertex.local_bones[3]);
-        chunk[32] = quantize_normal(source.normal.x) as u8;
-        chunk[33] = quantize_normal(source.normal.y) as u8;
-        chunk[34] = quantize_normal(source.normal.z) as u8;
-        chunk[35] = 0;
+fn copy_gpu_frame_vertices_parallel(
+    model: &MmdModel,
+    topology: &GpuSkinningTopology,
+    destination: &mut [u8],
+) -> BridgeResult<()> {
+    let vertices = model.vertices.as_slice();
+    let update_positions = model.update_positions.as_slice();
+    let update_uvs = model.update_uvs.as_slice();
+    destination
+        .par_chunks_exact_mut(GPU_VERTEX_STRIDE)
+        .zip(topology.vertices.par_iter())
+        .try_for_each(|(chunk, gpu_vertex)| {
+            encode_gpu_frame_vertex(gpu_vertex, vertices, update_positions, update_uvs, chunk)
+        })
+}
+
+pub fn copy_gpu_frame_vertices(model: &MmdModel, destination: &mut [u8]) -> BridgeResult<usize> {
+    let topology = require_gpu_topology(model)?;
+    let vertex_count = topology.vertices.len();
+    let byte_count = checked_size(vertex_count, GPU_VERTEX_STRIDE)?;
+    let destination = require_direct_destination(Some(destination), byte_count)?;
+
+    if vertex_count >= PARALLEL_VERTEX_THRESHOLD {
+        copy_gpu_frame_vertices_parallel(model, &topology, &mut destination[..byte_count])?;
+    } else {
+        copy_gpu_frame_vertices_serial(model, &topology, &mut destination[..byte_count])?;
     }
 
     Ok(byte_count)
@@ -1875,6 +1918,96 @@ mod tests {
             assert_eq!(serial, parallel, "serial vs parallel mismatch for count={count}");
             assert_eq!(dispatch, serial, "dispatch vs serial mismatch for count={count}");
         }
+    }
+
+    #[test]
+    fn copy_gpu_frame_vertices_serial_and_parallel_should_match_and_check_bounds() {
+        for count in [0_usize, 1, 4095, 4096, 4097] {
+            let mut model = build_varied_vertex_model(count);
+            model.weights = (0..count)
+                .map(|i| VertexWeight::Bdef2 {
+                    bones: [0, 1],
+                    weight: (i % 101) as f32 / 100.0,
+                })
+                .collect();
+            let mut root = crate::skeleton::BoneLink::new("root".to_string());
+            root.parent_index = -1;
+            let mut child = crate::skeleton::BoneLink::new("child".to_string());
+            child.parent_index = 0;
+            model.bone_manager.add_bone(root);
+            model.bone_manager.add_bone(child);
+            model.bone_manager.build_hierarchy();
+            model.materials = vec![MmdMaterial::default()];
+
+            let mut indices = Vec::new();
+            if count > 0 {
+                let mut i = 0_usize;
+                while i + 2 < count {
+                    indices.push(i as u32);
+                    indices.push((i + 1) as u32);
+                    indices.push((i + 2) as u32);
+                    i += 3;
+                }
+                if i < count {
+                    let a = count.saturating_sub(3) as u32;
+                    let b = count.saturating_sub(2) as u32;
+                    let c = (count - 1) as u32;
+                    indices.extend_from_slice(&[a, b, c]);
+                }
+            }
+            model.submeshes = vec![SubMesh::new(0, indices.len() as u32, 0)];
+            model.indices = indices;
+            model.init_material_visibility();
+
+            let topology = model
+                .gpu_skinning_topology()
+                .expect("GPU topology should build");
+            let byte_count = topology.vertices.len() * GPU_VERTEX_STRIDE;
+
+            let mut serial = vec![0xCC_u8; byte_count];
+            let mut parallel = vec![0xDD_u8; byte_count];
+            let mut dispatch = vec![0xEE_u8; byte_count];
+
+            copy_gpu_frame_vertices_serial(&model, &topology, &mut serial)
+                .expect("serial GPU copy should succeed");
+            copy_gpu_frame_vertices_parallel(&model, &topology, &mut parallel)
+                .expect("parallel GPU copy should succeed");
+            let written = copy_gpu_frame_vertices(&model, &mut dispatch)
+                .expect("dispatch GPU copy should succeed");
+
+            assert_eq!(written, byte_count, "count={count}");
+            assert_eq!(serial, parallel, "GPU serial vs parallel mismatch for count={count}");
+            assert_eq!(dispatch, serial, "GPU dispatch vs serial mismatch for count={count}");
+        }
+
+        // 验证越界 source_vertex 在串行与并行路径下都严格返回 InvalidData
+        let model = build_varied_vertex_model(4);
+        let bad_vertices = (0..PARALLEL_VERTEX_THRESHOLD)
+            .map(|i| crate::model::GpuSkinningVertex {
+                source_vertex: if i == PARALLEL_VERTEX_THRESHOLD - 1 {
+                    99
+                } else {
+                    (i % 4) as u32
+                },
+                local_bones: [0, 0, 0, 0],
+                weights: [255, 0, 0, 0],
+            })
+            .collect();
+        let bad_topology = GpuSkinningTopology {
+            vertices: bad_vertices,
+            indices: Vec::new(),
+            palette_bones: Vec::new(),
+            draws: Vec::new(),
+        };
+        let mut buf = vec![0_u8; PARALLEL_VERTEX_THRESHOLD * GPU_VERTEX_STRIDE];
+        assert!(matches!(
+            copy_gpu_frame_vertices_serial(&model, &bad_topology, &mut buf),
+            Err(BridgeError::InvalidData(_))
+        ));
+        assert!(matches!(
+            copy_gpu_frame_vertices_parallel(&model, &bad_topology, &mut buf),
+            Err(BridgeError::InvalidData(_))
+        ));
     }
 
     #[test]

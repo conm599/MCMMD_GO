@@ -17,6 +17,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MmdGpuDrawDeviceTest {
@@ -155,6 +157,44 @@ class MmdGpuDrawDeviceTest {
                 paletteStaging, paletteStaging.capacity(), commands, 4 * matrixBytes, null);
         assertEquals(0, span.totalBytes());
         assertFalse(span.packed());
+    }
+
+    @Test
+    void shouldSkipToonOutlineForLowPrecisionCrowdMobsAndRespectExistingConditions() {
+        assertTrue(MmdGpuDrawDevice.shouldEmitToonOutline(false, true, true, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldEmitToonOutline(false, true, true, true, false));
+        assertFalse(MmdGpuDrawDevice.shouldEmitToonOutline(true, true, true, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldEmitToonOutline(false, false, true, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldEmitToonOutline(false, true, false, true, true));
+        assertFalse(MmdGpuDrawDevice.shouldEmitToonOutline(false, true, true, false, true));
+    }
+
+    @Test
+    void shouldReuseAndGrowSharedDirectBufferWithLittleEndianOrder() {
+        ByteBuffer empty = MmdGpuDrawDevice.growDirectBuffer(null, 0);
+        assertTrue(empty.isDirect());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, empty.order());
+        assertEquals(0, empty.capacity());
+
+        ByteBuffer initial = MmdGpuDrawDevice.growDirectBuffer(null, 100);
+        assertTrue(initial.isDirect());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, initial.order());
+        assertEquals(100, initial.capacity());
+
+        assertSame(initial, MmdGpuDrawDevice.growDirectBuffer(initial, 64));
+        assertSame(initial, MmdGpuDrawDevice.growDirectBuffer(initial, 100));
+
+        ByteBuffer doubled = MmdGpuDrawDevice.growDirectBuffer(initial, 120);
+        assertTrue(doubled.isDirect());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, doubled.order());
+        assertEquals(200, doubled.capacity());
+
+        ByteBuffer jumped = MmdGpuDrawDevice.growDirectBuffer(doubled, 1000);
+        assertTrue(jumped.isDirect());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, jumped.order());
+        assertEquals(1000, jumped.capacity());
+
+        assertThrows(IllegalArgumentException.class, () -> MmdGpuDrawDevice.growDirectBuffer(null, -1));
     }
 
     private static NativeDrawCommand command(int flags) {

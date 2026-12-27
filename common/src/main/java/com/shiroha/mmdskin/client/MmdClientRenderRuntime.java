@@ -40,6 +40,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
     private static volatile MmdClientRenderRuntime installed;
 
     private final ExecutorService modelLoadExecutor;
+    private final ExecutorService textureLoadExecutor;
     private final ModelRepository models;
     private final AnimationRepository animations;
     private final ModelAnimationController animationController;
@@ -63,7 +64,21 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
                                   FrameRenderQueue frameQueue,
                                   TextureRepository textures,
                                   MmdGpuDrawDevice drawDevice) {
+        this(modelLoadExecutor, null, models, animations, animationController,
+                frameUpdater, frameQueue, textures, drawDevice);
+    }
+
+    public MmdClientRenderRuntime(ExecutorService modelLoadExecutor,
+                                  ExecutorService textureLoadExecutor,
+                                  ModelRepository models,
+                                  AnimationRepository animations,
+                                  ModelAnimationController animationController,
+                                  MmdFrameUpdater frameUpdater,
+                                  FrameRenderQueue frameQueue,
+                                  TextureRepository textures,
+                                  MmdGpuDrawDevice drawDevice) {
         this.modelLoadExecutor = Objects.requireNonNull(modelLoadExecutor, "modelLoadExecutor");
+        this.textureLoadExecutor = textureLoadExecutor;
         this.models = Objects.requireNonNull(models, "models");
         this.animations = Objects.requireNonNull(animations, "animations");
         this.animationController = Objects.requireNonNull(animationController, "animationController");
@@ -81,8 +96,14 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
 
     public static MmdClientRenderRuntime createDefault() {
         synchronizePhysicsConfig();
-        ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
+        // 模型加载与贴图解码分离线程池，避免群体刷怪时重型 PMX/物理构建堵死贴图解码。
+        ExecutorService modelExecutor = Executors.newFixedThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "mmdskin-model-loader");
+            thread.setDaemon(true);
+            return thread;
+        });
+        ExecutorService textureExecutor = Executors.newFixedThreadPool(2, runnable -> {
+            Thread thread = new Thread(runnable, "mmdskin-texture-loader");
             thread.setDaemon(true);
             return thread;
         });
@@ -93,7 +114,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
                 new NativeTextureBridgeAdapter(nativeData),
                 new MinecraftTextureDevice(),
                 new NativeTexturePathResolver(nativeData),
-                executor,
+                textureExecutor,
                 Clock.systemUTC(),
                 Duration.ofSeconds(30),
                 Duration.ofSeconds(5),
@@ -104,12 +125,13 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
                 NativePortAdapters.animation(),
                 NativePortAdapters.model(),
                 NativePortAdapters.modelMatrix(),
-                executor,
+                modelExecutor,
                 Clock.systemUTC(),
                 Duration.ofSeconds(5),
                 drawDevice::releaseModel,
+                animations::invalidate,
                 new NativeModelBoundsLoader(nativeData));
-        return new MmdClientRenderRuntime(executor, models, animations, animationController,
+        return new MmdClientRenderRuntime(modelExecutor, textureExecutor, models, animations, animationController,
                 new MmdFrameUpdater(new MmdModelFramePreparation(animationController)),
                 new FrameRenderQueue(), textures, drawDevice);
     }
@@ -196,8 +218,11 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
     public void beginFrame(float deltaTicks) {
         frameQueue.clear();
         firstPerson.beginFrame();
-        physicsBudget.beginFrame(ConfigManager.getMaxPhysicsModelsPerFrame());
+        physicsBudget.beginFrame(
+                ConfigManager.getMaxPhysicsModelsPerFrame(),
+                ConfigManager.getMaxVisibleModelsPerFrame());
         frameId++;
+        models.beginFrame(frameId);
         frameDeltaSeconds = deltaTicksToSeconds(deltaTicks);
     }
 
@@ -272,6 +297,9 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
         drawDevice.close();
         textures.close();
         modelLoadExecutor.shutdownNow();
+        if (textureLoadExecutor != null && textureLoadExecutor != modelLoadExecutor) {
+            textureLoadExecutor.shutdownNow();
+        }
         if (installed == this) {
             installed = null;
         }

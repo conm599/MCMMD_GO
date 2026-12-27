@@ -25,6 +25,7 @@ import com.shiroha.mmdskin.client.draw.MmdDrawRequest;
 import com.shiroha.mmdskin.client.draw.PipelineVariant;
 import com.shiroha.mmdskin.client.frame.MmdRenderSnapshot;
 import com.shiroha.mmdskin.client.metrics.ModelGpuMetricsPort;
+import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.client.texture.MinecraftTextureResource;
 import com.shiroha.mmdskin.client.texture.TextureKey;
 import com.shiroha.mmdskin.client.texture.TextureLease;
@@ -98,6 +99,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private GpuSampler sampler;
     private GpuBuffer uniformBuffer;
     private ByteBuffer uniformStaging;
+    private ByteBuffer sharedVertexUploadStaging;
     private GpuTexture preTranslucentDepth;
     private GpuTextureView preTranslucentDepthView;
     private GpuFormat preTranslucentDepthFormat;
@@ -635,6 +637,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 }
                 boolean guiContext = isTargetOverride
                         || request.snapshot().context() == MmdRenderSnapshot.Context.INVENTORY;
+                boolean animationMorphEnabled = !(request.model() instanceof MmdModelInstance modelInstance)
+                        || modelInstance.isAnimationMorphEvaluationEnabled();
                 boolean deferCpuVertices = irisMode && !guiContext && !description.gpuSkinningActive();
                 GpuMesh mesh = meshes.computeIfAbsent(request.model().modelInstanceId(), ignored -> new GpuMesh(nextMeshId++));
                 mesh.prepare(nativeData, encoder, request, description, deferCpuVertices);
@@ -662,8 +666,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                 resolvedView, resolvedViewKey, textureLease, transparent, distanceSquared,
                                 sequence++, false, guiContext, -1, 0));
                         leaseStored = true;
-                        if (!guiContext && toon && uniforms.outlineEnabled()
-                                && (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0
+                        if (shouldEmitToonOutline(
+                                guiContext,
+                                toon,
+                                uniforms.outlineEnabled(),
+                                (command.flags() & NativeDrawCommand.FLAG_OUTLINE) != 0,
+                                animationMorphEnabled)
                                 && mesh.ensureOutlineIndexBuffer(request.model().nativeHandle()) != null) {
                             draws.add(new PreparedDraw(request, modelMatrix, mesh, command, commandIndex,
                                     PipelineVariant.TOON_OUTLINE,
@@ -807,6 +815,24 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             uniformStaging = ByteBuffer.allocateDirect(stride).order(ByteOrder.LITTLE_ENDIAN);
         }
         return uniformBuffer;
+    }
+
+    static ByteBuffer growDirectBuffer(ByteBuffer current, int requiredBytes) {
+        if (requiredBytes < 0) {
+            throw new IllegalArgumentException("requiredBytes must be non-negative: " + requiredBytes);
+        }
+        if (current != null && current.capacity() >= requiredBytes) {
+            return current;
+        }
+        int previous = current == null ? 0 : current.capacity();
+        int doubled = previous > Integer.MAX_VALUE / 2 ? Integer.MAX_VALUE : previous * 2;
+        return ByteBuffer.allocateDirect(Math.max(requiredBytes, doubled))
+                .order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private ByteBuffer acquireSharedVertexUploadStaging(int bytes) {
+        sharedVertexUploadStaging = growDirectBuffer(sharedVertexUploadStaging, bytes);
+        return sharedVertexUploadStaging;
     }
 
     private static com.mojang.blaze3d.buffers.GpuBufferSlice[] buildIrisDrawTransforms(
@@ -1174,6 +1200,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         return doubleSided ? PipelineVariant.OPAQUE_DOUBLE_SIDED : PipelineVariant.OPAQUE;
     }
 
+    static boolean shouldEmitToonOutline(boolean guiContext, boolean toon, boolean outlineEnabled,
+                                         boolean hasOutlineFlag, boolean animationMorphEnabled) {
+        return !guiContext && toon && outlineEnabled && hasOutlineFlag && animationMorphEnabled;
+    }
+
     private static boolean isToon(PipelineVariant variant) {
         return variant == PipelineVariant.TOON
                 || variant == PipelineVariant.TOON_DOUBLE_SIDED
@@ -1351,6 +1382,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             uniformBuffer = null;
         }
         uniformStaging = null;
+        sharedVertexUploadStaging = null;
     }
 
     static BonePaletteBatchSpan packBonePaletteBatch(ByteBuffer paletteStaging, int paletteBytes,
@@ -1530,13 +1562,22 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 return;
             }
             int bytes = latestVertexBytes;
-            vertexStaging.clear().limit(bytes);
+            ByteBuffer staging;
+            if (gpuSkinning) {
+                staging = acquireSharedVertexUploadStaging(bytes);
+            } else {
+                if (vertexStaging == null || vertexStaging.capacity() < bytes) {
+                    vertexStaging = direct(bytes);
+                }
+                staging = vertexStaging;
+            }
+            staging.clear().limit(bytes);
             requireWritten("copyFrameVertices",
-                    nativeData.copyFrameVertices(latestModelHandle, vertexStaging),
+                    nativeData.copyFrameVertices(latestModelHandle, staging),
                     bytes);
-            vertexStaging.position(0);
-            vertexStaging.limit(bytes);
-            encoder.writeToBuffer(vertexBuffer.slice(), vertexStaging);
+            staging.position(0);
+            staging.limit(bytes);
+            encoder.writeToBuffer(vertexBuffer.slice(), staging);
             recordVertexUpload(bytes);
             uploadedRevision = latestVertexRevision;
         }
@@ -1614,7 +1655,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             vertexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD dynamic vertices " + modelHandle,
                     GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, description.vertexBufferBytes());
-            vertexStaging = direct(description.vertexBufferBytes());
+            // GPU 蒙皮路径不上传 CPU 顶点，避免常驻持有大块堆外 DirectByteBuffer；回退时按需分配。
+            vertexStaging = gpuSkinning ? null : direct(description.vertexBufferBytes());
             commandStaging = direct(Math.multiplyExact(description.drawCommandCount(), NativeDrawCommand.BYTES));
             paletteStaging = direct(description.paletteBufferBytes());
             if (gpuSkinning) {
@@ -1664,6 +1706,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 boneBuffer.close();
                 boneBuffer = null;
             }
+            vertexStaging = null;
+            indexStaging = null;
         }
 
         private long estimatedGpuBytes() {

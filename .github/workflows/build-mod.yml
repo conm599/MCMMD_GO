@@ -5,16 +5,238 @@ on:
     tags:
       - 'v*'
   pull_request:
-    branches: [main, port/26.3]
+    branches: [main, port/26.2]
   workflow_dispatch:
+    inputs:
+      force_rebuild_rust:
+        description: '忽略跨分支缓存，强制重新编译全部 Rust 原生库'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
+  # 变更 rustc 版本、构建标志或打包内容时递增前缀，一键失效旧缓存
+  NATIVE_CACHE_SCHEMA: r1
 
 jobs:
+  # ==================== 前置：按 rust_engine 树哈希复用原生库 ====================
+  prepare-natives:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      cache_key: ${{ steps.check.outputs.cache_key }}
+      has_windows_x64: ${{ steps.check.outputs.has_windows_x64 }}
+      has_windows_arm64: ${{ steps.check.outputs.has_windows_arm64 }}
+      has_linux_x64: ${{ steps.check.outputs.has_linux_x64 }}
+      has_linux_arm64: ${{ steps.check.outputs.has_linux_arm64 }}
+      has_linux_loongarch64: ${{ steps.check.outputs.has_linux_loongarch64 }}
+      has_linux_riscv64: ${{ steps.check.outputs.has_linux_riscv64 }}
+      has_macos: ${{ steps.check.outputs.has_macos }}
+      has_android_arm64: ${{ steps.check.outputs.has_android_arm64 }}
+      has_android_amd64: ${{ steps.check.outputs.has_android_amd64 }}
+      need_windows_x64: ${{ steps.check.outputs.need_windows_x64 }}
+      need_windows_arm64: ${{ steps.check.outputs.need_windows_arm64 }}
+      need_linux_x64: ${{ steps.check.outputs.need_linux_x64 }}
+      need_linux_arm64: ${{ steps.check.outputs.need_linux_arm64 }}
+      need_linux_loongarch64: ${{ steps.check.outputs.need_linux_loongarch64 }}
+      need_linux_riscv64: ${{ steps.check.outputs.need_linux_riscv64 }}
+      need_macos: ${{ steps.check.outputs.need_macos }}
+      need_android_arm64: ${{ steps.check.outputs.need_android_arm64 }}
+      need_android_amd64: ${{ steps.check.outputs.need_android_amd64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Probe cached native artifacts by rust_engine tree hash
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild_rust || false }}
+        run: |
+          set -euo pipefail
+          RUST_HASH=$(git rev-parse HEAD:rust_engine | cut -c1-12)
+          CACHE_KEY="${NATIVE_CACHE_SCHEMA}-${RUST_HASH}"
+          echo "cache_key=${CACHE_KEY}" >> "$GITHUB_OUTPUT"
+          echo "rust_engine 缓存键: ${CACHE_KEY} (force=${FORCE_REBUILD})"
+
+          restore_one() {
+            local name="$1"
+            shift
+            local cached="cached-${name}-${CACHE_KEY}"
+            local out="restored/${name}"
+
+            if [ "${FORCE_REBUILD}" = "true" ]; then
+              return 1
+            fi
+
+            local art_id
+            art_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${cached}&per_page=10"               --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+            if [ -z "${art_id}" ]; then
+              echo "MISS  ${name} (${cached})"
+              return 1
+            fi
+
+            local zip_path="/tmp/${cached}.zip"
+            rm -rf "${out}" "${zip_path}"
+            mkdir -p "${out}"
+            if ! gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip" > "${zip_path}" 2>/dev/null; then
+              echo "WARN  ${name} 下载失败 (id=${art_id})，回退到重新编译"
+              rm -rf "${out}" "${zip_path}"
+              return 1
+            fi
+            if ! unzip -oq "${zip_path}" -d "${out}"; then
+              echo "WARN  ${name} 解压失败，回退到重新编译"
+              rm -rf "${out}" "${zip_path}"
+              return 1
+            fi
+            rm -f "${zip_path}"
+
+            for expected in "$@"; do
+              if [ ! -s "${out}/${expected}" ]; then
+                echo "WARN  ${name} 缺少必要文件 ${expected}，回退到重新编译"
+                rm -rf "${out}"
+                return 1
+              fi
+            done
+
+            echo "HIT   ${name} (artifact id=${art_id})"
+            return 0
+          }
+
+          check_single() {
+            local key="$1"
+            local name="$2"
+            shift 2
+            if restore_one "${name}" "$@"; then
+              echo "has_${key}=true" >> "$GITHUB_OUTPUT"
+              echo "need_${key}=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "has_${key}=false" >> "$GITHUB_OUTPUT"
+              echo "need_${key}=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          check_single windows_x64       native-windows-x64       mmd_engine.dll
+          check_single windows_arm64     native-windows-arm64     mmd_engine.dll
+          check_single linux_x64         native-linux-x64         libmmd_engine.so
+          check_single linux_arm64       native-linux-arm64       libmmd_engine.so
+          check_single linux_loongarch64 native-linux-loongarch64 libmmd_engine.so
+          check_single linux_riscv64     native-linux-riscv64     libmmd_engine.so
+          check_single android_arm64     native-android-arm64     libmmd_engine.so libc++_shared.so
+          check_single android_amd64     native-android-amd64     libmmd_engine.so libc++_shared.so
+
+          # macOS 两个架构共用同一个 macos-latest 任务，必须同时命中才跳过该任务
+          if restore_one native-macos-arm64 libmmd_engine.dylib && restore_one native-macos-x64 libmmd_engine.dylib; then
+            echo "has_macos=true" >> "$GITHUB_OUTPUT"
+            echo "need_macos=false" >> "$GITHUB_OUTPUT"
+          else
+            rm -rf restored/native-macos-arm64 restored/native-macos-x64
+            echo "has_macos=false" >> "$GITHUB_OUTPUT"
+            echo "need_macos=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Re-publish cached native-windows-x64
+        if: steps.check.outputs.has_windows_x64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-x64
+          path: restored/native-windows-x64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-windows-arm64
+        if: steps.check.outputs.has_windows_arm64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-arm64
+          path: restored/native-windows-arm64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-linux-x64
+        if: steps.check.outputs.has_linux_x64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-x64
+          path: restored/native-linux-x64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-linux-arm64
+        if: steps.check.outputs.has_linux_arm64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-arm64
+          path: restored/native-linux-arm64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-linux-loongarch64
+        if: steps.check.outputs.has_linux_loongarch64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-loongarch64
+          path: restored/native-linux-loongarch64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-linux-riscv64
+        if: steps.check.outputs.has_linux_riscv64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-riscv64
+          path: restored/native-linux-riscv64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-macos-arm64
+        if: steps.check.outputs.has_macos == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-arm64
+          path: restored/native-macos-arm64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-macos-x64
+        if: steps.check.outputs.has_macos == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-x64
+          path: restored/native-macos-x64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-android-arm64
+        if: steps.check.outputs.has_android_arm64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-android-arm64
+          path: restored/native-android-arm64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Re-publish cached native-android-amd64
+        if: steps.check.outputs.has_android_amd64 == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-android-amd64
+          path: restored/native-android-amd64/*
+          retention-days: 14
+          if-no-files-found: error
+
   # ==================== Rust 原生库构建 ====================
   build-rust-windows-x64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_windows_x64 == 'true'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +251,12 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: windows-x64
+
       - name: Build Windows x64 DLL
         run: cargo build --release --manifest-path rust_engine/Cargo.toml
 
@@ -37,9 +265,22 @@ jobs:
         with:
           name: native-windows-x64
           path: rust_engine/target/release/mmd_engine.dll
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-windows-x64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/release/mmd_engine.dll
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-windows-arm64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_windows_arm64 == 'true'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +296,12 @@ jobs:
           toolchain: 1.99.1
           targets: aarch64-pc-windows-msvc
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: windows-arm64
+
       - name: Build Windows ARM64 DLL
         run: cargo build --release --manifest-path rust_engine/Cargo.toml --target aarch64-pc-windows-msvc
 
@@ -63,9 +310,22 @@ jobs:
         with:
           name: native-windows-arm64
           path: rust_engine/target/aarch64-pc-windows-msvc/release/mmd_engine.dll
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-windows-arm64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/aarch64-pc-windows-msvc/release/mmd_engine.dll
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-linux-x64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_linux_x64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,6 +340,12 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: linux-x64
+
       - name: Run Rust unit tests
         run: cargo test --manifest-path rust_engine/Cargo.toml
 
@@ -91,9 +357,22 @@ jobs:
         with:
           name: native-linux-x64
           path: rust_engine/target/release/libmmd_engine.so
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-linux-x64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/release/libmmd_engine.so
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-linux-arm64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_linux_arm64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,6 +387,12 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: aarch64-unknown-linux-gnu
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: linux-arm64
 
       - name: Install cross-compilation tools
         run: |
@@ -126,9 +411,22 @@ jobs:
         with:
           name: native-linux-arm64
           path: rust_engine/target/aarch64-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-linux-arm64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/aarch64-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-linux-loongarch64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_linux_loongarch64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,19 +442,18 @@ jobs:
           toolchain: 1.99.1
           targets: loongarch64-unknown-linux-gnu
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: linux-loongarch64
+
       - name: Install LoongArch64 cross-compilation tools
         run: |
           sudo apt-get update
           sudo apt-get install gcc-14-loongarch64-linux-gnu g++-14-loongarch64-linux-gnu -y
-          sudo update-alternatives \
-            --install /usr/bin/loongarch64-linux-gnu-gcc loongarch64-linux-gnu-gcc /usr/bin/loongarch64-linux-gnu-gcc-14 100 \
-            --slave /usr/bin/loongarch64-linux-gnu-g++ loongarch64-linux-gnu-g++ /usr/bin/loongarch64-linux-gnu-g++-14 \
-            --slave /usr/bin/loongarch64-linux-gnu-gcc-ar loongarch64-linux-gnu-gcc-ar /usr/bin/loongarch64-linux-gnu-gcc-ar-14 \
-            --slave /usr/bin/loongarch64-linux-gnu-gcc-nm loongarch64-linux-gnu-gcc-nm /usr/bin/loongarch64-linux-gnu-gcc-nm-14 \
-            --slave /usr/bin/loongarch64-linux-gnu-gcc-ranlib loongarch64-linux-gnu-gcc-ranlib /usr/bin/loongarch64-linux-gnu-gcc-ranlib-14 \
-            --slave /usr/bin/loongarch64-linux-gnu-gcov loongarch64-linux-gnu-gcov /usr/bin/loongarch64-linux-gnu-gcov-14
-          sudo update-alternatives \
-            --install /usr/bin/loongarch64-linux-gnu-cpp loongarch64-linux-gnu-cpp /usr/bin/loongarch64-linux-gnu-cpp-14 100
+          sudo update-alternatives             --install /usr/bin/loongarch64-linux-gnu-gcc loongarch64-linux-gnu-gcc /usr/bin/loongarch64-linux-gnu-gcc-14 100             --slave /usr/bin/loongarch64-linux-gnu-g++ loongarch64-linux-gnu-g++ /usr/bin/loongarch64-linux-gnu-g++-14             --slave /usr/bin/loongarch64-linux-gnu-gcc-ar loongarch64-linux-gnu-gcc-ar /usr/bin/loongarch64-linux-gnu-gcc-ar-14             --slave /usr/bin/loongarch64-linux-gnu-gcc-nm loongarch64-linux-gnu-gcc-nm /usr/bin/loongarch64-linux-gnu-gcc-nm-14             --slave /usr/bin/loongarch64-linux-gnu-gcc-ranlib loongarch64-linux-gnu-gcc-ranlib /usr/bin/loongarch64-linux-gnu-gcc-ranlib-14             --slave /usr/bin/loongarch64-linux-gnu-gcov loongarch64-linux-gnu-gcov /usr/bin/loongarch64-linux-gnu-gcov-14
+          sudo update-alternatives             --install /usr/bin/loongarch64-linux-gnu-cpp loongarch64-linux-gnu-cpp /usr/bin/loongarch64-linux-gnu-cpp-14 100
 
       - name: Build Linux LoongArch64 SO
         run: cargo build --release --manifest-path rust_engine/Cargo.toml --target loongarch64-unknown-linux-gnu
@@ -171,9 +468,22 @@ jobs:
         with:
           name: native-linux-loongarch64
           path: rust_engine/target/loongarch64-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-linux-loongarch64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/loongarch64-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-linux-riscv64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_linux_riscv64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,6 +498,12 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: riscv64gc-unknown-linux-gnu
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: linux-riscv64
 
       - name: Install RISC-V 64 cross-compilation tools
         run: |
@@ -207,9 +523,22 @@ jobs:
         with:
           name: native-linux-riscv64
           path: rust_engine/target/riscv64gc-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-linux-riscv64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/riscv64gc-unknown-linux-gnu/release/libmmd_engine.so
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-macos-arm64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_macos == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -225,6 +554,12 @@ jobs:
           toolchain: 1.99.1
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: macos-universal
+
       - name: Build macOS ARM64 dylib
         run: cargo build --release --manifest-path rust_engine/Cargo.toml --target aarch64-apple-darwin
 
@@ -236,15 +571,38 @@ jobs:
         with:
           name: native-macos-arm64
           path: rust_engine/target/aarch64-apple-darwin/release/libmmd_engine.dylib
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache (macOS ARM64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-macos-arm64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/aarch64-apple-darwin/release/libmmd_engine.dylib
+          retention-days: 90
+          if-no-files-found: error
 
       - name: Upload macOS x64 artifact
         uses: actions/upload-artifact@v4
         with:
           name: native-macos-x64
           path: rust_engine/target/x86_64-apple-darwin/release/libmmd_engine.dylib
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache (macOS x64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-macos-x64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: rust_engine/target/x86_64-apple-darwin/release/libmmd_engine.dylib
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-android-arm64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_android_arm64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -259,6 +617,12 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: android-arm64
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -275,14 +639,35 @@ jobs:
           CXX_aarch64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++
           AR_aarch64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
 
+      - name: Stage Android ARM64 natives (incl. libc++_shared.so)
+        env:
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p staged-android-arm64
+          cp rust_engine/target/aarch64-linux-android/release/libmmd_engine.so staged-android-arm64/
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" staged-android-arm64/
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: native-android-arm64
-          path: rust_engine/target/aarch64-linux-android/release/libmmd_engine.so
+          path: staged-android-arm64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-android-arm64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: staged-android-arm64/*
+          retention-days: 90
+          if-no-files-found: error
 
   build-rust-android-amd64:
+    needs: prepare-natives
+    if: needs.prepare-natives.outputs.need_android_amd64 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -297,6 +682,12 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_engine
+          shared-key: android-amd64
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -313,16 +704,36 @@ jobs:
           CXX_x86_64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang++
           AR_x86_64_linux_android: ${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
 
+      - name: Stage Android AMD64 natives (incl. libc++_shared.so)
+        env:
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p staged-android-amd64
+          cp rust_engine/target/x86_64-linux-android/release/libmmd_engine.so staged-android-amd64/
+          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" staged-android-amd64/
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: native-android-amd64
-          path: rust_engine/target/x86_64-linux-android/release/libmmd_engine.so
+          path: staged-android-amd64/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Save cross-branch cache
+        uses: actions/upload-artifact@v4
+        with:
+          name: cached-native-android-amd64-${{ needs.prepare-natives.outputs.cache_key }}
+          path: staged-android-amd64/*
+          retention-days: 90
+          if-no-files-found: error
 
   # ==================== Java 模组构建（轻量版：仅包含常用平台） ====================
   build-java:
-    needs: [build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
+    needs: [prepare-natives, build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
+    if: ${{ !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -335,29 +746,23 @@ jobs:
           echo "mod_version=$MOD_VERSION" >> $GITHUB_OUTPUT
           echo "提取到模组版本: $MOD_VERSION"
 
-      - name: Download native libraries
+      - name: Download Windows x64 native
         uses: actions/download-artifact@v4
         with:
-          pattern: native-*
-          path: native-libs
+          name: native-windows-x64
+          path: common/src/main/resources/natives/windows-x64
 
-      - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
-        id: setup-ndk
+      - name: Download Linux x64 native
+        uses: actions/download-artifact@v4
         with:
-          ndk-version: r27c
+          name: native-linux-x64
+          path: common/src/main/resources/natives/linux-x64
 
-      - name: Copy natives to resources (only Windows/Linux x64 + Android ARM64)
-        env:
-          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          mkdir -p common/src/main/resources/natives/windows-x64
-          mkdir -p common/src/main/resources/natives/linux-x64
-          mkdir -p common/src/main/resources/natives/android-arm64
-          cp native-libs/native-windows-x64/mmd_engine.dll common/src/main/resources/natives/windows-x64/
-          cp native-libs/native-linux-x64/libmmd_engine.so common/src/main/resources/natives/linux-x64/
-          cp native-libs/native-android-arm64/libmmd_engine.so common/src/main/resources/natives/android-arm64/
-          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" common/src/main/resources/natives/android-arm64/
+      - name: Download Android ARM64 native (incl. libc++_shared.so)
+        uses: actions/download-artifact@v4
+        with:
+          name: native-android-arm64
+          path: common/src/main/resources/natives/android-arm64
 
       - name: Setup JDK 25
         uses: actions/setup-java@v4
@@ -384,10 +789,12 @@ jobs:
             !fabric/build/libs/*-sources*.jar
           if-no-files-found: error
 
-
+  # ==================== Java 模组构建（通用版：包含所有平台） ====================
   build-java-universal:
-    needs: [build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64]
+    needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64]
+    if: ${{ !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -406,15 +813,7 @@ jobs:
           pattern: native-*
           path: native-libs
 
-      - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
-        id: setup-ndk
-        with:
-          ndk-version: r27c
-
       - name: Copy ALL natives to resources
-        env:
-          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           mkdir -p common/src/main/resources/natives/windows-x64
           mkdir -p common/src/main/resources/natives/windows-arm64
@@ -434,10 +833,8 @@ jobs:
           cp native-libs/native-linux-riscv64/libmmd_engine.so common/src/main/resources/natives/linux-riscv64/
           cp native-libs/native-macos-x64/libmmd_engine.dylib common/src/main/resources/natives/macos-x64/
           cp native-libs/native-macos-arm64/libmmd_engine.dylib common/src/main/resources/natives/macos-arm64/
-          cp native-libs/native-android-arm64/libmmd_engine.so common/src/main/resources/natives/android-arm64/
-          cp native-libs/native-android-amd64/libmmd_engine.so common/src/main/resources/natives/android-amd64/
-          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" common/src/main/resources/natives/android-arm64/
-          cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" common/src/main/resources/natives/android-amd64/
+          cp native-libs/native-android-arm64/*.so common/src/main/resources/natives/android-arm64/
+          cp native-libs/native-android-amd64/*.so common/src/main/resources/natives/android-amd64/
 
       - name: Setup JDK 25
         uses: actions/setup-java@v4
@@ -451,8 +848,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build & test with Gradle
-        run: ./gradlew :fabric:build --no-daemon
+      # 单元测试已在 build-java 中完整跑过，universal 仅补充多平台原生库打包
+      - name: Build Fabric Universal Mod
+        run: ./gradlew :fabric:build --no-daemon -x test
 
       - name: Rename JARs to universal
         run: |
@@ -461,13 +859,6 @@ jobs:
             case "$f" in *-dev*|*-sources*) continue;; esac
             mv "$f" "${f%.jar}-universal.jar"
           done
-          if [ -d ../../../neoforge/build/libs ]; then
-            cd ../../../neoforge/build/libs
-            for f in MMD-GO-neoforge-*.jar; do
-              case "$f" in *-dev*|*-sources*) continue;; esac
-              mv "$f" "${f%.jar}-universal.jar"
-            done
-          fi
 
       - name: Upload Universal Fabric Mod
         uses: actions/upload-artifact@v4
@@ -477,20 +868,28 @@ jobs:
             fabric/build/libs/*-universal.jar
           if-no-files-found: error
 
-
   # ==================== 统一发布 ====================
   release:
-    needs: [build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-java, build-java-universal]
+    needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-java, build-java-universal]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 15
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download mod artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: MMD-GO-*
+          path: artifacts
+
+      - name: Download native artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
           path: artifacts
 
       - name: Rename artifacts for clarity
@@ -527,6 +926,6 @@ jobs:
             artifacts/native-linux-riscv64/*.so
             artifacts/native-macos-x64/*.dylib
             artifacts/native-macos-arm64/*.dylib
-            artifacts/native-android-arm64/*.so
-            artifacts/native-android-amd64/*.so
+            artifacts/native-android-arm64/libmmd_engine-*.so
+            artifacts/native-android-amd64/libmmd_engine-*.so
           generate_release_notes: true
