@@ -29,6 +29,8 @@ public class EntityAnimState {
     public String[] layerExitStacks;
     public String[] layerLoopStacks;
     public boolean layer1BoneMaskSet;
+    public boolean layer1OneShotSwing;
+    public boolean lastActionWasSwingIntent;
     public int lastHurtTime;
 
     public EntityAnimState(int layerCount) {
@@ -53,6 +55,8 @@ public class EntityAnimState {
             layerExitStacks[i] = null;
             layerLoopStacks[i] = null;
         }
+        layer1OneShotSwing = false;
+        lastActionWasSwingIntent = false;
         lastHurtTime = 0;
     }
 

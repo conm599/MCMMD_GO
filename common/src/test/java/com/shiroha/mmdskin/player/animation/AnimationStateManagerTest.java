@@ -37,4 +37,33 @@ class AnimationStateManagerTest {
                 AnimationStateManager.resolveItemAnimationKeys("minecraft.shield", "Right", ItemUseAnimation.BLOCK, "using")
         );
     }
+
+    @Test
+    void shouldFallbackOtherSwordsToIronSwordSwingAnimation() {
+        assertEquals(
+                List.of("itemActive_minecraft.diamond_sword_Right_swinging",
+                        "itemActive_minecraft.iron_sword_Right_swinging"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.diamond_sword", "Right", ItemUseAnimation.NONE, "swinging")
+        );
+        assertEquals(
+                List.of("itemActive_minecraft.netherite_sword_Right_swinging",
+                        "itemActive_minecraft.iron_sword_Right_swinging"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.netherite_sword", "Right", ItemUseAnimation.NONE, "swinging")
+        );
+        assertEquals(
+                List.of("itemActive_minecraft.iron_sword_Right_swinging"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.iron_sword", "Right", ItemUseAnimation.NONE, "swinging")
+        );
+        // 模组剑（名称不带 _sword，但命中 ItemTags.SWORDS）同样应自动复用挥剑动作
+        assertEquals(
+                List.of("itemActive_modded.katana_Right_swinging",
+                        "itemActive_minecraft.iron_sword_Right_swinging"),
+                PlayerAnimationIntentExtractor.resolveItemAnimationKeys("modded.katana", "Right", ItemUseAnimation.NONE, "swinging", true)
+        );
+        // 非剑物品（不命中标签也不以 _sword 结尾）不复用挥剑动作
+        assertEquals(
+                List.of("itemActive_minecraft.stick_Right_swinging"),
+                PlayerAnimationIntentExtractor.resolveItemAnimationKeys("minecraft.stick", "Right", ItemUseAnimation.NONE, "swinging", false)
+        );
+    }
 }

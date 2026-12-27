@@ -39,36 +39,45 @@ final class MmdClientResourceBootstrap {
 
     private static final String[] UNIVERSAL_SIT_FILES = {"ride.vmd", "onHorse.vmd"};
     private static final String UNIVERSAL_SIT_MARKER = ".universal_sit_v2";
+    private static final String[] NEW_BOW_HOLD_FILES = {"itemActive_minecraft.bow_Left_using.vmd"};
+    private static final String NEW_BOW_HOLD_MARKER = ".bow_hold_v1";
 
     static void initialize() {
         check3DSkinFolder();
         extractResourcePack(PathConstants.getDefaultAnimDir(), "/assets/mmdskin/default_anim/", DEFAULT_ANIM_FILES, "默认旧动画");
         refreshUniversalSitAnimations(PathConstants.getDefaultAnimDir(), "/assets/mmdskin/default_anim/");
         extractResourcePack(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/", DEFAULT_ANIM_NEW_FILES, "默认新动画");
+        refreshVersionedResources(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/",
+                NEW_BOW_HOLD_FILES, NEW_BOW_HOLD_MARKER, "拉弓保持动作");
         extractResourcePack(PathConstants.getRagdollAnimDir(), "/assets/mmdskin/default_ragdoll/", DEFAULT_RAGDOLL_ANIM_FILES, "布娃娃死亡前置动画");
         ensureEntityPlayerDirectory();
     }
 
     /** 一次性用高度修正后的通用坐下动作（25_Sit_坐下.vmd）覆盖旧版 ride.vmd / onHorse.vmd，后续仍保留用户手动替换自由。 */
     private static void refreshUniversalSitAnimations(File targetDir, String resourcePrefix) {
+        refreshVersionedResources(targetDir, resourcePrefix, UNIVERSAL_SIT_FILES, UNIVERSAL_SIT_MARKER, "通用坐下动作");
+    }
+
+    private static void refreshVersionedResources(File targetDir, String resourcePrefix,
+                                                  String[] fileNames, String markerName, String label) {
         PathConstants.ensureDirectoryExists(targetDir);
-        File marker = new File(targetDir, UNIVERSAL_SIT_MARKER);
+        File marker = new File(targetDir, markerName);
         if (marker.exists()) {
             return;
         }
         boolean allCopied = true;
-        for (String fileName : UNIVERSAL_SIT_FILES) {
+        for (String fileName : fileNames) {
             File targetFile = new File(targetDir, fileName);
             try (InputStream is = MmdSkinClient.class.getResourceAsStream(resourcePrefix + fileName)) {
                 if (is != null) {
                     Files.copy(is, targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    MmdSkinClient.logger.info("已更新通用坐下动作: {}", fileName);
+                    MmdSkinClient.logger.info("已更新{}: {}", label, fileName);
                 } else {
                     allCopied = false;
                 }
             } catch (IOException e) {
                 allCopied = false;
-                MmdSkinClient.logger.warn("更新通用坐下动作失败: {}", fileName, e);
+                MmdSkinClient.logger.warn("更新{}失败: {}", label, fileName, e);
             }
         }
         if (allCopied) {

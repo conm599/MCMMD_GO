@@ -44,6 +44,9 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     private volatile float heldItemScale = ModelConfigData.DEFAULT_HELD_ITEM_SCALE;
     private volatile boolean gpuSkinningRequested;
     private volatile boolean gpuSkinningEnabled;
+    private Boolean physicsEnabledCache;
+    private Boolean ridingModeCache;
+    private Boolean animationMorphEvaluationEnabledCache;
     private boolean modelConfigApplied;
     private boolean appliedEyeTrackingEnabled;
     private float appliedEyeMaxAngle;
@@ -235,6 +238,10 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     }
 
     public void setPhysicsEnabled(boolean enabled) {
+        if (physicsEnabledCache != null && physicsEnabledCache == enabled) {
+            return;
+        }
+        physicsEnabledCache = enabled;
         modelRuntime.setPhysicsEnabled(requireOpenHandle(), enabled);
     }
 
@@ -243,7 +250,23 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     }
 
     public void setRidingMode(boolean riding) {
+        if (ridingModeCache != null && ridingModeCache == riding) {
+            return;
+        }
+        ridingModeCache = riding;
         modelAccess.setRidingMode(requireOpenHandle(), riding);
+    }
+
+    public void setAnimationMorphEvaluationEnabled(boolean enabled) {
+        if (Boolean.valueOf(enabled).equals(animationMorphEvaluationEnabledCache)) {
+            return;
+        }
+        animationMorphEvaluationEnabledCache = enabled;
+        modelAccess.setAnimationMorphEvaluationEnabled(requireOpenHandle(), enabled);
+    }
+
+    public boolean isAnimationMorphEvaluationEnabled() {
+        return animationMorphEvaluationEnabledCache == null || animationMorphEvaluationEnabledCache;
     }
 
     /** 读取实时头部相机姿态（模型局部空间 [x, y, z, qx, qy, qz, qw, valid]），返回是否有效。 */

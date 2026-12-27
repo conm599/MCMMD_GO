@@ -120,7 +120,30 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadAnimat
                 register_animation(anim)
             })
         } else {
-            VmdFile::load(file_path).map(|vmd| register_animation(VmdAnimation::from_vmd_file(vmd)))
+            // 按路径 + 文件大小/修改时间共享只读 VmdAnimation，避免同模型多生物重复读盘解析。
+            let meta = std::fs::metadata(file_path).ok();
+            let cached = meta
+                .as_ref()
+                .and_then(|m| NATIVE_RUNTIME.vmd(file_path, m.len(), m.modified().ok()).ok())
+                .flatten();
+            if let Some(shared_anim) = cached {
+                return Ok(NATIVE_RUNTIME.register_shared_animation(shared_anim)?.raw() as jlong);
+            }
+            VmdFile::load(file_path).and_then(|vmd| {
+                let shared_anim = Arc::new(VmdAnimation::from_vmd_file(vmd));
+                if let Some(m) = meta.as_ref() {
+                    let _ = NATIVE_RUNTIME.cache_vmd(
+                        file_path.to_string(),
+                        m.len(),
+                        m.modified().ok(),
+                        shared_anim.clone(),
+                    );
+                }
+                Ok(NATIVE_RUNTIME
+                    .register_shared_animation(shared_anim)
+                    .map(|h| h.raw() as jlong)
+                    .unwrap_or(0))
+            })
         };
 
         match result {
