@@ -201,6 +201,11 @@ public final class NativePortAdapters {
         }
 
         @Override
+        public void setAnimationMorphEvaluationEnabled(long modelHandle, boolean enabled) {
+            NativeBindings.SetAnimationMorphEvaluationEnabled(modelHandle, enabled);
+        }
+
+        @Override
         public int getMaterialCount(long modelHandle) {
             return Math.toIntExact(NativeBindings.GetMaterialCount(modelHandle));
         }

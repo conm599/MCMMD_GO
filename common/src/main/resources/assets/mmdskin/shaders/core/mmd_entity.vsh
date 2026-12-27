@@ -50,11 +50,11 @@ layout(std140) uniform MmdUniforms {
 };
 
 #ifdef MMD_GPU_SKINNING
-// GPU 蒙皮骨骼调色板：48 个 mat4，每个槽位 3072 字节。
+// GPU 蒙皮骨骼调色板：96 个 mat4，每个槽位 6144 字节。
 // 注意：块名必须叫 MmdBones（Java 侧按这个名字绑定），块内成员不能重名，
 // GLSL 不允许块名与成员名相同，故成员用 BoneMatrices。
 layout(std140) uniform MmdBones {
-    mat4 BoneMatrices[48];
+    mat4 BoneMatrices[96];
 };
 #endif
 

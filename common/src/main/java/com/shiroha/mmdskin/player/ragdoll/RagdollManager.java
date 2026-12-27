@@ -1055,7 +1055,7 @@ public final class RagdollManager {
             boolean withinRange = maxPhysDist <= 0.0F
                     || distanceSquared <= (double) maxPhysDist * maxPhysDist;
             if (withinRange && !corpse.physicsFrozen) {
-                runtime.physicsBudget().record(instance.modelInstanceId(), distanceSquared, false);
+                runtime.physicsBudget().record(instance.modelInstanceId(), distanceSquared, false, true);
             }
             instance.setPhysicsEnabled(shouldEnableCorpseSoftPhysics(
                     corpse.physicsFrozen, withinRange, runtime.physicsBudget().isAllowed(instance.modelInstanceId())));

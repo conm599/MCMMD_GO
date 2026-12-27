@@ -15,7 +15,8 @@ mod vrm_morph;
 mod vrm_skeleton;
 
 pub(crate) use gpu_skinning::{
-    GpuSkinningDraw, GpuSkinningError, GpuSkinningTopology, IDENTITY_BONE, MAX_PALETTE_BONES,
+    GpuSkinningDraw, GpuSkinningError, GpuSkinningTopology, GpuSkinningVertex, IDENTITY_BONE,
+    MAX_PALETTE_BONES,
 };
 pub use loader::load_pmx;
 pub use material::MmdMaterial;

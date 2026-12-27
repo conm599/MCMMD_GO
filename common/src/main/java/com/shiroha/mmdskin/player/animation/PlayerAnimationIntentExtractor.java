@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.config.anim.AnimationSlotSource;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -131,16 +132,50 @@ public final class PlayerAnimationIntentExtractor {
         String fallback = hand == InteractionHand.MAIN_HAND
                 ? EntityAnimState.State.SwingRight.propertyName
                 : EntityAnimState.State.SwingLeft.propertyName;
+        String itemId = getItemId(stack);
         ItemUseAnimation useAnimation = stack.getUseAnimation();
-        String itemAnimation = buildItemAnimationKey(getItemId(stack), side, using ? "using" : "swinging");
-        String alternate = using && useAnimation == ItemUseAnimation.BOW
-                ? buildItemAnimationKey(getItemId(stack), "Right".equals(side) ? "Left" : "Right", "using")
-                : null;
+        String handState = using ? "using" : "swinging";
+        boolean swordSwing = !using && isSwordItem(stack, itemId);
+        var candidates = resolveItemAnimationKeys(itemId, side, useAnimation, handState, swordSwing);
+        String itemAnimation = candidates.get(0);
+        String alternate = candidates.size() > 1 ? candidates.get(1) : null;
         String trigger = using ? resolveUseTriggerAnimationName(useAnimation) : null;
         if (trigger != null) {
             return MmdAnimationIntent.Action.play(trigger, itemAnimation, alternate != null ? alternate : fallback, false);
         }
-        return MmdAnimationIntent.Action.play(itemAnimation, alternate, fallback, !using);
+        return MmdAnimationIntent.Action.play(itemAnimation, alternate, fallback, !using && !swordSwing);
+    }
+
+    static java.util.List<String> resolveItemAnimationKeys(String itemName, String activeHand,
+                                                           ItemUseAnimation useAnimation, String handState) {
+        return resolveItemAnimationKeys(itemName, activeHand, useAnimation, handState, isSwordItemId(itemName));
+    }
+
+    static java.util.List<String> resolveItemAnimationKeys(String itemName, String activeHand,
+                                                           ItemUseAnimation useAnimation, String handState,
+                                                           boolean isSword) {
+        java.util.ArrayList<String> keys = new java.util.ArrayList<>(2);
+        keys.add(buildItemAnimationKey(itemName, activeHand, handState));
+        if ("using".equals(handState) && useAnimation == ItemUseAnimation.BOW) {
+            String alternateHand = "Right".equals(activeHand) ? "Left" : "Right";
+            keys.add(buildItemAnimationKey(itemName, alternateHand, handState));
+        } else if ("swinging".equals(handState) && isSword
+                && !"minecraft.iron_sword".equals(itemName)) {
+            // 默认新版挥剑动作仅命名为 iron_sword，其余剑类（优先 ItemTags.SWORDS 标签判定）缺专属动作时自动复用。
+            keys.add(buildItemAnimationKey("minecraft.iron_sword", activeHand, handState));
+        }
+        return java.util.List.copyOf(keys);
+    }
+
+    static boolean isSwordItem(ItemStack stack, String itemId) {
+        if (stack != null && !stack.isEmpty() && stack.is(ItemTags.SWORDS)) {
+            return true;
+        }
+        return isSwordItemId(itemId);
+    }
+
+    static boolean isSwordItemId(String itemId) {
+        return itemId != null && itemId.endsWith("_sword");
     }
 
     static String resolveUseTriggerAnimationName(ItemUseAnimation useAnimation) {
