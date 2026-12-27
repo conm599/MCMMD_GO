@@ -60,7 +60,7 @@ public final class MmdRenderPipelines {
      * 成员顺序必须与 {@code MmdGpuDrawDevice} 写入的顺序完全一致。
      */
     public static final String MMD_UNIFORMS_BLOCK = "MmdUniforms";
-    /** GPU 蒙皮骨骼调色板块名，固定 48 个 mat4。 */
+    /** GPU 蒙皮骨骼调色板块名，固定 96 个 mat4。 */
     public static final String MMD_BONES_BLOCK = "MmdBones";
     /** GPU 蒙皮调色板最大骨骼数，与 native 侧保持一致。 */
     public static final int MAX_PALETTE_BONES = NativeRenderDataPort.MAX_PALETTE_BONES;

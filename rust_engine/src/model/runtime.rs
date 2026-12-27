@@ -185,6 +185,8 @@ pub struct MmdModel {
 
     // 自动眨眼
     auto_blink_enabled: bool,
+    // 是否允许动画层评估 VMD Morph 轨道（默认开启；关闭后仍保留静态/手动 Morph、自动眨眼与死亡闭眼）
+    animation_morph_evaluation_enabled: bool,
     blink_timer: f32,                 // 当前计时器
     blink_interval: f32,              // 眨眼间隔（秒）
     blink_duration: f32,              // 眨眼持续时间（秒）
@@ -219,6 +221,7 @@ pub struct MmdModel {
     // 物理系统
     physics: Option<MMDPhysics>,
     physics_enabled: bool,
+    physics_init_failed: bool,
     riding_mode: bool,
     /// 骨骼变换缓冲区（避免每帧堆分配）
     physics_bone_transforms_buf: Vec<Mat4>,
@@ -355,6 +358,7 @@ impl MmdModel {
             eye_bone_right: None,
             eye_max_angle: 0.35, // 默认约 20 度
             auto_blink_enabled: false,
+            animation_morph_evaluation_enabled: true,
             blink_timer: 0.0,
             blink_interval: 4.0,  // 默认 4 秒眨一次
             blink_duration: 0.15, // 眨眼持续 0.15 秒
@@ -377,6 +381,7 @@ impl MmdModel {
             model_transform: Mat4::IDENTITY,
             physics: None,
             physics_enabled: false,
+            physics_init_failed: false,
             riding_mode: false,
             physics_bone_transforms_buf: Vec::new(),
         ragdoll: None,
@@ -2025,6 +2030,16 @@ impl MmdModel {
         self.auto_blink_enabled
     }
 
+    /// 启用/禁用动画层 VMD Morph 轨道评估
+    pub fn set_animation_morph_evaluation_enabled(&mut self, enabled: bool) {
+        self.animation_morph_evaluation_enabled = enabled;
+    }
+
+    /// 获取动画层 VMD Morph 轨道评估是否启用
+    pub fn animation_morph_evaluation_enabled(&self) -> bool {
+        self.animation_morph_evaluation_enabled
+    }
+
     /// 设置眨眼参数
     pub fn set_blink_params(&mut self, interval: f32, duration: f32) {
         self.blink_interval = interval.max(0.5); // 最小 0.5 秒间隔
@@ -2252,21 +2267,28 @@ impl MmdModel {
         let mut geometry_signature = FNV_OFFSET;
         let mut material_signature = FNV_OFFSET;
         for (index, weight) in self.effective_morph_weights.iter().copied().enumerate() {
-            if weight == 0.0 {
+            // 按 1/255 量化过滤浮点微抖动，避免接近零或亚步长噪声无谓推进 revision
+            let quantized = if weight.is_finite() {
+                (weight * 255.0).round() as i32
+            } else {
+                0
+            };
+            if quantized == 0 {
                 continue;
             }
             let Some(morph) = self.morph_manager.get_morph(index) else {
                 continue;
             };
+            let q_bits = (quantized as u32) as u64;
             if is_geometry_morph(&morph.morph_type) {
                 geometry_signature ^= index as u64;
                 geometry_signature = geometry_signature.wrapping_mul(FNV_PRIME);
-                geometry_signature ^= weight.to_bits() as u64;
+                geometry_signature ^= q_bits;
                 geometry_signature = geometry_signature.wrapping_mul(FNV_PRIME);
             } else if morph.morph_type == MorphType::Material {
                 material_signature ^= index as u64;
                 material_signature = material_signature.wrapping_mul(FNV_PRIME);
-                material_signature ^= weight.to_bits() as u64;
+                material_signature ^= q_bits;
                 material_signature = material_signature.wrapping_mul(FNV_PRIME);
             }
         }
@@ -2505,8 +2527,13 @@ impl MmdModel {
             self.bone_manager.set_all_ik_enabled(false);
         }
 
-        self.animation_layer_manager
-            .evaluate_normalized(&mut self.bone_manager, &mut self.morph_manager);
+        if self.animation_morph_evaluation_enabled {
+            self.animation_layer_manager
+                .evaluate_normalized(&mut self.bone_manager, &mut self.morph_manager);
+        } else {
+            self.animation_layer_manager
+                .evaluate_normalized_bones_only(&mut self.bone_manager, &self.morph_manager);
+        }
 
         self.apply_vpd_bone_overrides();
         self.update_auto_blink(elapsed);
@@ -2587,6 +2614,19 @@ impl MmdModel {
             self.apply_transition_blend(elapsed);
         }
 
+        // 延迟初始化 Bullet3 物理世界：只在真正需要物理步进且全局开关开启时构建。
+        if !self.is_vrm
+            && self.physics_enabled
+            && self.physics.is_none()
+            && !self.rigid_bodies.is_empty()
+            && !self.physics_init_failed
+            && crate::physics::config::get_config().enabled
+        {
+            if !self.init_physics() {
+                self.physics_init_failed = true;
+            }
+        }
+
         let physics_enabled = !self.is_vrm && self.physics_enabled && self.physics.is_some();
         if physics_enabled {
             self.update_physics(elapsed);
@@ -2636,6 +2676,7 @@ impl MmdModel {
 
         self.physics = Some(physics);
         self.physics_enabled = true;
+        self.physics_init_failed = false;
         true
     }
 
@@ -3950,5 +3991,109 @@ mod tests {
         assert_eq!(model.first_person_neck_cut_offset, 0.0);
         model.set_first_person_neck_cut(false, 0.0);
         assert!(!model.is_material_visible(1), "disabling manual plane restores auto hiding");
+    }
+
+    #[test]
+    fn animation_morph_toggle_should_preserve_static_morphs_bones_and_quantize_jitter() {
+        use crate::animation::{
+            BoneKeyframe, BoneMotionTrack, MorphKeyframe, MorphMotionTrack, Motion,
+        };
+        use crate::morph::Morph;
+
+        let mut model = MmdModel::new();
+        assert!(model.animation_morph_evaluation_enabled());
+
+        let mut root = BoneLink::new("センター".to_string());
+        root.parent_index = -1;
+        model.bone_manager.add_bone(root);
+        model.bone_manager.build_hierarchy();
+
+        let smile = Morph::new("にこり".to_string(), MorphType::Vertex);
+        model.morph_manager.add_morph(smile);
+        let static_morph = Morph::new("custom".to_string(), MorphType::Vertex);
+        model.morph_manager.add_morph(static_morph);
+
+        let mut motion = Motion::new();
+        let mut bone_track = BoneMotionTrack::new();
+        bone_track.insert_keyframe(BoneKeyframe::with_transform(
+            0,
+            Vec3::new(1.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        ));
+        bone_track.insert_keyframe(BoneKeyframe::with_transform(
+            30,
+            Vec3::new(3.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        ));
+        motion.bone_tracks.insert("センター".to_string(), bone_track);
+
+        let mut morph_track = MorphMotionTrack::new();
+        morph_track.insert_keyframe(MorphKeyframe::new(0, 0.2));
+        morph_track.insert_keyframe(MorphKeyframe::new(30, 0.9));
+        motion.morph_tracks.insert("にこり".to_string(), morph_track);
+
+        let anim = Arc::new(VmdAnimation::from_motion(motion));
+        model.animation_layer_manager.set_layer_animation(0, Some(anim));
+        model.animation_layer_manager.play_layer(0);
+
+        // 先手动设置静态表情并建立基线 revision
+        model.morph_manager.set_morph_weight(1, 0.5);
+        model.set_animation_morph_evaluation_enabled(false);
+        assert!(!model.animation_morph_evaluation_enabled());
+
+        model.tick_animation_internal(0.0);
+        let baseline_rev = model.geometry_revision();
+        let bone_x_0 = model.bone_manager.get_bone(0).unwrap().animation_translate.x;
+
+        // (a) 关闭动画 Morph 评估后推进帧：VMD Morph 不得写入、geometry_revision 不得增加，但骨骼仍须更新
+        model.tick_animation_internal(0.5);
+        assert_eq!(model.morph_manager.get_morph_weight(0), 0.0);
+        assert_eq!(model.geometry_revision(), baseline_rev);
+        let bone_x_1 = model.bone_manager.get_bone(0).unwrap().animation_translate.x;
+        assert!(
+            (bone_x_1 - bone_x_0).abs() > 0.5,
+            "bone animation should still evaluate: x0={bone_x_0}, x1={bone_x_1}"
+        );
+
+        // (b) 手动静态 Morph 必须保持原值，且在层过渡期间也不被覆盖
+        assert!((model.morph_manager.get_morph_weight(1) - 0.5).abs() < 1e-6);
+        let anim2 = model.animation_layer_manager.get_layer(0).unwrap().max_frame();
+        assert_eq!(anim2, 30);
+        let mut transition_motion = Motion::new();
+        let mut transition_morph = MorphMotionTrack::new();
+        transition_morph.insert_keyframe(MorphKeyframe::new(0, 0.8));
+        transition_motion
+            .morph_tracks
+            .insert("custom".to_string(), transition_morph);
+        model.animation_layer_manager.transition_layer_to(
+            0,
+            Some(Arc::new(VmdAnimation::from_motion(transition_motion))),
+            0.2,
+            &model.bone_manager,
+            &model.morph_manager,
+        );
+        model.tick_animation_internal(0.05);
+        assert!(
+            (model.morph_manager.get_morph_weight(1) - 0.5).abs() < 1e-6,
+            "transition must not overwrite manual static morph when animation morphs are disabled"
+        );
+        assert_eq!(model.geometry_revision(), baseline_rev);
+
+        // (c) 量化阈值内的浮点微抖动不得推进 geometry_revision
+        model.morph_manager.set_morph_weight(0, 0.0004);
+        model.refresh_morph_revisions();
+        assert_eq!(model.geometry_revision(), baseline_rev);
+        model.morph_manager.set_morph_weight(0, -0.0004);
+        model.refresh_morph_revisions();
+        assert_eq!(model.geometry_revision(), baseline_rev);
+        model.morph_manager.set_morph_weight(0, 0.0);
+        model.morph_manager.set_morph_weight(1, 0.5005);
+        model.refresh_morph_revisions();
+        assert_eq!(model.geometry_revision(), baseline_rev);
+
+        // 显著的手动变化仍须正常推进 geometry_revision
+        model.morph_manager.set_morph_weight(1, 0.75);
+        model.refresh_morph_revisions();
+        assert_eq!(model.geometry_revision(), baseline_rev + 1);
     }
 }

@@ -59,14 +59,16 @@ public final class MmdFrameUpdater {
             return false;
         }
         if (!animationLodEnabled && extraInterval <= 1) {
-            AnimationLodState state = lodStates.get(target);
+            AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
             float stepDelta = deltaSeconds;
-            if (state != null && state.wasCulled) {
+            if (state.wasCulled || state.needsDeltaClamp) {
                 state.wasCulled = false;
+                state.needsDeltaClamp = false;
                 state.pendingFrames = 0;
                 state.pendingDelta = 0.0F;
                 stepDelta = clampResumedDelta(deltaSeconds);
             }
+            state.hasUpdatedOnce = true;
             preparation.prepare(target, snapshot);
             target.update(snapshot, stepDelta);
             return true;
@@ -108,32 +110,48 @@ public final class MmdFrameUpdater {
                                    float deltaSeconds, int extraInterval) {
         int interval = Math.max(animationLodInterval(snapshot.cameraDistanceSquared()), extraInterval);
         AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
-        boolean resumingFromCull = state.wasCulled;
-        state.wasCulled = false;
+        boolean forceImmediate = state.wasCulled && !state.hasUpdatedOnce;
+        boolean shouldClamp = state.wasCulled || state.needsDeltaClamp;
         state.pendingFrames++;
         state.pendingDelta += deltaSeconds;
-        if (state.pendingFrames < interval && !resumingFromCull) {
-            // 本帧不推进：delta 先存着，等攒够一个间隔再一次性喂给引擎。
+        if (state.pendingFrames < interval && !forceImmediate) {
+            // 本帧不推进：delta 先存着，等攒够一个间隔再一次性喂给引擎；
+            // 已更新过的模型从剔除/超限跳过恢复时也遵守 interval，避免边界闪烁击穿 LOD。
             return false;
         }
         float accumulatedDelta = state.pendingDelta;
         state.pendingFrames = 0;
         state.pendingDelta = 0.0F;
-        // 仅在从视锥体剔除恢复的第一帧钳制 delta，防止发丝/裙摆弹飞；
+        state.wasCulled = false;
+        state.needsDeltaClamp = false;
+        state.hasUpdatedOnce = true;
+        // 从视锥体剔除或超限跳过恢复的首帧钳制 delta，防止发丝/裙摆弹飞；
         // 正常 LOD 累积帧保留真实 delta，防止低帧率时远处动作变慢。
-        float stepDelta = resumingFromCull ? clampResumedDelta(accumulatedDelta) : accumulatedDelta;
+        float stepDelta = shouldClamp ? clampResumedDelta(accumulatedDelta) : accumulatedDelta;
         preparation.prepare(target, snapshot);
         target.update(snapshot, stepDelta);
         return true;
     }
 
-    /** 标记目标本帧因视锥体剔除被跳过；清零残余累计时间，下次入镜首帧钳制 delta。 */
+    /** 标记目标本帧因视锥体剔除被跳过；清零残余累计时间，下次入镜更新时钳制 delta。 */
     public void markCulled(FrameUpdateTarget target) {
         if (target == null) {
             return;
         }
         AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
         state.wasCulled = true;
+        state.needsDeltaClamp = true;
+        state.pendingFrames = 0;
+        state.pendingDelta = 0.0F;
+    }
+
+    /** 标记目标本帧因可见预算超限被跳过；恢复时只钳制 delta 防弹飞，不绕过 LOD 降频间隔。 */
+    public void markSkipped(FrameUpdateTarget target) {
+        if (target == null) {
+            return;
+        }
+        AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
+        state.needsDeltaClamp = true;
         state.pendingFrames = 0;
         state.pendingDelta = 0.0F;
     }
@@ -170,7 +188,11 @@ public final class MmdFrameUpdater {
         private int pendingFrames;
         /** 这些帧累计的秒数（下次推进时一次性传入）。 */
         private float pendingDelta;
+        /** 是否已经真正推进过至少一帧（区分首帧强制初始化与边界闪烁恢复）。 */
+        private boolean hasUpdatedOnce;
         /** 上一帧是否被视锥体剔除跳过。 */
         private boolean wasCulled;
+        /** 恢复后的下一次更新是否需要钳制 delta 防止物理弹飞。 */
+        private boolean needsDeltaClamp;
     }
 }

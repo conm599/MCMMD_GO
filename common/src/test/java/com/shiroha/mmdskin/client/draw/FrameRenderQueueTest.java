@@ -97,6 +97,25 @@ class FrameRenderQueueTest {
         org.junit.jupiter.api.Assertions.assertTrue(drawn.contains(frontCorpseId));
     }
 
+    @Test
+    void shouldBreakDistanceTiesByModelInstanceIdRegardlessOfEnqueueOrder() {
+        int limit = ConfigManager.getMaxVisibleModelsPerFrame();
+        FrameRenderQueue queue = new FrameRenderQueue();
+        // 逆序入队（高 ID 在前，低 ID 在后），同距离下必须稳定保留低 ID 的前 limit 个
+        for (int index = limit + 3; index >= 1; index--) {
+            queue.enqueue(request(index, false, 16.0D));
+        }
+        List<Long> drawn = new ArrayList<>();
+        queue.flush(requests -> requests.forEach(request -> drawn.add(request.model().modelInstanceId())));
+
+        assertEquals(limit, drawn.size());
+        List<Long> expected = new ArrayList<>();
+        for (int index = 1; index <= limit; index++) {
+            expected.add((long) index);
+        }
+        assertEquals(expected, drawn.stream().sorted().toList());
+    }
+
     private static MmdDrawRequest requestWithOwner(long id, String ownerId, double distanceSquared) {
         MmdRenderSnapshot base = MmdFrameUpdaterTest.snapshot(distanceSquared);
         MmdRenderSnapshot withOwner = new MmdRenderSnapshot(

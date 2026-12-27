@@ -667,6 +667,27 @@ impl VmdAnimation {
         bone_manager: &mut BoneManager,
         morph_manager: &mut MorphManager,
     ) {
+        self.evaluate_bones_and_ik_with_binding(frame, weight, binding, bone_manager);
+
+        let frame = frame.max(0.0);
+        let frame_index = frame.floor() as u32;
+        let amount = frame.fract();
+        for &(track_idx, morph_idx) in &binding.morph_map {
+            let morph_weight = self.morph_tracks[track_idx]
+                .1
+                .seek_precisely(frame_index, amount, &self.bezier_cache);
+            Self::apply_morph_weight(morph_manager, morph_idx, morph_weight, weight);
+        }
+    }
+
+    /// 使用预编译绑定表仅评估骨骼与 IK 轨道（跳过 Morph 轨道写入）
+    pub fn evaluate_bones_and_ik_with_binding(
+        &self,
+        frame: f32,
+        weight: f32,
+        binding: &VmdTrackBinding,
+        bone_manager: &mut BoneManager,
+    ) {
         let frame = frame.max(0.0);
         let frame_index = frame.floor() as u32;
         let amount = frame.fract();
@@ -678,13 +699,6 @@ impl VmdAnimation {
             let translation = bone_manager.convert_vmd_translation(raw.translation);
             let orientation = bone_manager.convert_vmd_rotation(raw.orientation);
             Self::apply_bone_transform(bone_manager, bone_idx, translation, orientation, weight);
-        }
-
-        for &(track_idx, morph_idx) in &binding.morph_map {
-            let morph_weight = self.morph_tracks[track_idx]
-                .1
-                .seek_precisely(frame_index, amount, &self.bezier_cache);
-            Self::apply_morph_weight(morph_manager, morph_idx, morph_weight, weight);
         }
 
         if weight >= 1.0 {

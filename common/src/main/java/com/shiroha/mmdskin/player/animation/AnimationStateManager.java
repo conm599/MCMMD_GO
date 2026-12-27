@@ -6,7 +6,6 @@ import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.world.item.ItemUseAnimation;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public final class AnimationStateManager {
@@ -29,14 +28,6 @@ public final class AnimationStateManager {
 
     static List<String> resolveItemAnimationKeys(String itemName, String activeHand,
                                                  ItemUseAnimation useAnimation, String handState) {
-        List<String> animationKeys = new ArrayList<>(useAnimation == ItemUseAnimation.BOW ? 2 : 1);
-        animationKeys.add(PlayerAnimationIntentExtractor.buildItemAnimationKey(
-                itemName, activeHand, handState));
-        if (useAnimation == ItemUseAnimation.BOW) {
-            String alternateHand = "Right".equals(activeHand) ? "Left" : "Right";
-            animationKeys.add(PlayerAnimationIntentExtractor.buildItemAnimationKey(
-                    itemName, alternateHand, handState));
-        }
-        return List.copyOf(animationKeys);
+        return PlayerAnimationIntentExtractor.resolveItemAnimationKeys(itemName, activeHand, useAnimation, handState);
     }
 }

@@ -7,7 +7,10 @@ import org.apache.logging.log4j.Logger;
 import java.io.File;
 import java.io.FileFilter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 模型信息类
@@ -16,9 +19,8 @@ import java.util.List;
 public class ModelInfo {
     private static final Logger logger = LogManager.getLogger();
 
-    private record CacheSnapshot(List<ModelInfo> models, long timestamp) {}
+    private record CacheSnapshot(List<ModelInfo> models, Map<String, ModelInfo> byFolderName) {}
     private static volatile CacheSnapshot cache = null;
-    private static final long CACHE_TTL = 5000;
 
     private final String folderName;
     private final String folderPath;
@@ -64,39 +66,49 @@ public class ModelInfo {
     }
 
     public static List<ModelInfo> scanModels() {
+        return getOrScanSnapshot().models();
+    }
 
+    private static CacheSnapshot getOrScanSnapshot() {
         CacheSnapshot snapshot = cache;
-        long now = System.currentTimeMillis();
-        if (snapshot != null && (now - snapshot.timestamp()) < CACHE_TTL) {
-            return snapshot.models();
+        if (snapshot != null) {
+            return snapshot;
         }
 
         List<ModelInfo> models = new ArrayList<>();
+        Map<String, ModelInfo> byFolderName = new HashMap<>();
         File entityPlayerDir = PathConstants.getEntityPlayerDir();
 
         if (!entityPlayerDir.exists() || !entityPlayerDir.isDirectory()) {
             logger.warn("EntityPlayer 目录不存在: " + entityPlayerDir.getAbsolutePath());
-            return models;
+            CacheSnapshot empty = new CacheSnapshot(List.of(), Map.of());
+            cache = empty;
+            return empty;
         }
 
         File[] modelDirs = entityPlayerDir.listFiles(File::isDirectory);
         if (modelDirs == null) {
-            return models;
+            CacheSnapshot empty = new CacheSnapshot(List.of(), Map.of());
+            cache = empty;
+            return empty;
         }
 
         for (File modelDir : modelDirs) {
             ModelInfo info = scanModelFolder(modelDir);
             if (info != null) {
                 models.add(info);
+                byFolderName.put(info.getFolderName(), info);
                 logger.debug("发现模型: {} -> {}", info.getFolderName(), info.getModelFileName());
             }
         }
 
         models.sort((a, b) -> a.getFolderName().compareToIgnoreCase(b.getFolderName()));
 
-        cache = new CacheSnapshot(models, System.currentTimeMillis());
-
-        return models;
+        CacheSnapshot next = new CacheSnapshot(
+                Collections.unmodifiableList(models),
+                Collections.unmodifiableMap(byFolderName));
+        cache = next;
+        return next;
     }
 
     public static void invalidateCache() {
@@ -158,12 +170,9 @@ public class ModelInfo {
     }
 
     public static ModelInfo findByFolderName(String folderName) {
-        List<ModelInfo> models = scanModels();
-        for (ModelInfo info : models) {
-            if (info.getFolderName().equals(folderName)) {
-                return info;
-            }
+        if (folderName == null || folderName.isBlank()) {
+            return null;
         }
-        return null;
+        return getOrScanSnapshot().byFolderName().get(folderName);
     }
 }

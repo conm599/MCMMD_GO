@@ -66,6 +66,8 @@ final class NativeBindings {
 
     static native void SetAutoBlinkEnabled(long modelHandle, boolean enabled);
 
+    static native void SetAnimationMorphEvaluationEnabled(long modelHandle, boolean enabled);
+
     static native void SetPhysicsEnabled(long modelHandle, boolean enabled);
 
     static native void SetPhysicsConfig(boolean enabled, float gravityY, float physicsFps,
