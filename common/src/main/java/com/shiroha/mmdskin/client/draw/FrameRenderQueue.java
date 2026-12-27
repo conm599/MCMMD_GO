@@ -31,6 +31,7 @@ public final class FrameRenderQueue implements FrameQueueMetricsPort {
      */
     private static final Comparator<QueuedRequest> NEAREST_FIRST = Comparator
             .comparingDouble((QueuedRequest queued) -> queued.request.snapshot().cameraDistanceSquared())
+            .thenComparingLong(queued -> queued.request.model().modelInstanceId())
             .thenComparingLong(QueuedRequest::sequence);
 
     /**

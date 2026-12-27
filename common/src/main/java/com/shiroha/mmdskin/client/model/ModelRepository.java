@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseable {
@@ -33,10 +34,16 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
     private final Clock clock;
     private final long retryDelayMillis;
     private final ModelDisposalListener disposalListener;
+    private final Consumer<MmdModelInstance> instanceDisposer;
     private final ModelBoundsLoader boundsLoader;
     private final Function<String, ModelSource> sourceFinder;
+    static final long EVICT_GRACE_MILLIS = 5_000L;
+    static final long EVICT_FRAME_GRACE = 2L;
+
     private final Map<ModelKey, Entry> entries = new ConcurrentHashMap<>();
     private final Map<String, ModelBounds> boundsByModelName = new ConcurrentHashMap<>();
+    private volatile long tickId;
+    private volatile long currentFrame = Long.MIN_VALUE;
 
     public ModelRepository(NativeModelLoadPort loader, NativeAnimationPort animations,
                            NativeModelPort modelAccess, Executor loadExecutor,
@@ -62,7 +69,18 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                            ModelDisposalListener disposalListener,
                            ModelBoundsLoader boundsLoader) {
         this(loader, animations, modelAccess, modelMatrices, loadExecutor, clock, retryDelay,
-                disposalListener, boundsLoader, ModelSource::find);
+                disposalListener, instance -> { }, boundsLoader, ModelSource::find);
+    }
+
+    public ModelRepository(NativeModelLoadPort loader, NativeAnimationPort animations,
+                           NativeModelPort modelAccess, NativeModelMatrixPort modelMatrices,
+                           Executor loadExecutor,
+                           Clock clock, Duration retryDelay,
+                           ModelDisposalListener disposalListener,
+                           Consumer<MmdModelInstance> instanceDisposer,
+                           ModelBoundsLoader boundsLoader) {
+        this(loader, animations, modelAccess, modelMatrices, loadExecutor, clock, retryDelay,
+                disposalListener, instanceDisposer, boundsLoader, ModelSource::find);
     }
 
     ModelRepository(NativeModelLoadPort loader, NativeAnimationPort animations,
@@ -70,6 +88,18 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                     Executor loadExecutor,
                     Clock clock, Duration retryDelay,
                     ModelDisposalListener disposalListener,
+                    ModelBoundsLoader boundsLoader,
+                    Function<String, ModelSource> sourceFinder) {
+        this(loader, animations, modelAccess, modelMatrices, loadExecutor, clock, retryDelay,
+                disposalListener, instance -> { }, boundsLoader, sourceFinder);
+    }
+
+    ModelRepository(NativeModelLoadPort loader, NativeAnimationPort animations,
+                    NativeModelPort modelAccess, NativeModelMatrixPort modelMatrices,
+                    Executor loadExecutor,
+                    Clock clock, Duration retryDelay,
+                    ModelDisposalListener disposalListener,
+                    Consumer<MmdModelInstance> instanceDisposer,
                     ModelBoundsLoader boundsLoader,
                     Function<String, ModelSource> sourceFinder) {
         this.loader = loader;
@@ -80,6 +110,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
         this.clock = clock;
         this.retryDelayMillis = retryDelay.toMillis();
         this.disposalListener = java.util.Objects.requireNonNull(disposalListener, "disposalListener");
+        this.instanceDisposer = java.util.Objects.requireNonNull(instanceDisposer, "instanceDisposer");
         this.boundsLoader = java.util.Objects.requireNonNull(boundsLoader, "boundsLoader");
         this.sourceFinder = java.util.Objects.requireNonNull(sourceFinder, "sourceFinder");
     }
@@ -96,6 +127,8 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                 if (instance != null) {
                     entry.leases.incrementAndGet();
                     entry.lastAccessMillis = clock.millis();
+                    entry.lastUsedTick = tickId;
+                    entry.lastUsedFrame = currentFrame;
                     return Optional.of(new ModelLease(instance, () -> release(entry)));
                 }
             }
@@ -113,12 +146,19 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                 }
                 entry.leases.incrementAndGet();
                 entry.lastAccessMillis = clock.millis();
+                entry.lastUsedTick = tickId;
+                entry.lastUsedFrame = currentFrame;
                 return Optional.of(new ModelLease(instance, () -> release(entry)));
             }
         }
     }
 
+    public void beginFrame(long frameId) {
+        currentFrame = frameId;
+    }
+
     public void tick() {
+        tickId++;
         entries.forEach(this::completeLoadIfReady);
     }
 
@@ -213,10 +253,18 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
             return;
         }
         ArrayList<Map.Entry<ModelKey, Entry>> candidates = new ArrayList<>(entries.entrySet());
-        candidates.removeIf(candidate ->
-                candidate.getValue().instance == null
-                        || candidate.getValue().leases.get() != 0
-                        || isCorpseKey(candidate.getKey()));
+        // 帧驱动模式下用「渲染帧号 + 秒级冷却时间」双保护，防止低 FPS (<20) 或单次卡顿连跑多 tick 误逐出活体模型；
+        // 未进入帧驱动的纯 tick 场景保留 1-tick 保护窗。
+        long nowMillis = clock.millis();
+        long frameSnapshot = currentFrame;
+        long protectedTick = tickId - 1L;
+        candidates.removeIf(candidate -> {
+            Entry entry = candidate.getValue();
+            return entry.instance == null
+                    || entry.leases.get() != 0
+                    || isProtected(entry, nowMillis, frameSnapshot, protectedTick)
+                    || isCorpseKey(candidate.getKey());
+        });
         candidates.sort(Comparator.comparingLong(candidate -> candidate.getValue().lastAccessMillis));
         for (int i = 0; i < Math.min(overflow, candidates.size()); i++) {
             Map.Entry<ModelKey, Entry> candidate = candidates.get(i);
@@ -224,6 +272,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
             boolean shouldDispose = false;
             synchronized (entry) {
                 if (!entry.retired && entry.leases.get() == 0
+                        && !isProtected(entry, nowMillis, frameSnapshot, protectedTick)
                         && entries.remove(candidate.getKey(), entry)) {
                     entry.retired = true;
                     shouldDispose = true;
@@ -233,6 +282,16 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                 disposeEntry(entry);
             }
         }
+    }
+
+    private static boolean isProtected(Entry entry, long nowMillis, long frameSnapshot, long protectedTick) {
+        if (frameSnapshot != Long.MIN_VALUE) {
+            boolean frameActive = entry.lastUsedFrame != Long.MIN_VALUE
+                    && entry.lastUsedFrame >= frameSnapshot - EVICT_FRAME_GRACE;
+            boolean graceActive = (nowMillis - entry.lastAccessMillis) < EVICT_GRACE_MILLIS;
+            return frameActive || graceActive;
+        }
+        return entry.lastUsedTick >= protectedTick;
     }
 
     private static boolean isCorpseKey(ModelKey key) {
@@ -300,6 +359,8 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
                     boundsByModelName.putIfAbsent(key.modelName(), loaded.bounds());
                 }
                 entry.lastAccessMillis = clock.millis();
+                entry.lastUsedTick = tickId;
+                entry.lastUsedFrame = currentFrame;
             } catch (RuntimeException exception) {
                 entry.retryAfterMillis = clock.millis() + retryDelayMillis;
                 LOGGER.warn("模型异步加载失败: {}", key, exception);
@@ -310,6 +371,8 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
     private void release(Entry entry) {
         entry.leases.updateAndGet(value -> Math.max(0, value - 1));
         entry.lastAccessMillis = clock.millis();
+        entry.lastUsedTick = tickId;
+        entry.lastUsedFrame = currentFrame;
     }
 
     private void disposeEntry(Entry entry) {
@@ -330,6 +393,7 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
             });
         }
         if (instance != null) {
+            instanceDisposer.accept(instance);
             disposalListener.onDisposed(instance.modelInstanceId());
             instance.close();
         }
@@ -349,6 +413,8 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
         private volatile MmdModelInstance instance;
         private volatile long retryAfterMillis;
         private volatile long lastAccessMillis;
+        private volatile long lastUsedTick;
+        private volatile long lastUsedFrame = Long.MIN_VALUE;
     }
 
     private record LoadedModel(ModelKey key, ModelSource source, long handle, ModelBounds bounds) {

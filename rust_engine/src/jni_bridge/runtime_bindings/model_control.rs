@@ -73,3 +73,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetAutoBli
         Ok(())
     });
 }
+
+// 启用/禁用动画层 VMD Morph 评估（不影响静态/手动 Morph、自动眨眼或死亡闭眼）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetAnimationMorphEvaluationEnabled(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    enabled: jboolean,
+) {
+    with_model_or("SetAnimationMorphEvaluationEnabled", model, (), |m| {
+        m.set_animation_morph_evaluation_enabled(enabled != 0);
+        Ok(())
+    });
+}

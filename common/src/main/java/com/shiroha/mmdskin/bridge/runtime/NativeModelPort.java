@@ -29,6 +29,8 @@ public interface NativeModelPort {
 
     void setAutoBlinkEnabled(long modelHandle, boolean enabled);
 
+    default void setAnimationMorphEvaluationEnabled(long modelHandle, boolean enabled) {}
+
     int getMaterialCount(long modelHandle);
 
     void setMaterialVisible(long modelHandle, int materialIndex, boolean visible);

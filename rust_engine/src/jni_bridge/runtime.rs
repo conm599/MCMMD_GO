@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::SystemTime;
 
 use once_cell::sync::Lazy;
 
@@ -15,12 +16,19 @@ use super::{AnimationHandle, BridgeError, BridgeResult, ModelHandle, TextureHand
 
 pub static NATIVE_RUNTIME: Lazy<NativeRuntime> = Lazy::new(NativeRuntime::new);
 
+pub(crate) struct CachedVmd {
+    len: u64,
+    modified: Option<SystemTime>,
+    animation: Arc<VmdAnimation>,
+}
+
 pub(crate) struct NativeRuntime {
     next_handle: AtomicU64,
     models: RwLock<HashMap<ModelHandle, Arc<Mutex<MmdModel>>>>,
     animations: RwLock<HashMap<AnimationHandle, Arc<VmdAnimation>>>,
     textures: RwLock<HashMap<TextureHandle, Arc<Texture>>>,
     fbx_cache: RwLock<HashMap<String, Arc<FbxCache>>>,
+    vmd_cache: RwLock<HashMap<String, CachedVmd>>,
 }
 
 impl NativeRuntime {
@@ -31,6 +39,7 @@ impl NativeRuntime {
             animations: RwLock::new(HashMap::new()),
             textures: RwLock::new(HashMap::new()),
             fbx_cache: RwLock::new(HashMap::new()),
+            vmd_cache: RwLock::new(HashMap::new()),
         }
     }
 
@@ -58,10 +67,15 @@ impl NativeRuntime {
         &self,
         animation: VmdAnimation,
     ) -> BridgeResult<AnimationHandle> {
+        self.register_shared_animation(Arc::new(animation))
+    }
+
+    pub(crate) fn register_shared_animation(
+        &self,
+        animation: Arc<VmdAnimation>,
+    ) -> BridgeResult<AnimationHandle> {
         let handle = AnimationHandle::new(self.allocate_handle()?)?;
-        self.animations
-            .write()?
-            .insert(handle, Arc::new(animation));
+        self.animations.write()?.insert(handle, animation);
         Ok(handle)
     }
 
@@ -115,6 +129,36 @@ impl NativeRuntime {
 
     pub(crate) fn cache_fbx(&self, path: String, cache: Arc<FbxCache>) -> BridgeResult<()> {
         self.fbx_cache.write()?.insert(path, cache);
+        Ok(())
+    }
+
+    pub(crate) fn vmd(
+        &self,
+        path: &str,
+        len: u64,
+        modified: Option<SystemTime>,
+    ) -> BridgeResult<Option<Arc<VmdAnimation>>> {
+        let guard = self.vmd_cache.read()?;
+        Ok(guard.get(path).and_then(|cached| {
+            (cached.len == len && cached.modified == modified).then(|| cached.animation.clone())
+        }))
+    }
+
+    pub(crate) fn cache_vmd(
+        &self,
+        path: String,
+        len: u64,
+        modified: Option<SystemTime>,
+        animation: Arc<VmdAnimation>,
+    ) -> BridgeResult<()> {
+        self.vmd_cache.write()?.insert(
+            path,
+            CachedVmd {
+                len,
+                modified,
+                animation,
+            },
+        );
         Ok(())
     }
 
@@ -174,5 +218,44 @@ mod tests {
 
         assert!(lease.lock().is_ok());
         assert!(runtime.model(handle).is_err());
+    }
+
+    #[test]
+    fn vmd_cache_should_share_arc_and_invalidate_on_metadata_change() {
+        use std::time::{Duration, UNIX_EPOCH};
+        use crate::animation::{Motion, VmdAnimation};
+
+        let runtime = NativeRuntime::new();
+        let t1 = Some(UNIX_EPOCH + Duration::from_secs(10));
+        let t2 = Some(UNIX_EPOCH + Duration::from_secs(20));
+        let anim = Arc::new(VmdAnimation::from_motion(Motion::new()));
+
+        runtime
+            .cache_vmd("walk.vmd".to_string(), 128, t1, Arc::clone(&anim))
+            .expect("cache_vmd should succeed");
+
+        let hit = runtime
+            .vmd("walk.vmd", 128, t1)
+            .expect("vmd lookup ok")
+            .expect("same len and mtime should hit");
+        assert!(Arc::ptr_eq(&hit, &anim));
+
+        // 两个独立句柄共享同一份只读 VmdAnimation，且删除一个句柄不影响另一个句柄与缓存
+        let h1 = runtime
+            .register_shared_animation(Arc::clone(&hit))
+            .expect("register h1");
+        let h2 = runtime
+            .register_shared_animation(Arc::clone(&hit))
+            .expect("register h2");
+        assert_ne!(h1, h2);
+        runtime.remove_animation(h1).expect("remove h1");
+        assert!(Arc::ptr_eq(
+            &runtime.animation(h2).expect("h2 stays valid"),
+            &anim
+        ));
+
+        // 文件大小或修改时间变更后必须失效
+        assert!(runtime.vmd("walk.vmd", 256, t1).expect("lookup").is_none());
+        assert!(runtime.vmd("walk.vmd", 128, t2).expect("lookup").is_none());
     }
 }

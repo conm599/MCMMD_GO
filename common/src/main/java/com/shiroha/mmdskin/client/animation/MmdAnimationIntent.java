@@ -22,10 +22,10 @@ public record MmdAnimationIntent(
     }
 
     public MmdAnimationIntent {
-        baseAnimation = normalize(baseAnimation);
+        baseAnimation = Action.normalize(baseAnimation);
         action = Objects.requireNonNull(action, "action");
-        postureAnimation = normalize(postureAnimation);
-        hurtAnimation = normalize(hurtAnimation);
+        postureAnimation = Action.normalize(postureAnimation);
+        hurtAnimation = Action.normalize(hurtAnimation);
         hurtTime = Math.max(0, hurtTime);
     }
 
@@ -35,10 +35,6 @@ public record MmdAnimationIntent(
 
     public boolean active() {
         return baseAnimation != null;
-    }
-
-    private static String normalize(String value) {
-        return value == null || value.isBlank() ? null : value;
     }
 
     public record Action(
@@ -78,6 +74,10 @@ public record MmdAnimationIntent(
         public static Action playMaskedRightArm(String primaryAnimation, String secondaryAnimation,
                                                 String fallbackAnimation, boolean loop) {
             return new Action(primaryAnimation, secondaryAnimation, fallbackAnimation, loop, false, true);
+        }
+
+        private static String normalize(String value) {
+            return value == null || value.isBlank() ? null : value;
         }
 
         public boolean clearsLayer() {

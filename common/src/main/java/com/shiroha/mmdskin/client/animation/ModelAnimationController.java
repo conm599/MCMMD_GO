@@ -14,10 +14,14 @@ public final class ModelAnimationController {
     private static final String RIGHT_ARM_MASK_PRIMARY = "右肩";
     private static final String RIGHT_ARM_MASK_FALLBACK = "右腕";
 
-    private final AnimationRepository animations;
+    private final java.util.function.BiFunction<MmdModelInstance, String, Long> animationResolver;
 
     public ModelAnimationController(AnimationRepository animations) {
-        this.animations = Objects.requireNonNull(animations, "animations");
+        this(Objects.requireNonNull(animations, "animations")::animationFor);
+    }
+
+    ModelAnimationController(java.util.function.BiFunction<MmdModelInstance, String, Long> animationResolver) {
+        this.animationResolver = Objects.requireNonNull(animationResolver, "animationResolver");
     }
 
     public void apply(MmdModelInstance model, MmdAnimationIntent intent) {
@@ -37,7 +41,15 @@ public final class ModelAnimationController {
         if (action.preserveCurrent()) {
             return;
         }
+        var state = model.animationState();
         if (action.clearsLayer()) {
+            state.lastActionWasSwingIntent = false;
+            // 原版挥剑窗口仅 0.30s（约 9 帧），但新版挥剑 VMD 为 32 帧完整横扫；
+            // 未播完前允许层 1 自然收尾，拉弓/喝水等 using 动作则仍立即收手。
+            if (state.layer1OneShotSwing && !model.isLayerAnimationFinished(1)) {
+                return;
+            }
+            state.layer1OneShotSwing = false;
             updateActionBoneMask(model, false);
             transitionIfChanged(model, 1, null, true);
             return;
@@ -45,12 +57,30 @@ public final class ModelAnimationController {
 
         ResolvedAnimation resolved = firstAvailable(model, action);
         if (resolved == null) {
+            state.lastActionWasSwingIntent = false;
+            state.layer1OneShotSwing = false;
             updateActionBoneMask(model, false);
             transitionIfChanged(model, 1, null, true);
             return;
         }
+        boolean oneShotSwing = !action.loop() && isOneShotSwingKey(resolved.key());
+        boolean forceRestart = oneShotSwing && !state.lastActionWasSwingIntent
+                && Objects.equals(state.layerAnimationKeys[1], resolved.key());
+        state.lastActionWasSwingIntent = oneShotSwing;
+        state.layer1OneShotSwing = oneShotSwing;
         updateActionBoneMask(model, action.maskRightArm());
+        if (forceRestart) {
+            state.layerAnimationKeys[1] = resolved.key();
+            state.stateLayers[1] = null;
+            model.setLayerLoop(1, false);
+            model.transitionAnimation(resolved.handle(), 1, ACTION_TRANSITION_SECONDS);
+            return;
+        }
         transitionIfChanged(model, 1, resolved.key(), resolved.handle(), action.loop());
+    }
+
+    static boolean isOneShotSwingKey(String key) {
+        return key != null && key.endsWith("_swinging");
     }
 
     private static void updateActionBoneMask(MmdModelInstance model, boolean maskRightArm) {
@@ -77,7 +107,7 @@ public final class ModelAnimationController {
         model.animationState().lastHurtTime = Math.max(0, hurtTime);
         boolean risingEdge = explicitHurtTrigger || (hurtTime > 0 && hurtTime > prevHurtTime);
         if (risingEdge && hurtAnimationKey != null) {
-            long handle = animations.animationFor(model, hurtAnimationKey);
+            long handle = animationResolver.apply(model, hurtAnimationKey);
             if (handle != 0L) {
                 model.animationState().layerAnimationKeys[HURT_LAYER] = hurtAnimationKey;
                 model.animationState().stateLayers[HURT_LAYER] = null;
@@ -106,12 +136,16 @@ public final class ModelAnimationController {
         if (animationKey == null) {
             return null;
         }
-        long handle = animations.animationFor(model, animationKey);
+        long handle = animationResolver.apply(model, animationKey);
         return handle == 0L ? null : new ResolvedAnimation(animationKey, handle);
     }
 
     private void transitionIfChanged(MmdModelInstance model, int layer, String animationKey, boolean loop) {
-        long handle = animationKey == null ? 0L : animations.animationFor(model, animationKey);
+        // 先检查是否已在该动画上，命中时直接跳过带全局 synchronized 锁的 animationFor。
+        if (Objects.equals(model.animationState().layerAnimationKeys[layer], animationKey)) {
+            return;
+        }
+        long handle = animationKey == null ? 0L : animationResolver.apply(model, animationKey);
         transitionIfChanged(model, layer, animationKey, handle, loop);
     }
 

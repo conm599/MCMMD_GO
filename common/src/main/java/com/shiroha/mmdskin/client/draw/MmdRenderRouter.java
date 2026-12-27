@@ -98,13 +98,25 @@ public final class MmdRenderRouter {
                     var camera = mc.gameRenderer.mainCamera();
                     if (camera != null && camera.isInitialized()) {
                         var look = net.minecraft.world.phys.Vec3.directionFromRotation(camera.xRot(), camera.yRot());
+                        double cosHalfFov = computeCullingCosHalfFov(mc);
                         if (!isLikelyInView(modelMatrix.m30(), modelMatrix.m31(), modelMatrix.m32(),
-                                look.x, look.y, look.z, snapshot.cameraDistanceSquared())) {
+                                look.x, look.y, look.z, snapshot.cameraDistanceSquared(), cosHalfFov)) {
                             model.setPhysicsEnabled(false);
                             runtime.frameUpdater().markCulled(model);
                             return Result.SUPPRESSED;
                         }
                     }
+                }
+                // 超出 maxVisibleModelsPerFrame 的模型统一按带迟滞带与稳定平局键的可见集合提前跳过，
+                // 避免在 FrameRenderQueue 重复错帧截断或白算一轮 CPU/Rust 开销；
+                // 使用 markSkipped 而不是 markCulled，防止边界闪烁击穿动画 LOD 降频。
+                int maxVisible = ConfigManager.getMaxVisibleModelsPerFrame();
+                if (!isLocalPlayer && maxVisible > 0
+                        && !runtime.physicsBudget().isVisibleAllowed(model.modelInstanceId())) {
+                    runtime.physicsBudget().record(model.modelInstanceId(), snapshot.cameraDistanceSquared(), false);
+                    model.setPhysicsEnabled(false);
+                    runtime.frameUpdater().markSkipped(model);
+                    return Result.SUPPRESSED;
                 }
             }
             // 物理 LOD + 每帧最大物理模型数预算（本地活人玩家始终优先获得配额）。
@@ -117,11 +129,18 @@ public final class MmdRenderRouter {
                     && snapshot.context() == MmdRenderSnapshot.Context.WORLD;
             boolean isRiding = !isInventory && Float.isFinite(snapshot.ridingSeatAnchorY());
             model.setRidingMode(isRiding);
+            boolean highPrecisionEnabled = ConfigManager.isHighPrecisionModelLimitEnabled();
+            int highPrecisionLimit = highPrecisionEnabled ? ConfigManager.getHighPrecisionModelLimit() : 0;
+            int budgetRank = (!isInventory && highPrecisionEnabled)
+                    ? runtime.physicsBudget().rankOf(model.modelInstanceId())
+                    : -1;
+            boolean allowDynamicMorphs = shouldEvaluateAnimationMorphs(
+                    isInventory, isLocalPlayer, highPrecisionEnabled, budgetRank, highPrecisionLimit);
+            model.setAnimationMorphEvaluationEnabled(allowDynamicMorphs);
             int extraInterval = 1;
-            if (animationLod && ConfigManager.isHighPrecisionModelLimitEnabled()) {
-                int rank = runtime.physicsBudget().rankOf(model.modelInstanceId());
+            if (animationLod && highPrecisionEnabled) {
                 extraInterval = com.shiroha.mmdskin.client.frame.MmdFrameUpdater.computeEffectiveInterval(
-                        1, rank, true, ConfigManager.getHighPrecisionModelLimit());
+                        1, budgetRank, true, highPrecisionLimit);
             }
             runtime.frameUpdater().updateOnce(
                     runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod, extraInterval);
@@ -195,17 +214,50 @@ public final class MmdRenderRouter {
      *
      * <p>只在实体路径调用：尸体路径有自己的冻结/启物理逻辑，两边同时写会打架。
      */
+    private static final double DEFAULT_CULLING_COS_HALF_FOV = Math.cos(Math.toRadians(68.0D));
+
     /**
-     * 安全广角视锥判定（含近距 3 格与 2.5 格安全外扩边距，防止快速转头或大裙摆边缘误裁）。
+     * 安全圆锥视锥判定（含近距 3 格、横向 FOV + 20° 余量与 2.5 格投影边距，防止快速转头或大裙摆边缘误裁）。
      */
     public static boolean isLikelyInView(double relX, double relY, double relZ,
-                                  double lookX, double lookY, double lookZ,
-                                  double distanceSquared) {
+                                         double lookX, double lookY, double lookZ,
+                                         double distanceSquared) {
+        return isLikelyInView(relX, relY, relZ, lookX, lookY, lookZ,
+                distanceSquared, DEFAULT_CULLING_COS_HALF_FOV);
+    }
+
+    public static boolean isLikelyInView(double relX, double relY, double relZ,
+                                         double lookX, double lookY, double lookZ,
+                                         double distanceSquared, double cosHalfFov) {
         if (!Double.isFinite(distanceSquared) || distanceSquared <= 9.0D) {
             return true;
         }
+        double dist = Math.sqrt(distanceSquared);
         double dot = relX * lookX + relY * lookY + relZ * lookZ;
-        return dot >= -2.5D;
+        if (dot < -2.5D) {
+            return false;
+        }
+        double clampedCos = Double.isFinite(cosHalfFov) ? Math.clamp(cosHalfFov, -1.0D, 1.0D) : 0.0D;
+        return dot >= clampedCos * dist - 2.5D;
+    }
+
+    private static double computeCullingCosHalfFov(Minecraft mc) {
+        double vFovDeg = 70.0D;
+        double aspect = 16.0D / 9.0D;
+        if (mc != null && mc.options != null) {
+            vFovDeg = Math.clamp(mc.options.fov().get(), 30, 110);
+        }
+        if (mc != null && mc.getWindow() != null) {
+            int w = mc.getWindow().getWidth();
+            int h = mc.getWindow().getHeight();
+            if (w > 0 && h > 0) {
+                aspect = Math.clamp((double) w / (double) h, 0.75D, 3.5D);
+            }
+        }
+        double halfVFovRad = Math.toRadians(vFovDeg * 0.5D);
+        double halfHFovRad = Math.atan(Math.tan(halfVFovRad) * aspect);
+        double paddedRad = Math.min(Math.toRadians(88.0D), halfHFovRad + Math.toRadians(20.0D));
+        return Math.cos(paddedRad);
     }
 
     private static void applyPhysicsLod(MmdClientRenderRuntime runtime,
@@ -232,6 +284,13 @@ public final class MmdRenderRouter {
             model.resetPhysics();
         }
         model.setPhysicsEnabled(allowed);
+    }
+
+    static boolean shouldEvaluateAnimationMorphs(boolean isInventory, boolean isLocalPlayer,
+                                                 boolean highPrecisionLimitEnabled,
+                                                 int budgetRank, int highPrecisionLimit) {
+        return isInventory || isLocalPlayer || !highPrecisionLimitEnabled
+                || highPrecisionLimit <= 0 || budgetRank < 0 || budgetRank < highPrecisionLimit;
     }
 
     private static PipelineVariant choosePipeline(MmdRenderSnapshot snapshot) {

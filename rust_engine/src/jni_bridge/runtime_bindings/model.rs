@@ -27,14 +27,15 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadModelP
         let filename_str = read_jstring_checked(&mut env, &filename, "LoadModelPMX")?;
         match load_pmx(&filename_str) {
             Ok(mut model) => {
-                // 自动初始化物理系统
+                // 物理系统改为懒初始化：仅标记期望启用，在首次实际需要步进物理且通过预算检查时再创建 Bullet3 世界，
+                // 避免远距/超预算的群体替换生物在加载期白建一整套物理世界与刚体。
                 if !model.rigid_bodies.is_empty() {
-                    log::info!(
-                        "模型包含 {} 个刚体, {} 个关节, 自动初始化物理",
+                    log::debug!(
+                        "模型包含 {} 个刚体, {} 个关节, 标记为延迟初始化物理",
                         model.rigid_bodies.len(),
                         model.joints.len()
                     );
-                    model.init_physics();
+                    model.set_physics_enabled(true);
                 }
                 Ok(register_model(model))
             }
