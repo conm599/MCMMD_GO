@@ -236,6 +236,24 @@ class MmdGpuDrawDeviceTest {
         assertEquals(14.0F, target.getFloat(slotBytes + 2 * matrixBytes), 1e-6F);
     }
 
+    @Test
+    void shouldDetectTopologyLayoutShiftEvenWhenDrawCountMatches() {
+        NativeDrawCommand a = new NativeDrawCommand(0, 0, 6, 1.0F, 0, NativeDrawCommand.FLAG_VISIBLE,
+                0.0F, 0.0F, 0.0F, 0xFFFFFFFF, 0, 2);
+        NativeDrawCommand b = new NativeDrawCommand(1, 6, 6, 1.0F, 1, NativeDrawCommand.FLAG_VISIBLE,
+                0.0F, 0.0F, 0.0F, 0xFFFFFFFF, 2, 2);
+        // 仅材质色/透明度变化（材质 Morph）不得触发拓扑重建
+        NativeDrawCommand aColorOnly = new NativeDrawCommand(0, 0, 6, 0.8F, 0, NativeDrawCommand.FLAG_VISIBLE,
+                0.0F, 0.0F, 0.0F, 0x80FFFFFF, 0, 2);
+        assertFalse(MmdGpuDrawDevice.commandsTopologyChanged(List.of(a, b), List.of(aColorOnly, b)));
+
+        // 即使条数完全一样，firstIndex 平移或 materialId 重排必须触发重建
+        NativeDrawCommand aShifted = new NativeDrawCommand(0, 3, 6, 1.0F, 0, NativeDrawCommand.FLAG_VISIBLE,
+                0.0F, 0.0F, 0.0F, 0xFFFFFFFF, 0, 2);
+        assertTrue(MmdGpuDrawDevice.commandsTopologyChanged(List.of(a, b), List.of(aShifted, b)));
+        assertTrue(MmdGpuDrawDevice.commandsTopologyChanged(List.of(a, b), List.of(b, a)));
+    }
+
     private static NativeDrawCommand command(int flags) {
         return new NativeDrawCommand(0, 0, 3, 1.0F, 0, flags,
                 0.0F, 0.0F, 0.0F, 0xFFFFFFFF);

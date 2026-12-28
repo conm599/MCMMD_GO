@@ -44,9 +44,11 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadModelP
 
         let model_result = match loaded_model {
             Some(model) => Ok(model),
-            None => load_pmx(&filename_str).map(|model| {
+            None => load_pmx(&filename_str).map(|mut model| {
                 if let Some(len) = file_len {
                     let asset = model.to_pmx_asset();
+                    // 实例本身必须持有 Arc<PmxAsset>，否则 Weak 缓存在返回后会立即失效
+                    model.attach_pmx_asset(std::sync::Arc::clone(&asset));
                     let _ = crate::jni_bridge::runtime::NATIVE_RUNTIME.cache_pmx_asset(
                         filename_str.clone(),
                         len,
@@ -168,30 +170,32 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_UpdateMode
         }
 
         // 先把含布娃娃（可能共享物理世界）的模型留在主线程串行步进，其余非布娃娃模型进入 rayon 并行。
+        // 统一传 elapsed_override = None：仅消费 Phase 1 记录的 pending_post_physics_dt，
+        // 避免覆盖冻结尸体在 Phase 1 清空的短路标记。
         let mut independent = Vec::with_capacity(parallel_batch.len());
-        for (model_arc, dt) in parallel_batch {
+        for (model_arc, _dt) in parallel_batch {
             let is_ragdoll = model_arc
                 .lock()
                 .map(|m| m.has_ragdoll())
                 .unwrap_or(false);
             if is_ragdoll {
                 if let Ok(mut m) = model_arc.lock() {
-                    m.tick_post_physics(Some(dt), true);
+                    m.tick_post_physics(None, true);
                 }
             } else {
-                independent.push((model_arc, dt));
+                independent.push(model_arc);
             }
         }
 
         if independent.len() >= 2 {
-            independent.into_par_iter().for_each(|(model_arc, dt)| {
+            independent.into_par_iter().for_each(|model_arc| {
                 if let Ok(mut m) = model_arc.lock() {
-                    m.tick_post_physics(Some(dt), false);
+                    m.tick_post_physics(None, false);
                 }
             });
-        } else if let Some((model_arc, dt)) = independent.into_iter().next() {
+        } else if let Some(model_arc) = independent.into_iter().next() {
             if let Ok(mut m) = model_arc.lock() {
-                m.tick_post_physics(Some(dt), true);
+                m.tick_post_physics(None, true);
             }
         }
         Ok(())

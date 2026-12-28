@@ -123,6 +123,8 @@ pub struct MMDPhysics {
     riding_mode: bool,
     /// 当前是否已将 BW_TAG_PROXY_LEG 代理胶囊挂入 Bullet 世界（仅骑乘且双腿坐平时为 true）
     riding_proxy_active: bool,
+    /// 当前是否处于死亡布娃娃倒地状态（跳过基于站立 -Y 假设的腿部硬投影与骑乘代理）
+    ragdoll_active: bool,
 }
 
 impl MMDPhysics {
@@ -198,6 +200,7 @@ impl MMDPhysics {
             joints_enabled: config.joints_enabled,
             riding_mode: false,
             riding_proxy_active: false,
+            ragdoll_active: false,
         })
     }
 
@@ -575,6 +578,30 @@ impl MMDPhysics {
         self.riding_mode = riding;
     }
 
+    pub fn set_ragdoll_active(&mut self, active: bool) {
+        self.ragdoll_active = active;
+    }
+
+    /// 清零所有动态刚体的线速度、角速度、受力与残余惯性状态（进入布娃娃瞬间防止站立惯性甩爆裙摆）。
+    pub fn clear_dynamic_velocities(&mut self) {
+        for rb in &self.rigid_bodies {
+            if rb.physics_mode == PhysicsMode::FollowBone {
+                continue;
+            }
+            if let Some(ref body) = rb.bullet_body {
+                body.set_linear_velocity(0.0, 0.0, 0.0);
+                body.set_angular_velocity(0.0, 0.0, 0.0);
+                body.clear_forces();
+            }
+        }
+        self.prev_model_position = None;
+        self.last_world_speed_sq = 0.0;
+        self.last_max_kin_delta_sq = 0.0;
+        self.last_max_dyn_lin_sq = 0.0;
+        self.last_max_dyn_ang_sq = 0.0;
+        self.last_collision_pushed = false;
+    }
+
     fn count_seated_legs(&self, bone_transforms: &[Mat4]) -> usize {
         let mut seated = 0usize;
         for chain in self.leg_chains.iter().flatten() {
@@ -596,7 +623,8 @@ impl MMDPhysics {
     }
 
     fn sync_riding_proxy_mode(&mut self, bone_transforms: &[Mat4], config: &PhysicsConfig) {
-        let want_proxy_leg = self.riding_mode
+        let want_proxy_leg = !self.ragdoll_active
+            && self.riding_mode
             && config.cloth_leg_collision_enabled
             && self.count_seated_legs(bone_transforms) >= 2;
         if want_proxy_leg == self.riding_proxy_active {
@@ -1215,7 +1243,23 @@ impl MMDPhysics {
                 }
                 PhysicsMode::FollowBone => unreachable!(),
             };
-            let bone_right = super::inv_z(new_bone_left);
+            let mut bone_right = super::inv_z(new_bone_left);
+            // 对有父骨链的 PhysicsMode::Physics 动态布料骨做最大拉伸距离硬钳制，
+            // 保留旋转并兜底杜绝刚体被挤压/拍飞时把裙子拉成大平面。
+            if rb_data.physics_mode == PhysicsMode::Physics && bone_right.is_finite() {
+                if let Some(bone) = bone_manager.get_bone(b_idx) {
+                    if bone.parent_index >= 0 {
+                        let anchor_rh = resolve_hierarchical_bone_origin(
+                            b_idx,
+                            current_bone_transforms,
+                            bone_manager,
+                        );
+                        let rest_len = bone.local_to_parent.w_axis.truncate().length();
+                        let max_stretch = max_dynamic_bone_stretch(rest_len, self.ragdoll_active);
+                        clamp_dynamic_bone_stretch(&mut bone_right, anchor_rh, max_stretch);
+                    }
+                }
+            }
             if bone_right.is_finite() {
                 current_bone_transforms[b_idx] = bone_right;
                 self.dynamic_bone_buf.push((b_idx, bone_right));
@@ -1270,7 +1314,7 @@ impl MMDPhysics {
         config: &PhysicsConfig,
     ) {
         self.last_collision_pushed = false;
-        if !config.cloth_leg_collision_enabled || self.riding_proxy_active {
+        if !config.cloth_leg_collision_enabled || self.riding_proxy_active || self.ragdoll_active {
             return;
         }
 
@@ -2243,6 +2287,40 @@ fn resolve_hierarchical_bone_origin(
         .get(bone_idx)
         .map(|m| m.w_axis.truncate())
         .unwrap_or(Vec3::ZERO)
+}
+
+#[inline]
+fn max_dynamic_bone_stretch(rest_len: f32, ragdoll_active: bool) -> f32 {
+    let safe_rest = if rest_len.is_finite() && rest_len > 0.0 {
+        rest_len
+    } else {
+        0.0
+    };
+    if ragdoll_active {
+        (safe_rest * 0.25).max(0.75)
+    } else {
+        (safe_rest * 0.50).max(1.60)
+    }
+}
+
+#[inline]
+fn clamp_dynamic_bone_stretch(bone_right: &mut Mat4, anchor_rh: Vec3, max_stretch: f32) -> bool {
+    if !bone_right.is_finite() || !anchor_rh.is_finite() || !max_stretch.is_finite() || max_stretch <= 0.0 {
+        return false;
+    }
+    let pos = bone_right.w_axis.truncate();
+    let offset = pos - anchor_rh;
+    let dist_sq = offset.length_squared();
+    if dist_sq <= max_stretch * max_stretch {
+        return false;
+    }
+    let dist = dist_sq.sqrt();
+    if dist > 1e-6 {
+        bone_right.w_axis = (anchor_rh + offset * (max_stretch / dist)).extend(1.0);
+        true
+    } else {
+        false
+    }
 }
 
 #[inline]
@@ -3300,5 +3378,88 @@ mod tests {
         assert_eq!(stats_before.rigid_bodies, stats_after.rigid_bodies, "rigid_bodies count leak detected");
         assert_eq!(stats_before.constraints, stats_after.constraints, "constraints count leak detected");
         assert_eq!(stats_before.motion_states, stats_after.motion_states, "motion_states count leak detected");
+    }
+
+    #[test]
+    fn clamp_dynamic_bone_stretch_preserves_rotation_and_caps_runaway_offset() {
+        let rot = Mat4::from_rotation_y(0.7);
+        let mut bone_mat = Mat4::from_translation(Vec3::new(10.0, 2.0, -3.0)) * rot;
+        let anchor = Vec3::new(1.0, 2.0, -3.0);
+        let limit = max_dynamic_bone_stretch(2.0, true);
+        assert!((limit - 0.75).abs() < 1e-5);
+        assert!(clamp_dynamic_bone_stretch(&mut bone_mat, anchor, limit));
+        let clamped_dist = (bone_mat.w_axis.truncate() - anchor).length();
+        assert!((clamped_dist - limit).abs() < 1e-4);
+        // 旋转列向量必须原样保留
+        assert!((bone_mat.x_axis - rot.x_axis).length() < 1e-5);
+        assert!((bone_mat.z_axis - rot.z_axis).length() < 1e-5);
+        // 已在球面内的正常偏移不应被改动
+        assert!(!clamp_dynamic_bone_stretch(&mut bone_mat, anchor, limit + 0.1));
+    }
+
+    #[test]
+    fn ragdoll_active_skips_standing_leg_cloth_projection_and_clears_velocity() {
+        let _guard = TEST_CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved_cfg = crate::physics::config::get_config();
+        let mut cfg = saved_cfg.clone();
+        cfg.cloth_leg_collision_enabled = true;
+        crate::physics::config::set_config(cfg.clone());
+
+        let mut bm = BoneManager::new();
+        let specs = [
+            ("下半身", -1, Vec3::new(0.0, 10.0, 0.0)),
+            ("左足", 0, Vec3::new(1.0, 9.5, 0.0)),
+            ("左ひざ", 1, Vec3::new(1.0, 5.2, 0.0)),
+            ("スカート前", 0, Vec3::new(1.0, 7.5, 0.1)),
+        ];
+        let mut bt = Vec::new();
+        for (name, p_idx, pos) in specs {
+            let mut b = BoneLink::new(name.to_string());
+            b.parent_index = p_idx;
+            b.initial_position = pos;
+            bm.add_link(b);
+            bt.push(Mat4::from_translation(pos));
+        }
+        bm.build_hierarchy();
+        bm.update_transforms(false);
+
+        let rbs = vec![mmd::pmx::rigid_body::RigidBody {
+            local_name: "スカート前".to_string(),
+            universal_name: String::new(),
+            bone_index: 3,
+            group: 1,
+            un_collision_group_flag: 0xFFFF,
+            shape: mmd::pmx::rigid_body::RigidBodyShape::Sphere,
+            size: [0.3, 0.3, 0.3],
+            position: [1.0, 7.5, -0.1],
+            rotation: [0.0, 0.0, 0.0],
+            mass: 2.0,
+            move_attenuation: 0.2,
+            rotation_attenuation: 0.2,
+            repulsion: 0.0,
+            friction: 0.3,
+            mode: mmd::pmx::rigid_body::RigidBodyMode::Dynamic,
+        }];
+        let mut ph = MMDPhysics::new().expect("create ragdoll physics test world");
+        ph.build_physics(&rbs, &[], &bt);
+        ph.init_proxy_colliders(&bm, &bt);
+        ph.initialize(&bt);
+        ph.set_ragdoll_active(true);
+
+        // 赋予一个大的初始速度，清零后应归零；布娃娃态下 resolve_leg_cloth_collisions 必须跳过
+        if let Some(ref body) = ph.rigid_bodies[0].bullet_body {
+            body.set_linear_velocity(12.0, -8.0, 5.0);
+            body.set_angular_velocity(3.0, 4.0, -2.0);
+        }
+        ph.clear_dynamic_velocities();
+        if let Some(ref body) = ph.rigid_bodies[0].bullet_body {
+            assert!(body.get_linear_velocity().length() < 1e-5);
+            assert!(body.get_angular_velocity().length() < 1e-5);
+        }
+        ph.resolve_leg_cloth_collisions(&bt, &bm, &cfg);
+        assert!(!ph.last_collision_pushed);
+
+        drop(ph);
+        crate::physics::config::set_config(saved_cfg);
     }
 }
