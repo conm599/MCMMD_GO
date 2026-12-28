@@ -663,10 +663,11 @@ public final class SettingsSchema {
 
         tabs.add(new SettingTab("vr", "VR 模式", "VR 联动设置", false, List.of(
                 new SettingGroup("vr_vivecraft", "Vivecraft 联动", "Vivecraft", List.of(
-                        SettingItem.bool("vrEnabled", "开启 VR 追踪", "装了 Vivecraft 后，让角色跟着你的头和手动。", null,
+                        SettingItem.bool("vrEnabled", "开启 VR 追踪（暂不支持）", "装了 Vivecraft 后，让角色跟着你的头和手动。", "当前无法适配与优化，VR 功能暂不保证可用。",
                                 false, false, false, false, null, null,
                                 d -> d.vrEnabled, (d, v) -> d.vrEnabled = v)
-                                .rigorous("启用 VR 联动", "启用 Vivecraft 头部与手部追踪骨骼驱动联动。"),
+                                .rigorous("启用 VR 联动（暂不支持）", "启用 Vivecraft 头部与手部追踪骨骼驱动联动。")
+                                .rigorousWarning("当前暂无实机环境且暂停适配优化，不保证 Vivecraft 兼容性。"),
                         SettingItem.floatNum("vrArmIKStrength", "手部跟随强度", "0 不跟着动，1 完全跟着你的手。",
                                 false, false, false, 1.0f, 0.0f, 1.0f, 0.05f, 2, "",
                                 d -> d.vrEnabled, "未开启",
