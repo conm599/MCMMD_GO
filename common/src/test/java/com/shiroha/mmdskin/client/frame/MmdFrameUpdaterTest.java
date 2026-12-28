@@ -54,13 +54,28 @@ public class MmdFrameUpdaterTest {
                 ConfigManager.getAnimationLodMediumDistance()) + 10.0D, 2.0D);
         MmdFrameUpdater updater = new MmdFrameUpdater();
         List<Float> deltas = new ArrayList<>();
-        FrameUpdateTarget target = (snapshot, deltaSeconds) -> deltas.add(deltaSeconds);
+        FrameUpdateTarget target = new FrameUpdateTarget() {
+            @Override
+            public void update(MmdRenderSnapshot snapshot, float deltaSeconds) {
+                deltas.add(deltaSeconds);
+            }
+
+            @Override
+            public long lodStaggerSeed() {
+                return 0L;
+            }
+        };
         MmdRenderSnapshot snapshot = snapshot(distanceSquared);
 
-        for (int frame = 1; frame < interval; frame++) {
+        // 首帧立刻初始化（避免刚刷出 T-pose）；种子为 0 时紧接着完整跳过 interval - 1 帧并累计全部 delta
+        assertTrue(updater.updateOnce(1L, target, snapshot, 0.05F, true));
+        assertEquals(List.of(0.05F), deltas);
+
+        deltas.clear();
+        for (int frame = 2; frame <= interval; frame++) {
             assertFalse(updater.updateOnce(frame, target, snapshot, 0.05F, true));
         }
-        assertTrue(updater.updateOnce(interval, target, snapshot, 0.05F, true));
+        assertTrue(updater.updateOnce(interval + 1L, target, snapshot, 0.05F, true));
 
         assertEquals(1, deltas.size());
         assertEquals(0.05F * interval, deltas.get(0), 1.0E-5F);

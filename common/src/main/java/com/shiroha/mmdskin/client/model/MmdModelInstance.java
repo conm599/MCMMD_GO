@@ -95,6 +95,11 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     }
 
     @Override
+    public long lodStaggerSeed() {
+        return handle();
+    }
+
+    @Override
     public long nativeHandle() {
         return handle();
     }
@@ -200,6 +205,22 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     public void update(MmdRenderSnapshot snapshot, float deltaSeconds) {
         long currentHandle = requireOpenHandle();
         modelRuntime.updateModel(currentHandle, Math.min(deltaSeconds, 0.25F));
+        revision.incrementAndGet();
+    }
+
+    public float updatePrePhysics(MmdRenderSnapshot snapshot, float deltaSeconds) {
+        long currentHandle = requireOpenHandle();
+        float clampedDelta = Math.min(deltaSeconds, 0.25F);
+        modelRuntime.updateModelPrePhysics(currentHandle, clampedDelta);
+        revision.incrementAndGet();
+        return clampedDelta;
+    }
+
+    public void flushPostPhysicsBatch(long[] handles, float[] dts) {
+        modelRuntime.updateModelsPostPhysicsBatch(handles, dts);
+    }
+
+    public void markPostPhysicsComplete() {
         revision.incrementAndGet();
     }
 
@@ -333,6 +354,10 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
 
     public void setMaterialVisible(int index, boolean visible) {
         modelAccess.setMaterialVisible(requireOpenHandle(), index, visible);
+    }
+
+    public boolean isClosed() {
+        return closed.get() || handle == 0L;
     }
 
     private long requireOpenHandle() {

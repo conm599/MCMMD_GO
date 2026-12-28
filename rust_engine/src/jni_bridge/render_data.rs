@@ -1289,39 +1289,7 @@ fn compute_is_face(model: &MmdModel, material_index: usize) -> bool {
     let Some(material) = model.materials.get(material_index) else {
         return false;
     };
-    is_face_material_name(&material.name)
-}
-
-/// 轻量脸部材质识别（仅加载建缓存时运行一次），用于二次元 3渲2 柔和阴影与细描边。
-fn is_face_material_name(name: &str) -> bool {
-    const EXCLUDE_CJK: [&str; 12] = ["髮", "髪", "发", "眼", "目", "眉", "睫", "まつげ", "瞳", "口", "齿", "歯"];
-    const EXCLUDE_ASCII: [&[u8]; 10] = [
-        b"hair", b"eye", b"brow", b"lash", b"pupil", b"iris", b"mouth", b"tooth", b"teeth", b"lip",
-    ];
-    if EXCLUDE_CJK.iter().any(|t| name.contains(t)) {
-        return false;
-    }
-    let bytes = name.as_bytes();
-    for token in EXCLUDE_ASCII {
-        if bytes.len() >= token.len()
-            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
-        {
-            return false;
-        }
-    }
-    const FACE_CJK: [&str; 6] = ["脸", "顔", "颜", "頬", "ほほ", "鼻"];
-    const FACE_ASCII: [&[u8]; 4] = [b"skin_face", b"face", b"head", b"cheek"];
-    if FACE_CJK.iter().any(|t| name.contains(t)) {
-        return true;
-    }
-    for token in FACE_ASCII {
-        if bytes.len() >= token.len()
-            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
-        {
-            return true;
-        }
-    }
-    false
+    crate::model::is_face_material_name(&material.name)
 }
 
 fn compute_should_outline(model: &MmdModel, material_index: usize) -> bool {
@@ -1332,24 +1300,7 @@ fn compute_should_outline(model: &MmdModel, material_index: usize) -> bool {
         .ok()
         .and_then(|index| model.texture_paths.get(index))
         .map_or("", String::as_str);
-    !contains_face_token(&material.name) && !contains_face_token(texture)
-}
-
-fn contains_face_token(s: &str) -> bool {
-    const ASCII_TOKENS: [&[u8]; 4] = [b"eye", b"mouth", b"pupil", b"iris"];
-    const CJK_TOKENS: [&str; 6] = ["眼", "目", "眉", "口", "瞳", "まつげ"];
-    if CJK_TOKENS.iter().any(|token| s.contains(token)) {
-        return true;
-    }
-    let bytes = s.as_bytes();
-    for token in ASCII_TOKENS {
-        if bytes.len() >= token.len()
-            && bytes.windows(token.len()).any(|w| w.eq_ignore_ascii_case(token))
-        {
-            return true;
-        }
-    }
-    false
+    crate::model::material_should_outline(&material.name, texture)
 }
 
 /// 计算一段索引所引用顶点的中心（用于透明排序的距离估算）
@@ -1377,8 +1328,7 @@ fn quantize_normal(value: f32) -> i8 {
 }
 
 fn pack_rgba8(red: f32, green: f32, blue: f32, alpha: f32) -> u32 {
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
-    channel(red) | (channel(green) << 8) | (channel(blue) << 16) | (channel(alpha) << 24)
+    crate::model::pack_material_rgba8(red, green, blue, alpha)
 }
 
 fn checked_u32(value: usize) -> BridgeResult<u32> {
@@ -1413,7 +1363,7 @@ fn put_f32(destination: &mut [u8], offset: usize, value: f32) {
 mod tests {
     use glam::{Vec2, Vec3, Vec4};
 
-    use crate::model::{MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
+    use crate::model::{is_face_material_name, MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
 
     use super::*;
 
@@ -1451,7 +1401,7 @@ mod tests {
     #[test]
     fn copy_indices_should_expand_small_indices_to_short() {
         let mut model = model_with_vertices(3);
-        model.indices = vec![0, 2, 1];
+        model.indices = std::sync::Arc::new(vec![0, 2, 1]);
         let mut output = [0_u8; 6];
 
         copy_indices(&model, &mut output).expect("indices should encode");
@@ -1462,7 +1412,7 @@ mod tests {
     #[test]
     fn copy_indices_should_encode_int_when_vertex_count_exceeds_short_range() {
         let mut model = model_with_vertices(u16::MAX as usize + 1);
-        model.indices = vec![0, u16::MAX as u32];
+        model.indices = std::sync::Arc::new(vec![0, u16::MAX as u32]);
         let mut output = [0_u8; 8];
 
         copy_indices(&model, &mut output).expect("INT indices should encode");
@@ -1489,7 +1439,7 @@ mod tests {
     #[test]
     fn mesh_description_should_publish_stable_abi_layout() {
         let mut model = model_with_vertices(3);
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
         let mut output = [0_u8; MESH_DESCRIPTION_SIZE];
 
         copy_mesh_description(&model, &mut output).expect("description should encode");
@@ -1563,9 +1513,9 @@ mod tests {
     #[test]
     fn draw_commands_should_reject_out_of_bounds_submesh() {
         let mut model = model_with_vertices(1);
-        model.indices = vec![0];
-        model.materials = vec![MmdMaterial::default()];
-        model.submeshes = vec![SubMesh::new(1, 1, 0)];
+        model.indices = std::sync::Arc::new(vec![0]);
+        model.materials = std::sync::Arc::new(vec![MmdMaterial::default()]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(1, 1, 0)]);
         let mut output = [0_u8; DRAW_COMMAND_STRIDE];
 
         assert!(matches!(
@@ -1577,14 +1527,14 @@ mod tests {
     #[test]
     fn draw_commands_should_apply_morph_alpha_and_flags() {
         let mut model = model_with_vertices(1);
-        model.indices = vec![0];
+        model.indices = std::sync::Arc::new(vec![0]);
         let material = MmdMaterial {
             diffuse: Vec4::new(1.0, 1.0, 1.0, 0.5),
             draw_flags: 0x11,
             ..MmdMaterial::default()
         };
-        model.materials = vec![material];
-        model.submeshes = vec![SubMesh::new(0, 1, 0)];
+        model.materials = std::sync::Arc::new(vec![material]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 1, 0)]);
         model.init_material_visibility();
         let mut output = [0_u8; DRAW_COMMAND_STRIDE];
 
@@ -1654,28 +1604,28 @@ mod tests {
             uv: Vec2::ZERO,
         };
         let mut model = MmdModel::new();
-        model.vertices = vec![
+        model.vertices = std::sync::Arc::new(vec![
             vertex(5.0),
             vertex(5.0),
             vertex(6.0),
             vertex(15.0),
             vertex(15.0),
             vertex(16.0),
-        ];
+        ]);
         model.update_positions = model.vertices.iter().map(|v| v.position).collect();
         model.update_normals = model.vertices.iter().map(|v| v.normal).collect();
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2, 3, 4, 5];
-        model.weights = vec![
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5]);
+        model.weights = std::sync::Arc::new(vec![
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 1 },
             VertexWeight::Bdef1 { bone: 1 },
             VertexWeight::Bdef1 { bone: 1 },
-        ];
-        model.materials = vec![MmdMaterial::default(), MmdMaterial::default()];
-        model.submeshes = vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)];
+        ]);
+        model.materials = std::sync::Arc::new(vec![MmdMaterial::default(), MmdMaterial::default()]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)]);
 
         let mut root = crate::skeleton::BoneLink::new("root".to_string());
         root.parent_index = -1;
@@ -1698,7 +1648,7 @@ mod tests {
             uv: Vec2::ZERO,
         };
         let mut model = MmdModel::new();
-        model.vertices = vec![vertex; count];
+        model.vertices = std::sync::Arc::new(vec![vertex; count]);
         model.update_positions = vec![Vec3::ZERO; count];
         model.update_normals = vec![Vec3::Y; count];
         model.update_uvs = vec![Vec2::ZERO; count];
@@ -1721,16 +1671,16 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(0.0, 1.0, 0.0),
         ];
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
         model.update_uvs = vec![
             Vec2::new(0.0, 0.0),
             Vec2::new(1.0, 0.0),
             Vec2::new(0.0, 1.0),
         ];
         model.update_normals = vec![Vec3::Z, Vec3::Z, Vec3::Z];
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
 
         let mut buf = vec![0_u8; 4 * 56];
         let written = copy_iris_quads(&model, 0, 3, 0x00F0_0040, 0x000A_0000, 0x0080_FF40_u32 as i32, 0.5, 0.0, 56, 0, &mut buf)
@@ -1758,7 +1708,7 @@ mod tests {
             Vec3::new(0.0001, 0.0, 0.0),
             Vec3::new(0.0, 0.0001, 0.0),
         ];
-        model.indices = vec![0, 1, 2, 3, 4, 5];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5]);
 
         let mut buf = vec![0_u8; 2 * 4 * 56];
         let written = copy_iris_quads(&model, 0, 6, 0x00F0_00F0, 0, -1, 1.0, 1e-4, 56, 0, &mut buf)
@@ -1778,7 +1728,7 @@ mod tests {
         ];
         model.update_uvs = vec![Vec2::ZERO, Vec2::ZERO, Vec2::ZERO];
         model.update_normals = vec![Vec3::Z, Vec3::Z, Vec3::Z];
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
 
         let mut buf56 = vec![0_u8; 4 * 56];
         assert_eq!(copy_iris_quads(&model, 0, 3, 0, 0, -1, 1.0, 0.0, 56, 0, &mut buf56).unwrap(), 1);
@@ -1798,7 +1748,7 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(0.0, 1.0, 0.0),
         ];
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
 
         // 预填 0xAA 模拟复用的脏 staging DirectByteBuffer
         let mut buf64 = vec![0xAA_u8; 4 * 64];
@@ -1829,7 +1779,7 @@ mod tests {
             glam::Vec2::new(0.9, 0.2),
             glam::Vec2::new(0.1, 0.8),
         ];
-        model.indices = vec![0, 1, 2, 3, 4, 5, 0, 2, 3];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5, 0, 2, 3]);
 
         let mut single_buf = vec![0x55_u8; 3 * 4 * 56];
         let mut q = 0;
@@ -1887,7 +1837,7 @@ mod tests {
             );
             let norm = Vec3::new((f * 0.17).sin() * 1.3, (f * 0.11).cos() * 1.2, (f * 0.23).sin());
             let uv = Vec2::new((i % 97) as f32 / 97.0, (i % 53) as f32 / 53.0);
-            model.vertices[i] = RuntimeVertex {
+            std::sync::Arc::make_mut(&mut model.vertices)[i] = RuntimeVertex {
                 position: pos,
                 normal: norm,
                 uv,
@@ -1924,12 +1874,12 @@ mod tests {
     fn copy_gpu_frame_vertices_serial_and_parallel_should_match_and_check_bounds() {
         for count in [0_usize, 1, 4095, 4096, 4097] {
             let mut model = build_varied_vertex_model(count);
-            model.weights = (0..count)
+            model.weights = std::sync::Arc::new((0..count)
                 .map(|i| VertexWeight::Bdef2 {
                     bones: [0, 1],
                     weight: (i % 101) as f32 / 100.0,
                 })
-                .collect();
+                .collect());
             let mut root = crate::skeleton::BoneLink::new("root".to_string());
             root.parent_index = -1;
             let mut child = crate::skeleton::BoneLink::new("child".to_string());
@@ -1937,7 +1887,7 @@ mod tests {
             model.bone_manager.add_bone(root);
             model.bone_manager.add_bone(child);
             model.bone_manager.build_hierarchy();
-            model.materials = vec![MmdMaterial::default()];
+            model.materials = std::sync::Arc::new(vec![MmdMaterial::default()]);
 
             let mut indices = Vec::new();
             if count > 0 {
@@ -1955,8 +1905,8 @@ mod tests {
                     indices.extend_from_slice(&[a, b, c]);
                 }
             }
-            model.submeshes = vec![SubMesh::new(0, indices.len() as u32, 0)];
-            model.indices = indices;
+            model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, indices.len() as u32, 0)]);
+            model.indices = std::sync::Arc::new(indices);
             model.init_material_visibility();
 
             let topology = model
@@ -2013,21 +1963,21 @@ mod tests {
     #[test]
     fn static_render_cache_should_cache_static_uv_and_outline_flags() {
         let mut model = model_with_vertices(6);
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
-        model.vertices[3].uv = Vec2::new(0.5, 0.5);
-        model.vertices[4].uv = Vec2::new(0.5, 0.5);
-        model.vertices[5].uv = Vec2::new(0.5, 0.5);
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[3].uv = Vec2::new(0.5, 0.5);
+        std::sync::Arc::make_mut(&mut model.vertices)[4].uv = Vec2::new(0.5, 0.5);
+        std::sync::Arc::make_mut(&mut model.vertices)[5].uv = Vec2::new(0.5, 0.5);
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2, 3, 4, 5];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5]);
 
         let mut body_mat = MmdMaterial::default();
         body_mat.name = "body_cloth".to_string();
         let mut eye_mat = MmdMaterial::default();
         eye_mat.name = "left_eye".to_string();
-        model.materials = vec![body_mat, eye_mat];
-        model.submeshes = vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)];
+        model.materials = std::sync::Arc::new(vec![body_mat, eye_mat]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)]);
 
         let cache = static_render_cache(&model);
         assert!(cache.indices_valid);
@@ -2052,11 +2002,11 @@ mod tests {
     #[test]
     fn iris_quads_tangent_must_update_when_dynamic_vertices_move_with_cached_static_uv() {
         let mut model = model_with_vertices(3);
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
 
         // Frame 1: edge p1-p0 points along +X -> tangent = (+1, 0, 0)
         model.update_positions = vec![
@@ -2106,10 +2056,10 @@ mod tests {
     #[test]
     fn iris_quads_should_bypass_static_uv_cache_when_uv_morph_active_or_unaligned() {
         let mut model = model_with_vertices(4);
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
-        model.vertices[3].uv = Vec2::new(1.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[3].uv = Vec2::new(1.0, 1.0);
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
         model.update_positions = vec![
             Vec3::new(0.0, 0.0, 0.0),
@@ -2117,7 +2067,7 @@ mod tests {
             Vec3::new(0.0, 1.0, 0.0),
             Vec3::new(1.0, 1.0, 0.0),
         ];
-        model.indices = vec![0, 1, 2, 3];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3]);
 
         // 预热静态缓存
         let _ = static_render_cache(&model);
@@ -2144,10 +2094,10 @@ mod tests {
     #[test]
     fn static_render_cache_should_ignore_dynamic_update_uvs_during_first_build() {
         let mut model = model_with_vertices(3);
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
-        model.indices = vec![0, 1, 2];
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
         model.update_positions = vec![
             Vec3::new(0.0, 0.0, 0.0),
             Vec3::new(1.0, 0.0, 0.0),
@@ -2177,11 +2127,11 @@ mod tests {
     #[test]
     fn iris_quads_should_reject_nan_alpha_in_batch_and_cull_nan_area() {
         let mut model = model_with_vertices(3);
-        model.vertices[0].uv = Vec2::new(0.0, 0.0);
-        model.vertices[1].uv = Vec2::new(1.0, 0.0);
-        model.vertices[2].uv = Vec2::new(0.0, 1.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[0].uv = Vec2::new(0.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[1].uv = Vec2::new(1.0, 0.0);
+        std::sync::Arc::make_mut(&mut model.vertices)[2].uv = Vec2::new(0.0, 1.0);
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2]);
         model.update_positions = vec![
             Vec3::new(f32::NAN, 0.0, 0.0),
             Vec3::new(1.0, 0.0, 0.0),

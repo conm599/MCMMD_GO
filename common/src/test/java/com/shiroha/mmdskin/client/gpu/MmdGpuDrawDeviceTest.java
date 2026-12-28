@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -195,6 +196,44 @@ class MmdGpuDrawDeviceTest {
         assertEquals(1000, jumped.capacity());
 
         assertThrows(IllegalArgumentException.class, () -> MmdGpuDrawDevice.growDirectBuffer(null, -1));
+    }
+
+    @Test
+    void shouldDeduplicateAndPackUniqueBoneSlots() {
+        int matrixBytes = 16 * Float.BYTES;
+        int slotBytes = 4 * matrixBytes;
+        ByteBuffer paletteStaging = ByteBuffer.allocateDirect(5 * matrixBytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int matrix = 0; matrix < 5; matrix++) {
+            paletteStaging.putFloat(matrix * matrixBytes, (float) (matrix + 10));
+        }
+        List<NativeDrawCommand> commands = List.of(
+                commandWithPalette(0, 2), // slot 0 (matrices 0,1)
+                commandWithPalette(0, 0), // invalid/empty -> -1
+                commandWithPalette(2, 3), // slot 1 (matrices 2,3,4)
+                commandWithPalette(0, 2), // 复用 slot 0
+                commandWithPalette(2, 3)  // 复用 slot 1
+        );
+
+        MmdGpuDrawDevice.BoneSlotPlan plan = MmdGpuDrawDevice.buildBoneSlotPlan(
+                commands, paletteStaging.capacity(), slotBytes);
+        assertEquals(2, plan.uniqueSlotCount());
+        assertArrayEquals(new int[]{0, -1, 1, 0, 1}, plan.commandSlots());
+
+        MmdGpuDrawDevice.BonePaletteBatchSpan probe = MmdGpuDrawDevice.packUniqueBonePalettes(
+                paletteStaging, paletteStaging.capacity(), plan, slotBytes, null);
+        assertEquals(0, probe.firstSlot());
+        assertEquals(2 * slotBytes, probe.totalBytes());
+        assertFalse(probe.packed());
+
+        ByteBuffer target = ByteBuffer.allocateDirect(probe.totalBytes()).order(ByteOrder.LITTLE_ENDIAN);
+        MmdGpuDrawDevice.BonePaletteBatchSpan packed = MmdGpuDrawDevice.packUniqueBonePalettes(
+                paletteStaging, paletteStaging.capacity(), plan, slotBytes, target);
+        assertTrue(packed.packed());
+        assertEquals(10.0F, target.getFloat(0), 1e-6F);
+        assertEquals(11.0F, target.getFloat(matrixBytes), 1e-6F);
+        assertEquals(12.0F, target.getFloat(slotBytes), 1e-6F);
+        assertEquals(13.0F, target.getFloat(slotBytes + matrixBytes), 1e-6F);
+        assertEquals(14.0F, target.getFloat(slotBytes + 2 * matrixBytes), 1e-6F);
     }
 
     private static NativeDrawCommand command(int flags) {
