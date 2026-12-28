@@ -5,28 +5,13 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.bridge.NativePortAdapters;
 import com.shiroha.mmdskin.bridge.runtime.NativeRagdollPort;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
-import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
-import com.shiroha.mmdskin.client.draw.MmdDrawRequest;
-import com.shiroha.mmdskin.client.draw.PipelineVariant;
 import com.shiroha.mmdskin.client.entity.EntityModelSelection;
 import com.shiroha.mmdskin.client.firstperson.FirstPersonCamera;
-import com.shiroha.mmdskin.client.frame.MmdEntityPose;
-import com.shiroha.mmdskin.client.frame.MmdModelFramePreparation;
-import com.shiroha.mmdskin.client.frame.MmdModelMotion;
-import com.shiroha.mmdskin.client.frame.MmdRenderSnapshot;
-import com.shiroha.mmdskin.client.frame.ModelTransform;
-import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.client.model.ModelKey;
-import com.shiroha.mmdskin.client.model.ModelLease;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.config.ModelConfigManager;
-import com.shiroha.mmdskin.player.runtime.EntityAnimState;
-import net.minecraft.client.Camera;
-import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.BlockPos;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
@@ -34,10 +19,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -109,16 +91,14 @@ public final class RagdollManager {
      * 渐变过去，交叉淡入会让手臂从"垂着"慢慢"张开到两侧"——看起来就是角色先僵一下。
      */
     public static final float DEATH_ANIM_SKIP_FRAMES = 3.0f;
-    private static final float DEGREES_TO_RADIANS = (float) Math.PI / 180.0F;
+    static final float DEGREES_TO_RADIANS = (float) Math.PI / 180.0F;
 
     /** 模型缓存续命 / 重载检测间隔（毫秒）。 */
     private static final long CACHE_TOUCH_INTERVAL_MS = 5000;
     /** 布娃娃启动失败后的重试冷却（毫秒）。 */
     private static final long FAILED_RETRY_COOLDOWN_MS = 5000;
-    /** 尸体渲染距离剔除（方块，平方）。 */
-    private static final double RENDER_CULL_DISTANCE_SQ = 64.0 * 64.0;
     /** 模型就绪后至少渲染这么多帧才允许启物理（骨骼必须先离开绑定姿势）。 */
-    private static final int MIN_RENDERED_FRAMES = 3;
+    static final int MIN_RENDERED_FRAMES = 3;
     /** 模型就绪后最多等这么久就无条件启物理（防止尸体在视野外永不启物理）。 */
     private static final long RENDER_READY_FALLBACK_MS = 2000L;
     /** 尸体模型的 ownerId 前缀（每条尸体记录一个独立模型实例）。 */
@@ -147,15 +127,14 @@ public final class RagdollManager {
      * 拿到被 GL 复用的 id，加上 Mojang 状态缓存失同步，新尸体就会出现空贴图/闪一下/连锁消失。
      * 销毁一律入队，延迟到 tick（帧间隙）执行。
      */
-    private final ArrayDeque<String> pendingModelDisposals = new ArrayDeque<>();
+    private final CorpseModelLifecycle modelLifecycle = new CorpseModelLifecycle();
+    private final CorpseRenderSubmitter renderSubmitter = new CorpseRenderSubmitter();
 
     private final NativeRagdollPort ragdollPort = NativePortAdapters.ragdoll();
     private final RagdollNativeGateway nativeGateway = new RagdollNativeGateway(ragdollPort);
 
     // ======== 死亡界面劫持与灵魂出窍相机 ========
     private final RagdollDeathCamController deathCamController = new RagdollDeathCamController();
-    /** 尸体第一人称头骨位姿读取缓冲 [x, y, z, qx, qy, qz, qw, valid]。 */
-    private final float[] corpseHeadPoseBuf = new float[8];
     /** 当前世界（换世界 / 断线时清空尸体）。 */
     private Level trackedLevel;
     private final RagdollSharedWorldSync sharedWorldSync = new RagdollSharedWorldSync(ragdollPort);
@@ -451,109 +430,9 @@ public final class RagdollManager {
         return false;
     }
 
-    /**
-     * 尸体加载距离闸门。
-     *
-     * <p>{@code modelLoadMaxDistance} &lt;= 0 表示不限制（闸门关闭，等价于旧行为）。
-     * 距离按玩家位置算（相机就在玩家眼睛上，与实体路径的口径一致）。
-     */
-    private static boolean exceedsModelLoadDistance(CorpseRecord corpse) {
-        Minecraft minecraft = Minecraft.getInstance();
-        boolean hasPlayer = minecraft != null && minecraft.player != null;
-        return RagdollEvictionPolicy.exceedsDistance(
-                ConfigManager.getModelLoadMaxDistance(),
-                hasPlayer,
-                corpse.centerX, corpse.centerY, corpse.centerZ,
-                hasPlayer ? minecraft.player.getX() : 0.0,
-                hasPlayer ? minecraft.player.getY() : 0.0,
-                hasPlayer ? minecraft.player.getZ() : 0.0);
-    }
-
     /** 获取尸体模型；实例被外部销毁时干净复位，等新实例加载后完整重来。 */
     private void touchCache(CorpseRecord corpse) {
-        try {
-            MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
-            if (runtime == null) {
-                return;
-            }
-            if (corpse.lease != null) {
-                MmdModelInstance held = corpse.model;
-                if (held == null || held.handle() == 0L) {
-                    // 外部销毁恢复：设置保存(reloadAll)/模型池清理会销毁所有实例，
-                    // 尸体手里可能还攥着已销毁的旧实例——干净复位，等新实例加载后完整重来。
-                    LOGGER.info("[Ragdoll] 尸体模型实例被外部销毁，等待重载: id={}", corpse.id);
-                    boolean wasRagdollReady = corpse.ragdollReady;
-                    closeLease(corpse);
-                    corpse.resetAfterExternalModelDisposal(wasRagdollReady);
-                }
-                return;
-            }
-            // 加载前距离闸门：离玩家太远的尸体不加载模型。
-            // 尸体比实体更贵（一具尸体 = 1 个 native 模型 + 1 个 Bullet 世界），
-            // 而渲染剔除本来就在 64 格之外，太远的尸体加载了也看不见，纯浪费。
-            // 这里只挡"加载"，尸体记录本身保留，玩家走近时再加载。
-            if (exceedsModelLoadDistance(corpse)) {
-                return;
-            }
-            ModelLease acquired = runtime.acquire(corpse.corpseKey).orElse(null);
-            if (acquired == null) {
-                // 模型还在异步加载
-                return;
-            }
-            MmdModelInstance acquiredInstance = acquired.instance();
-            if (acquiredInstance.handle() == 0L) {
-                // 仓库里残留了已销毁的实例，等仓库重建后再取
-                acquired.close();
-                return;
-            }
-            corpse.lease = acquired;
-            corpse.model = acquiredInstance;
-            corpse.renderReady = true;
-            corpse.readyMs = System.currentTimeMillis();
-            startCorpseDeathAnim(corpse);
-            LOGGER.info("[Ragdoll] 尸体模型就绪: id={} ({} ms)",
-                    corpse.id, corpse.readyMs - corpse.deathTimeMs);
-        } catch (Exception e) {
-            LOGGER.warn("[Ragdoll] 尸体模型获取失败: id={}", corpse.id, e);
-        }
-    }
-
-    /** 播放死亡前置动画并按已流逝时间对齐进度（30fps）；播放期间不关闭 MMD 衣服/头发物理。 */
-    private void startCorpseDeathAnim(CorpseRecord corpse) {
-        if (corpse.deathAnimStarted || corpse.model == null) {
-            return;
-        }
-        corpse.deathAnimStarted = true;
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
-        if (runtime == null) {
-            return;
-        }
-        long dieAnim;
-        float skipFrames;
-        if (ConfigManager.isRagdollRandomPoseEnabled()) {
-            var choiceOpt = new RagdollDeathAnimSelector().select(
-                    com.shiroha.mmdskin.config.anim.AnimationSelectionConfig.current(),
-                    runtime.animations().catalog());
-            if (choiceOpt.isPresent()) {
-                var choice = choiceOpt.get();
-                dieAnim = runtime.animations().animationForFile(corpse.model, choice.file());
-                skipFrames = choice.skipFrames();
-            } else {
-                dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
-                skipFrames = DEATH_ANIM_SKIP_FRAMES;
-            }
-        } else {
-            // 关闭随机姿势时保持原有全局物理起手：固定走旧版 die.vmd
-            dieAnim = runtime.animations().animationFor(corpse.model, EntityAnimState.State.Die.propertyName);
-            skipFrames = DEATH_ANIM_SKIP_FRAMES;
-        }
-        if (dieAnim == 0L) {
-            return;
-        }
-        corpse.model.changeAnimation(dieAnim, 0);
-        corpse.model.setLayerLoop(0, false);
-        float elapsedSeconds = (System.currentTimeMillis() - corpse.deathTimeMs) / 1000.0f;
-        corpse.model.seekLayer(0, elapsedSeconds * 30.0f + skipFrames);
+        modelLifecycle.touchCache(corpse);
     }
 
     /** 启物理；false = 启动失败（记冷却并逐出该尸体）。 */
@@ -691,130 +570,13 @@ public final class RagdollManager {
      */
     public void contribute(double cameraX, double cameraY, double cameraZ,
                            long frameId, float deltaSeconds) {
-        if (corpses.isEmpty()) {
-            return;
-        }
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
-        if (runtime == null) {
-            return;
-        }
-        if (ConfigManager.isRagdollWorldInteractionEnabled()) {
-            stepSharedWorldOnce(frameId, deltaSeconds);
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        Camera camera = minecraft != null && minecraft.gameRenderer != null
-                ? minecraft.gameRenderer.mainCamera()
-                : null;
-        Vec3 lookVector = camera != null && camera.isInitialized()
-                ? Vec3.directionFromRotation(camera.xRot(), camera.yRot())
-                : null;
-        for (CorpseRecord corpse : corpses.values()) {
-            if (!corpse.renderReady || corpse.model == null) {
-                continue;
-            }
-            MmdModelInstance instance = corpse.model;
-            if (instance.handle() == 0L) {
-                continue;
-            }
-            double dx = corpse.x - cameraX;
-            double dy = corpse.y - cameraY;
-            double dz = corpse.z - cameraZ;
-            double cdx = corpse.centerX - cameraX;
-            double cdy = corpse.centerY - cameraY;
-            double cdz = corpse.centerZ - cameraZ;
-            double distanceSquared = cdx * cdx + cdy * cdy + cdz * cdz;
-            boolean visible = distanceSquared <= RENDER_CULL_DISTANCE_SQ;
-            if (!visible && corpse.physicsFrozen) {
-                continue;
-            }
-
-            Matrix4f transform = new Matrix4f()
-                    .translation((float) dx, (float) dy, (float) dz)
-                    .rotateY((float) Math.toRadians(-corpse.yawDegrees));
-            MmdRenderSnapshot snapshot = buildCorpseSnapshot(corpse, transform, distanceSquared);
-            corpse.model.setFirstPersonMode(isLocalCorpseFirstPersonHeadFollowActive(corpse, minecraft));
-            if (corpse.physicsFrozen) {
-                // 冻结尸体不再走 advanceCorpseSimulation，但仍需跟随光影开关同步蒙皮后端：
-                // 否则关闭光影时冻结的 GPU 蒙皮尸体会滞留在 bypassDraws，被 Iris 重定向着色器导致顶点爆裂。
-                instance.setGpuSkinningEnabled(MmdModelFramePreparation.shouldUseGpuSkinning());
-            }
-            // 无论是否进入视锥都要推进模型：26.3 的动画/物理推进发生在 UpdateModel 里，
-            // 只在绘制时推进的话，远离视线的尸体骨骼会一直停在绑定姿势（T-pose），
-            // 后面按"2 秒兜底"启物理就会按 T-pose 摊开。
-            // 例外：冻结后的尸体不再推进（姿势已定型，继续推进没有收益）。
-            advanceCorpseSimulation(corpse, runtime, frameId, deltaSeconds, snapshot, distanceSquared);
-            if (!visible) {
-                continue;
-            }
-            boolean inCameraView = !ConfigManager.isFrustumCullingEnabled()
-                    || lookVector == null
-                    || distanceSquared <= 9.0D
-                    || (cdx * lookVector.x + cdy * lookVector.y + cdz * lookVector.z) >= -3.0D;
-            runtime.frameQueue().enqueue(
-                    new MmdDrawRequest(instance, snapshot, choosePipeline(), false, corpse.physicsFrozen),
-                    null,
-                    inCameraView);
-        }
-    }
-
-    private static MmdRenderSnapshot buildCorpseSnapshot(CorpseRecord corpse, Matrix4f transform, double distanceSquared) {
-        return new MmdRenderSnapshot(
-                corpse.renderId,
-                corpse.corpseKey,
-                MmdEntityPose.standing(),
-                MmdAnimationIntent.none(),
-                new MmdModelMotion(
-                        (float) corpse.x,
-                        (float) corpse.y,
-                        (float) corpse.z,
-                        corpse.yawDegrees * DEGREES_TO_RADIANS,
-                        true),
-                ModelTransform.from(transform),
-                MmdRenderSnapshot.Visibility.OPAQUE,
-                false,
-                corpse.packedLight,
-                distanceSquared,
-                MmdRenderSnapshot.Context.WORLD);
+        renderSubmitter.contribute(
+                corpses.values(), cameraX, cameraY, cameraZ, frameId, deltaSeconds,
+                deathCamController::isObserving, this::stepSharedWorldOnce);
     }
 
     static boolean shouldEnableCorpseSoftPhysics(boolean frozen, boolean withinRange, boolean budgetAllowed) {
-        return !frozen && withinRange && budgetAllowed;
-    }
-
-    private void advanceCorpseSimulation(CorpseRecord corpse, MmdClientRenderRuntime runtime,
-                                         long frameId, float deltaSeconds,
-                                         MmdRenderSnapshot snapshot, double distanceSquared) {
-        if (!corpse.shouldAdvance() || corpse.lastAdvancedFrameId == frameId) {
-            return;
-        }
-        corpse.lastAdvancedFrameId = frameId;
-        MmdModelInstance instance = corpse.model;
-        if (corpse.ragdollReady) {
-            float maxPhysDist = ConfigManager.getPhysicsLodMaxDistance();
-            boolean withinRange = maxPhysDist <= 0.0F
-                    || distanceSquared <= (double) maxPhysDist * maxPhysDist;
-            if (withinRange && !corpse.physicsFrozen) {
-                runtime.physicsBudget().record(instance.modelInstanceId(), distanceSquared, false, true);
-            }
-            instance.setPhysicsEnabled(shouldEnableCorpseSoftPhysics(
-                    corpse.physicsFrozen, withinRange, runtime.physicsBudget().isAllowed(instance.modelInstanceId())));
-        }
-        boolean allowLod = ConfigManager.isRagdollAutoFreezeAndLodEnabled()
-                && corpse.ragdollReady
-                && corpse.renderedFrames >= MIN_RENDERED_FRAMES;
-        runtime.frameUpdater().updateOnce(frameId, instance, snapshot, deltaSeconds, allowLod);
-        corpse.renderedFrames++;
-    }
-
-    private boolean isLocalCorpseFirstPersonHeadFollowActive(CorpseRecord corpse, Minecraft minecraft) {
-        return minecraft != null
-                && minecraft.player != null
-                && corpse.sourceEntity == minecraft.player
-                && !deathCamController.isObserving()
-                && minecraft.options != null
-                && minecraft.options.getCameraType() == CameraType.FIRST_PERSON
-                && ConfigManager.isFirstPersonModelEnabled()
-                && ConfigManager.isFirstPersonHeadFollowEnabled();
+        return CorpseRenderSubmitter.shouldEnableCorpseSoftPhysics(frozen, withinRange, budgetAllowed);
     }
 
     /**
@@ -823,88 +585,13 @@ public final class RagdollManager {
      */
     public Optional<FirstPersonCamera.CameraPose> resolveFirstPersonCorpseCameraPose(
             Entity entity, long frameId, float deltaSeconds) {
-        if (!(entity instanceof LivingEntity living) || !living.isDeadOrDying()) {
-            return Optional.empty();
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.player != entity
-                || deathCamController.isObserving()
-                || minecraft.options == null
-                || minecraft.options.getCameraType() != CameraType.FIRST_PERSON
-                || !ConfigManager.isFirstPersonModelEnabled()
-                || !ConfigManager.isFirstPersonHeadFollowEnabled()) {
-            return Optional.empty();
-        }
-        CorpseRecord corpse = findCorpseForEntity(living);
-        if (corpse == null || !corpse.renderReady || corpse.model == null || corpse.model.handle() == 0L) {
-            return Optional.empty();
-        }
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
-        if (runtime == null) {
-            return Optional.empty();
-        }
-
-        corpse.model.setFirstPersonMode(true);
-        if (ConfigManager.isRagdollWorldInteractionEnabled()) {
-            stepSharedWorldOnce(frameId, deltaSeconds);
-        }
-        MmdRenderSnapshot snapshot = buildCorpseSnapshot(corpse, new Matrix4f(), 0.0D);
-        advanceCorpseSimulation(corpse, runtime, frameId, deltaSeconds, snapshot, 0.0D);
-
-        if (!corpse.model.getHeadCameraPose(corpseHeadPoseBuf)) {
-            return Optional.empty();
-        }
-
-        Vec3 localScaled = new Vec3(
-                corpseHeadPoseBuf[0] * corpse.unitToMeter,
-                corpseHeadPoseBuf[1] * corpse.unitToMeter,
-                corpseHeadPoseBuf[2] * corpse.unitToMeter);
-        Vec3 eyeWorld = FirstPersonCamera.rotateEyeOffset(
-                new Vec3(corpse.x, corpse.y, corpse.z),
-                corpse.yawDegrees,
-                localScaled);
-        Quaternionf localHeadRot = new Quaternionf(
-                corpseHeadPoseBuf[3],
-                corpseHeadPoseBuf[4],
-                corpseHeadPoseBuf[5],
-                corpseHeadPoseBuf[6]).normalize();
-        Quaternionf worldOrientation = FirstPersonCamera.composeWorldHeadOrientation(
-                corpse.yawDegrees, localHeadRot);
-        Vec3 finalPos = FirstPersonCamera.applyViewOffsets(
-                eyeWorld,
-                worldOrientation,
-                ConfigManager.getFirstPersonCameraForwardOffset(),
-                ConfigManager.getFirstPersonCameraVerticalOffset());
-        float[] angles = FirstPersonCamera.extractYawPitchDegrees(
-                worldOrientation, corpse.yawDegrees, 0.0F);
-        return Optional.of(new FirstPersonCamera.CameraPose(
-                finalPos, angles[0], angles[1], true, worldOrientation));
+        return renderSubmitter.resolveFirstPersonCorpseCameraPose(
+                entity, frameId, deltaSeconds,
+                deathCamController::isObserving, this::findCorpseForEntity, this::stepSharedWorldOnce);
     }
 
-    /**
-     * 刷新尸体所在方块的打包光照（tick 频率即可，光照变化很慢）。
-     *
-     * <p>26.3 已经没有 {@code LevelRenderer.getLightColor}，改用 {@link LightCoordsUtil}。
-     */
     private static void refreshPackedLight(Level level, CorpseRecord corpse) {
-        if (level == null) {
-            corpse.packedLight = LightCoordsUtil.FULL_BRIGHT;
-            return;
-        }
-        try {
-            corpse.packedLight = LightCoordsUtil.getLightCoords(level,
-                    BlockPos.containing(corpse.centerX, corpse.centerY + 0.25, corpse.centerZ));
-        } catch (RuntimeException exception) {
-            corpse.packedLight = LightCoordsUtil.FULL_BRIGHT;
-        }
-    }
-
-    /** 尸体与其它 MMD 模型保持一致的管线选择（透明/卡通跟随全局配置）。 */
-    private static PipelineVariant choosePipeline() {
-        if (ConfigManager.isToonRenderingEnabled()) {
-            return PipelineVariant.TOON;
-        }
-        return PipelineVariant.OPAQUE;
+        CorpseRenderSubmitter.refreshPackedLight(level, corpse);
     }
 
     // ========================================================================
@@ -1149,40 +836,18 @@ public final class RagdollManager {
         // 立即彻底销毁尸体模型实例（GL 缓冲 + 贴图引用 + native 模型）。
         // 销毁不入队执行处：入队后由 tick 在帧间隙执行（见 pendingModelDisposals），
         // 绝不在渲染过程中删 GL 对象。
-        pendingModelDisposals.add(corpse.corpseKey.ownerId());
+        modelLifecycle.enqueueDisposal(corpse.corpseKey.ownerId());
         closeLease(corpse);
         corpse.model = null;
     }
 
     /** 在帧间隙执行待销毁队列（tick 开头调用；绝不在渲染过程中调）。 */
     private void drainPendingModelDisposals() {
-        if (pendingModelDisposals.isEmpty()) {
-            return;
-        }
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
-        while (!pendingModelDisposals.isEmpty()) {
-            String ownerId = pendingModelDisposals.poll();
-            try {
-                if (runtime != null) {
-                    runtime.models().invalidateOwner(ownerId);
-                }
-            } catch (Exception e) {
-                LOGGER.warn("[Ragdoll] 尸体模型销毁异常: {}", ownerId, e);
-            }
-        }
+        modelLifecycle.drainPendingModelDisposals();
     }
 
-    private void closeLease(CorpseRecord corpse) {
-        ModelLease lease = corpse.lease;
-        corpse.lease = null;
-        if (lease == null) {
-            return;
-        }
-        try {
-            lease.close();
-        } catch (Exception e) {
-            LOGGER.debug("[Ragdoll] 尸体模型租约释放异常: id={}", corpse.id, e);
-        }
+    private static void closeLease(CorpseRecord corpse) {
+        CorpseModelLifecycle.closeLease(corpse);
     }
 
     /** 收到客户端爆炸包时唤醒附近尸体并施加 TNT 物理冲击波。 */
