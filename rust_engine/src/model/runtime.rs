@@ -20,6 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::VrmExtensions;
 use super::{
+    is_face_material_name, material_should_outline, pack_material_rgba8, GpuMaterialMergeKey,
     GpuSkinningError, GpuSkinningTopology, MmdMaterial, RuntimeVertex, SubMesh, VertexWeight,
 };
 
@@ -61,6 +62,26 @@ fn rand_float() -> f32 {
         cell.set(s);
         (s as f32) / (u32::MAX as f32)
     })
+}
+
+/// 只读共享 PMX 静态资产：61 个同款角色仅解析 1 次、仅存 1 份几何/材质/Morph 偏移/刚体表。
+pub struct PmxAsset {
+    name: String,
+    vertices: Arc<Vec<RuntimeVertex>>,
+    indices: Arc<Vec<u32>>,
+    weights: Arc<Vec<VertexWeight>>,
+    materials: Arc<Vec<MmdMaterial>>,
+    submeshes: Arc<Vec<SubMesh>>,
+    texture_paths: Arc<Vec<String>>,
+    rigid_bodies: Arc<Vec<mmd::pmx::rigid_body::RigidBody>>,
+    joints: Arc<Vec<mmd::pmx::joint::Joint>>,
+    bone_manager_template: BoneManager,
+    morph_manager_template: MorphManager,
+    initial_positions: Arc<Vec<Vec3>>,
+    initial_normals: Arc<Vec<Vec3>>,
+    initial_uvs: Arc<Vec<Vec2>>,
+    render_data_cache: Option<Arc<crate::jni_bridge::render_data::StaticRenderCache>>,
+    default_gpu_topology: Option<Result<Arc<GpuSkinningTopology>, GpuSkinningError>>,
 }
 
 /// CPU 蒙皮路径的头部掩码过滤结果。
@@ -134,17 +155,17 @@ impl CpuHeadFilter {
 
 /// MMD 运行时模型
 pub struct MmdModel {
-    // 静态数据
+    // 静态数据（Arc 共享：同款 PMX 的 61 个实例仅保留 1 份只读堆内存）
     pub name: String,
-    pub vertices: Vec<RuntimeVertex>,
-    pub indices: Vec<u32>,
-    pub weights: Vec<VertexWeight>,
-    pub materials: Vec<MmdMaterial>,
-    pub submeshes: Vec<SubMesh>,
-    pub texture_paths: Vec<String>,
+    pub vertices: Arc<Vec<RuntimeVertex>>,
+    pub indices: Arc<Vec<u32>>,
+    pub weights: Arc<Vec<VertexWeight>>,
+    pub materials: Arc<Vec<MmdMaterial>>,
+    pub submeshes: Arc<Vec<SubMesh>>,
+    pub texture_paths: Arc<Vec<String>>,
     pub(crate) temp_texture_files: Vec<std::path::PathBuf>,
-    pub rigid_bodies: Vec<mmd::pmx::rigid_body::RigidBody>,
-    pub joints: Vec<mmd::pmx::joint::Joint>,
+    pub rigid_bodies: Arc<Vec<mmd::pmx::rigid_body::RigidBody>>,
+    pub joints: Arc<Vec<mmd::pmx::joint::Joint>>,
 
     // 运行时数据
     pub update_positions: Vec<Vec3>,
@@ -223,6 +244,8 @@ pub struct MmdModel {
     physics_enabled: bool,
     physics_init_failed: bool,
     riding_mode: bool,
+    /// 两段拆分帧更新：Phase 1（主线程）记录的待消费物理步长，Phase 2（批量 rayon）消费后置 None。
+    pending_post_physics_dt: Option<f32>,
     /// 骨骼变换缓冲区（避免每帧堆分配）
     physics_bone_transforms_buf: Vec<Mat4>,
 
@@ -325,15 +348,15 @@ impl MmdModel {
     pub fn new() -> Self {
         Self {
             name: String::new(),
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            weights: Vec::new(),
-            materials: Vec::new(),
-            submeshes: Vec::new(),
-            texture_paths: Vec::new(),
+            vertices: Arc::new(Vec::new()),
+            indices: Arc::new(Vec::new()),
+            weights: Arc::new(Vec::new()),
+            materials: Arc::new(Vec::new()),
+            submeshes: Arc::new(Vec::new()),
+            texture_paths: Arc::new(Vec::new()),
             temp_texture_files: Vec::new(),
-            rigid_bodies: Vec::new(),
-            joints: Vec::new(),
+            rigid_bodies: Arc::new(Vec::new()),
+            joints: Arc::new(Vec::new()),
             update_positions: Vec::new(),
             update_normals: Vec::new(),
             update_uvs: Vec::new(),
@@ -383,6 +406,7 @@ impl MmdModel {
             physics_enabled: false,
             physics_init_failed: false,
             riding_mode: false,
+            pending_post_physics_dt: None,
             physics_bone_transforms_buf: Vec::new(),
         ragdoll: None,
         ragdoll_frozen: false,
@@ -450,6 +474,8 @@ impl MmdModel {
         if self.material_visible != visible {
             self.material_visible = visible;
             self.material_revision = self.material_revision.wrapping_add(1);
+            // 材质显隐变化时作废 GPU 蒙皮拓扑缓存，避免被隐藏部件与相邻材质绑在同一条合批 DrawCall 中。
+            *self.gpu_skinning_topology_cache() = None;
         }
     }
 
@@ -917,7 +943,7 @@ impl MmdModel {
         //    身体+肩+颈共用材质保持 false，交由三角形级过滤精确裁剪。
         self.head_submesh_flags = Vec::with_capacity(self.submeshes.len());
 
-        for submesh in &self.submeshes {
+        for submesh in self.submeshes.iter() {
             let begin = submesh.begin_index as usize;
             let count = submesh.index_count as usize;
 
@@ -1509,8 +1535,13 @@ impl MmdModel {
         self.bone_manager.update_transforms(after_physics);
     }
 
-    /// 更新顶点（蒙皮计算）- 使用 rayon 并行加速
+    /// 更新顶点（蒙皮计算）- 默认允许内部 rayon 并行加速
     pub fn update(&mut self) {
+        self.update_with_parallel(true);
+    }
+
+    /// 更新顶点（蒙皮计算）。外层已按模型 rayon 并行时应传入 `allow_inner_parallel = false` 避免抢线程。
+    pub fn update_with_parallel(&mut self, allow_inner_parallel: bool) {
         let bone_matrices = self.bone_manager.get_skinning_matrices();
         let vertex_count = self.vertices.len();
         self.pose_revision = self.pose_revision.wrapping_add(1);
@@ -1530,6 +1561,8 @@ impl MmdModel {
 
         let raw_len = vertex_count * 3;
         let write_raw_buffers = self.is_vrm;
+        let use_inner_parallel =
+            allow_inner_parallel && vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD;
 
         if write_raw_buffers {
             if self.update_positions_raw.len() != raw_len {
@@ -1545,7 +1578,7 @@ impl MmdModel {
         }
 
         if self.uvs_raw_dirty {
-            if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+            if use_inner_parallel {
                 self.update_uvs_raw
                     .par_chunks_mut(2)
                     .zip(self.update_uvs.par_iter())
@@ -1568,7 +1601,7 @@ impl MmdModel {
         if write_raw_buffers {
             let pos_raw = &mut self.update_positions_raw;
             let norm_raw = &mut self.update_normals_raw;
-            if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+            if use_inner_parallel {
                 positions
                     .par_iter_mut()
                     .zip(normals.par_iter_mut())
@@ -1587,7 +1620,7 @@ impl MmdModel {
                     .zip(weights.iter())
                     .for_each(|entry| write_skinned_vertex(entry, bone_matrices));
             }
-        } else if vertex_count >= PARALLEL_SKINNING_VERTEX_THRESHOLD {
+        } else if use_inner_parallel {
             positions
                 .par_iter_mut()
                 .zip(normals.par_iter_mut())
@@ -2234,16 +2267,48 @@ impl MmdModel {
             }
         }
 
-        // 慢路径：缓存为空 → 按当前掩码状态重建
+        // 慢路径：缓存为空 → 按当前掩码状态与严格材质合批键重建
         let mut cache = self.gpu_skinning_topology_cache();
         if cache.is_none() {
-            let built = GpuSkinningTopology::build(
+            let morph_affected = self
+                .morph_manager
+                .material_morph_affected_flags(self.materials.len());
+            let merge_keys: Vec<GpuMaterialMergeKey> = self
+                .materials
+                .iter()
+                .enumerate()
+                .map(|(idx, mat)| {
+                    let texture_path = usize::try_from(mat.texture_index)
+                        .ok()
+                        .and_then(|ti| self.texture_paths.get(ti))
+                        .map_or("", String::as_str);
+                    let visible = self.is_material_visible(idx);
+                    let alpha = mat.diffuse.w.clamp(0.0, 1.0);
+                    let opaque = alpha >= 1.0 - f32::EPSILON && alpha > f32::EPSILON;
+                    let affected_by_morph = morph_affected.get(idx).copied().unwrap_or(false);
+                    GpuMaterialMergeKey {
+                        texture_index: mat.texture_index,
+                        double_sided: mat.is_double_sided(),
+                        should_outline: material_should_outline(&mat.name, texture_path),
+                        is_face: is_face_material_name(&mat.name),
+                        packed_rgba: pack_material_rgba8(
+                            mat.diffuse.x,
+                            mat.diffuse.y,
+                            mat.diffuse.z,
+                            alpha,
+                        ),
+                        can_merge: visible && opaque && !affected_by_morph,
+                    }
+                })
+                .collect();
+            let built = GpuSkinningTopology::build_with_batching(
                 &self.vertices,
                 &self.indices,
                 &self.weights,
                 &self.submeshes,
                 self.bone_manager.bone_count(),
                 self.effective_head_mask(),
+                Some(&merge_keys),
             )
             .map(Arc::new);
             *cache = Some(built);
@@ -2501,8 +2566,9 @@ impl MmdModel {
 
     // ========== 物理系统方法 ==========
 
-    /// 初始化物理系统（Bullet3）
-    fn tick_animation_internal(&mut self, elapsed: f32) {
+    /// 两段式更新 Phase 1（主线程同步）：动画层求值、Morph、首次骨骼传播、手臂避让、VR IK 与过渡混合。
+    /// 手部与臀部主骨骼立即可用；返回 `false` 表示冻结尸体已短路无需进入 Phase 2。
+    pub fn tick_pre_physics(&mut self, elapsed: f32) -> bool {
         // 冻结尸体彻底短路：未唤醒时不跑动画层、表情、物理与蒙皮，沿用上一帧骨骼矩阵与顶点。
         if self.ragdoll_frozen {
             if let Some(ref mut ragdoll) = self.ragdoll {
@@ -2510,7 +2576,8 @@ impl MmdModel {
                     self.ragdoll_frozen = false;
                     ragdoll.set_frozen(false);
                 } else {
-                    return;
+                    self.pending_post_physics_dt = None;
+                    return false;
                 }
             }
         }
@@ -2559,9 +2626,7 @@ impl MmdModel {
 
         // 死亡布娃娃步进 + 回写（放在骨骼全局更新之前：
         // 接管骨被 update_transforms 跳过，其从属骨由 pass 1 从新姿势传播）。
-        // 顺序与 1.20.1 权威实现保持一致（ragdoll/mod.rs 里 step 的契约也是这么写的）。
         if let Some(ragdoll) = self.ragdoll.as_mut() {
-            // 冻结时不步进也不回写：接管骨的全局矩阵停留在最后一次物理姿势
             if !self.ragdoll_frozen {
                 ragdoll.step(&mut self.bone_manager, elapsed);
             }
@@ -2614,6 +2679,17 @@ impl MmdModel {
             self.apply_transition_blend(elapsed);
         }
 
+        self.pending_post_physics_dt = Some(elapsed);
+        true
+    }
+
+    /// 两段式更新 Phase 2（支持按模型 rayon 并行）：懒初始化 Bullet3、步进独立物理世界、收尾蒙皮。
+    /// 若本帧未经过 Phase 1 且未传入 `elapsed_override`，则安全空转（幂等复位）。
+    pub fn tick_post_physics(&mut self, elapsed_override: Option<f32>, allow_inner_parallel: bool) {
+        let Some(elapsed) = self.pending_post_physics_dt.take().or(elapsed_override) else {
+            return;
+        };
+
         // 延迟初始化 Bullet3 物理世界：只在真正需要物理步进且全局开关开启时构建。
         if !self.is_vrm
             && self.physics_enabled
@@ -2640,7 +2716,20 @@ impl MmdModel {
             runtime_state.refresh_output(model);
         });
 
-        self.update();
+        self.update_with_parallel(allow_inner_parallel);
+    }
+
+    /// 是否挂载了死亡布娃娃（用于禁止共享布娃娃进入外层 rayon 批处理）。
+    #[inline]
+    pub fn has_ragdoll(&self) -> bool {
+        self.ragdoll.is_some()
+    }
+
+    /// 单步完整更新（内部直接复用 Phase 1 + Phase 2）。
+    fn tick_animation_internal(&mut self, elapsed: f32) {
+        if self.tick_pre_physics(elapsed) {
+            self.tick_post_physics(Some(elapsed), true);
+        }
     }
 
     pub fn init_physics(&mut self) -> bool {
@@ -3126,7 +3215,7 @@ impl MmdModel {
         // 对每个子网格，统计顶点的骨骼权重归属
         self.hand_submesh_flags = Vec::with_capacity(self.submeshes.len());
 
-        for submesh in &self.submeshes {
+        for submesh in self.submeshes.iter() {
             let begin = submesh.begin_index as usize;
             let count = submesh.index_count as usize;
             let mut left_weight_sum = 0.0f32;
@@ -3222,6 +3311,71 @@ impl MmdModel {
         self.refresh_effective_material_visibility();
     }
 
+    /// 从已加载并完成初始蒙皮的 PMX 模型提取只读共享静态资产（供后续同款实例零解析复用）。
+    pub fn to_pmx_asset(&self) -> Arc<PmxAsset> {
+        let render_data_cache = self
+            .render_data_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let default_gpu_topology = if !self.head_mask_active()
+            && self.material_visible.iter().all(|&v| v)
+        {
+            self.gpu_skinning_topology_cache().clone()
+        } else {
+            None
+        };
+        Arc::new(PmxAsset {
+            name: self.name.clone(),
+            vertices: Arc::clone(&self.vertices),
+            indices: Arc::clone(&self.indices),
+            weights: Arc::clone(&self.weights),
+            materials: Arc::clone(&self.materials),
+            submeshes: Arc::clone(&self.submeshes),
+            texture_paths: Arc::clone(&self.texture_paths),
+            rigid_bodies: Arc::clone(&self.rigid_bodies),
+            joints: Arc::clone(&self.joints),
+            bone_manager_template: self.bone_manager.clone_with_new_id(),
+            morph_manager_template: self.morph_manager.clone_with_new_id(),
+            initial_positions: Arc::new(self.update_positions.clone()),
+            initial_normals: Arc::new(self.update_normals.clone()),
+            initial_uvs: Arc::new(self.update_uvs.clone()),
+            render_data_cache,
+            default_gpu_topology,
+        })
+    }
+
+    /// 从共享 PMX 静态资产实例化一个独立运行时模型（独立骨骼/Morph 状态与唯一管理器 ID，零几何复制）。
+    pub fn from_pmx_asset(asset: &PmxAsset) -> Self {
+        let mut model = Self::new();
+        model.name = asset.name.clone();
+        model.vertices = Arc::clone(&asset.vertices);
+        model.indices = Arc::clone(&asset.indices);
+        model.weights = Arc::clone(&asset.weights);
+        model.materials = Arc::clone(&asset.materials);
+        model.submeshes = Arc::clone(&asset.submeshes);
+        model.texture_paths = Arc::clone(&asset.texture_paths);
+        model.rigid_bodies = Arc::clone(&asset.rigid_bodies);
+        model.joints = Arc::clone(&asset.joints);
+        model.bone_manager = asset.bone_manager_template.clone_with_new_id();
+        model.morph_manager = asset.morph_manager_template.clone_with_new_id();
+        model.update_positions = (*asset.initial_positions).clone();
+        model.update_normals = (*asset.initial_normals).clone();
+        model.update_uvs = (*asset.initial_uvs).clone();
+        if let Some(ref cached) = asset.render_data_cache {
+            *model
+                .render_data_cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(cached));
+        }
+        if let Some(ref topo) = asset.default_gpu_topology {
+            *model.gpu_skinning_topology_cache() = Some(topo.clone());
+        }
+        model.init_material_visibility();
+        model.update();
+        model
+    }
+
     pub fn memory_usage(&self) -> u64 {
         use std::mem::size_of;
         let mut total: u64 = 0;
@@ -3233,7 +3387,7 @@ impl MmdModel {
         total += (self.materials.capacity() * size_of::<MmdMaterial>()) as u64;
         total += (self.submeshes.capacity() * size_of::<SubMesh>()) as u64;
         // texture_paths: 每个 String 有堆分配
-        for s in &self.texture_paths {
+        for s in self.texture_paths.iter() {
             total += s.capacity() as u64;
         }
         total += (self.texture_paths.capacity() * size_of::<String>()) as u64;
@@ -3583,16 +3737,16 @@ mod tests {
 
     fn make_material_visibility_test_model() -> MmdModel {
         let mut model = MmdModel::new();
-        model.materials = vec![
+        model.materials = std::sync::Arc::new(vec![
             MmdMaterial::default(),
             MmdMaterial::default(),
             MmdMaterial::default(),
-        ];
-        model.submeshes = vec![
+        ]);
+        model.submeshes = std::sync::Arc::new(vec![
             SubMesh::new(0, 3, 0),
             SubMesh::new(3, 3, 1),
             SubMesh::new(6, 3, 2),
-        ];
+        ]);
         model.head_submesh_flags = vec![false, true, false];
         model.head_detection_initialized = true;
         model
@@ -3612,28 +3766,32 @@ mod tests {
             uv: Vec2::ZERO,
         };
         let mut model = MmdModel::new();
-        model.vertices = vec![
+        model.vertices = std::sync::Arc::new(vec![
             vertex(5.0),
             vertex(5.0),
             vertex(6.0),
             vertex(15.0),
             vertex(15.0),
             vertex(16.0),
-        ];
+        ]);
         model.update_positions = model.vertices.iter().map(|v| v.position).collect();
         model.update_normals = model.vertices.iter().map(|v| v.normal).collect();
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2, 3, 4, 5];
-        model.weights = vec![
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5]);
+        model.weights = std::sync::Arc::new(vec![
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 0 },
             VertexWeight::Bdef1 { bone: 1 },
             VertexWeight::Bdef1 { bone: 1 },
             VertexWeight::Bdef1 { bone: 1 },
-        ];
-        model.materials = vec![MmdMaterial::default(), MmdMaterial::default()];
-        model.submeshes = vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)];
+        ]);
+        let mut body_mat = MmdMaterial::default();
+        body_mat.texture_index = 0;
+        let mut head_mat = MmdMaterial::default();
+        head_mat.texture_index = 1;
+        model.materials = std::sync::Arc::new(vec![body_mat, head_mat]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 3, 0), SubMesh::new(3, 3, 1)]);
 
         let mut root = BoneLink::new("root".to_string());
         root.parent_index = -1;
@@ -3692,7 +3850,7 @@ mod tests {
 
         assert!(model.cpu_head_filter().is_none());
         assert_eq!(model.cpu_index_count(), model.indices.len());
-        assert_eq!(model.indices, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(*model.indices, vec![0, 1, 2, 3, 4, 5]);
     }
 
     #[test]
@@ -3735,7 +3893,7 @@ mod tests {
         // 0..3: 肩膀/手臂顶点（即使 Y >= neck_y 也不应隐藏）
         // 3..6: 同材质下的头部/头发子骨骼顶点（应隐藏）
         // 6..9: 独立纯脸部材质顶点（应整块隐藏）
-        model.vertices = vec![
+        model.vertices = std::sync::Arc::new(vec![
             vertex(11.0),
             vertex(13.0),
             vertex(14.0),
@@ -3745,11 +3903,11 @@ mod tests {
             vertex(13.0),
             vertex(14.0),
             vertex(15.0),
-        ];
+        ]);
         model.update_positions = model.vertices.iter().map(|v| v.position).collect();
         model.update_normals = model.vertices.iter().map(|v| v.normal).collect();
         model.update_uvs = model.vertices.iter().map(|v| v.uv).collect();
-        model.indices = vec![0, 1, 2, 3, 4, 5, 6, 7, 8];
+        model.indices = std::sync::Arc::new(vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
         // 骨骼: 0=上半身2, 1=首(y=10), 2=頭(y=12), 3=前髪(parent=2), 4=左肩(y=10.5, parent=0), 5=左腕(y=10.5, parent=4)
         let mut chest = BoneLink::new("上半身2".to_string());
         chest.initial_position = Vec3::new(0.0, 8.0, 0.0);
@@ -3783,7 +3941,7 @@ mod tests {
 
         model.bone_manager.build_hierarchy();
 
-        model.weights = vec![
+        model.weights = std::sync::Arc::new(vec![
             VertexWeight::Bdef1 { bone: 4 },
             VertexWeight::Bdef2 {
                 bones: [4, 5],
@@ -3808,10 +3966,14 @@ mod tests {
             VertexWeight::Bdef1 { bone: 2 },
             VertexWeight::Bdef1 { bone: 2 },
             VertexWeight::Bdef1 { bone: 3 },
-        ];
-        model.materials = vec![MmdMaterial::default(), MmdMaterial::default()];
+        ]);
+        let mut body_mat = MmdMaterial::default();
+        body_mat.texture_index = 0;
+        let mut head_mat = MmdMaterial::default();
+        head_mat.texture_index = 1;
+        model.materials = std::sync::Arc::new(vec![body_mat, head_mat]);
         // submesh 0 是“身体+肩+部分头部”共用材质 0；submesh 1 是纯脸部材质 1
-        model.submeshes = vec![SubMesh::new(0, 6, 0), SubMesh::new(6, 3, 1)];
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 6, 0), SubMesh::new(6, 3, 1)]);
         model.init_material_visibility();
 
         model.init_head_detection();
@@ -3838,14 +4000,14 @@ mod tests {
             uv: Vec2::ZERO,
         };
         let mut model = MmdModel::new();
-        model.vertices = vec![vertex(10.5), vertex(12.5)];
-        model.weights = vec![
+        model.vertices = std::sync::Arc::new(vec![vertex(10.5), vertex(12.5)]);
+        model.weights = std::sync::Arc::new(vec![
             VertexWeight::Bdef1 { bone: -1 },
             VertexWeight::Bdef4 {
                 bones: [-1, -1, -1, -1],
                 weights: [0.0; 4],
             },
-        ];
+        ]);
 
         let mut neck = BoneLink::new("首".to_string());
         neck.initial_position = Vec3::new(0.0, 10.0, 0.0);
@@ -3867,12 +4029,12 @@ mod tests {
     #[test]
     fn cpu_skinning_should_reset_positions_each_frame_without_active_morphs_and_when_toggling_to_gpu() {
         let mut model = MmdModel::new();
-        model.vertices = vec![RuntimeVertex {
+        model.vertices = std::sync::Arc::new(vec![RuntimeVertex {
             position: Vec3::new(0.0, 1.0, 0.0),
             normal: Vec3::Y,
             uv: Vec2::ZERO,
-        }];
-        model.weights = vec![VertexWeight::Bdef1 { bone: 0 }];
+        }]);
+        model.weights = std::sync::Arc::new(vec![VertexWeight::Bdef1 { bone: 0 }]);
         model.update_positions = vec![Vec3::new(0.0, 1.0, 0.0)];
         model.update_normals = vec![Vec3::Y];
         model.update_uvs = vec![Vec2::ZERO];
@@ -3902,9 +4064,9 @@ mod tests {
         );
 
         // 切回 GPU 蒙皮时必须立刻清回原始顶点坐标 0.0（即使冻结不再 tick）
-        model.materials = vec![MmdMaterial::default()];
-        model.submeshes = vec![SubMesh::new(0, 3, 0)];
-        model.indices = vec![0, 0, 0];
+        model.materials = std::sync::Arc::new(vec![MmdMaterial::default()]);
+        model.submeshes = std::sync::Arc::new(vec![SubMesh::new(0, 3, 0)]);
+        model.indices = std::sync::Arc::new(vec![0, 0, 0]);
         assert!(model.set_gpu_skinning_enabled(true));
         assert!(
             model.update_positions[0].x.abs() < 1e-4,
@@ -4095,5 +4257,31 @@ mod tests {
         model.morph_manager.set_morph_weight(1, 0.75);
         model.refresh_morph_revisions();
         assert_eq!(model.geometry_revision(), baseline_rev + 1);
+    }
+
+    #[test]
+    fn two_phase_update_should_be_idempotent_and_reset_on_cancelled_frame() {
+        let mut model = make_head_mask_test_model();
+        model.set_gpu_skinning_enabled(false);
+        let initial_pose_rev = model.pose_revision();
+
+        // Phase 1 执行后不立即步进 pose_revision，但记录 pending_post_physics_dt
+        assert!(model.tick_pre_physics(0.05));
+        assert_eq!(model.pending_post_physics_dt, Some(0.05));
+        assert_eq!(model.pose_revision(), initial_pose_rev);
+
+        // 模拟中途取消未进入 Phase 2：下一帧 Phase 1 覆盖旧值
+        assert!(model.tick_pre_physics(0.02));
+        assert_eq!(model.pending_post_physics_dt, Some(0.02));
+
+        // 正常消费 Phase 2（串行蒙皮路径）
+        model.tick_post_physics(None, false);
+        assert_eq!(model.pending_post_physics_dt, None);
+        let after_pose_rev = model.pose_revision();
+        assert!(after_pose_rev > initial_pose_rev);
+
+        // 再次空参调用 Phase 2 必须幂等跳过
+        model.tick_post_physics(None, false);
+        assert_eq!(model.pose_revision(), after_pose_rev);
     }
 }

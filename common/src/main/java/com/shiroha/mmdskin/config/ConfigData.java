@@ -170,7 +170,7 @@ public class ConfigData {
     public boolean settingsAdvancedMode = false;
     /** 设置界面文案风格（true=简易模式，说人话；false=严谨模式，展示技术术语与工程说明）。 */
     public boolean simpleTextMode = true;
-    /** 全局质量（性能权衡）预设：LOW / MEDIUM / HIGH / ULTRA / CUSTOM。 */
+    /** 全局质量（性能权衡）预设：ULTRA_LOW / LOW / MEDIUM / HIGH / ULTRA / MAX / CUSTOM。 */
     public String globalQualityPreset = "MEDIUM";
 
     public Map<String, String> mobModelReplacements = new LinkedHashMap<>();

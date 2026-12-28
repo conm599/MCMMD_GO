@@ -75,6 +75,30 @@ impl BoneSet {
         }
     }
 
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// 克隆为独立实例：分配新的全局唯一 ID，避免动画层绑定缓存跨模型复用错骨。
+    pub fn clone_with_new_id(&self) -> Self {
+        Self {
+            id: NEXT_BONE_SET_ID.fetch_add(1, Ordering::Relaxed),
+            links: self.links.clone(),
+            name_to_index: self.name_to_index.clone(),
+            sorted_indices: self.sorted_indices.clone(),
+            ik_solvers: self.ik_solvers.clone(),
+            bone_to_ik_solver: self.bone_to_ik_solver.clone(),
+            skinning_matrices: self.skinning_matrices.clone(),
+            physics_bone_mask: self.physics_bone_mask.clone(),
+            ragdoll_bone_mask: self.ragdoll_bone_mask.clone(),
+            children_cache: self.children_cache.clone(),
+            visited_gen: vec![0; self.links.len()],
+            current_visit_gen: 0,
+            needs_hierarchy_update: self.needs_hierarchy_update,
+            is_vrm: self.is_vrm,
+        }
+    }
+
     // ========================================
     // 骨骼添加（类似 nphysics add_link）
     // ========================================

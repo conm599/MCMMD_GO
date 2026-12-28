@@ -3151,4 +3151,154 @@ mod tests {
 
         crate::physics::config::set_config(saved_cfg);
     }
+
+    #[test]
+    fn bullet3_parallel_32_worlds_500_frames_no_crash_nan_or_leak() {
+        use rayon::prelude::*;
+        let _guard = TEST_CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let cfg = crate::physics::config::get_config();
+        let specs = [
+            ("下半身", -1, Vec3::new(0.0, 10.0, 0.0)),
+            ("上半身", 0, Vec3::new(0.0, 12.0, 0.0)),
+            ("頭", 1, Vec3::new(0.0, 16.0, 0.0)),
+            ("髪1", 2, Vec3::new(0.3, 15.0, -0.4)),
+            ("髪2", 3, Vec3::new(0.3, 13.0, -0.4)),
+            ("左足", 0, Vec3::new(1.0, 9.5, 0.0)),
+            ("右足", 0, Vec3::new(-1.0, 9.5, 0.0)),
+        ];
+        let mut base_bones = BoneManager::new();
+        let mut base_transforms = Vec::with_capacity(specs.len());
+        for (name, parent, pos) in specs {
+            let mut b = BoneLink::new(name.to_string());
+            b.parent_index = parent;
+            b.initial_position = pos;
+            base_bones.add_link(b);
+            base_transforms.push(Mat4::from_translation(pos));
+        }
+        base_bones.build_hierarchy();
+        base_bones.update_transforms(false);
+
+        let rbs = vec![
+            mmd::pmx::rigid_body::RigidBody {
+                local_name: "下半身".to_string(),
+                universal_name: String::new(),
+                bone_index: 0,
+                group: 0,
+                un_collision_group_flag: 0xFFFF,
+                shape: mmd::pmx::rigid_body::RigidBodyShape::Sphere,
+                size: [0.5, 0.5, 0.5],
+                position: [0.0, 10.0, 0.0],
+                rotation: [0.0, 0.0, 0.0],
+                mass: 1.0,
+                move_attenuation: 0.5,
+                rotation_attenuation: 0.5,
+                repulsion: 0.0,
+                friction: 0.5,
+                mode: mmd::pmx::rigid_body::RigidBodyMode::Static,
+            },
+            mmd::pmx::rigid_body::RigidBody {
+                local_name: "髪1".to_string(),
+                universal_name: String::new(),
+                bone_index: 3,
+                group: 1,
+                un_collision_group_flag: 0xFFFF,
+                shape: mmd::pmx::rigid_body::RigidBodyShape::Sphere,
+                size: [0.2, 0.2, 0.2],
+                position: [0.3, 15.0, 0.4],
+                rotation: [0.0, 0.0, 0.0],
+                mass: 1.5,
+                move_attenuation: 0.3,
+                rotation_attenuation: 0.3,
+                repulsion: 0.0,
+                friction: 0.4,
+                mode: mmd::pmx::rigid_body::RigidBodyMode::Dynamic,
+            },
+            mmd::pmx::rigid_body::RigidBody {
+                local_name: "髪2".to_string(),
+                universal_name: String::new(),
+                bone_index: 4,
+                group: 1,
+                un_collision_group_flag: 0xFFFF,
+                shape: mmd::pmx::rigid_body::RigidBodyShape::Sphere,
+                size: [0.2, 0.2, 0.2],
+                position: [0.3, 13.0, 0.4],
+                rotation: [0.0, 0.0, 0.0],
+                mass: 1.5,
+                move_attenuation: 0.3,
+                rotation_attenuation: 0.3,
+                repulsion: 0.0,
+                friction: 0.4,
+                mode: mmd::pmx::rigid_body::RigidBodyMode::Dynamic,
+            },
+        ];
+        let joints = vec![
+            mmd::pmx::joint::Joint {
+                local_name: "hair_j1".to_string(),
+                universal_name: String::new(),
+                type_: mmd::pmx::joint::JointType::Spring6DOF,
+                rigid_body_a_index: 0,
+                rigid_body_b_index: 1,
+                position: [0.3, 15.5, 0.4],
+                rotation: [0.0, 0.0, 0.0],
+                position_min: [0.0, 0.0, 0.0],
+                position_max: [0.0, 0.0, 0.0],
+                rotation_min: [-0.8, -0.4, -0.4],
+                rotation_max: [0.8, 0.4, 0.4],
+                position_spring: [0.0, 0.0, 0.0],
+                rotation_spring: [2.0, 2.0, 2.0],
+            },
+            mmd::pmx::joint::Joint {
+                local_name: "hair_j2".to_string(),
+                universal_name: String::new(),
+                type_: mmd::pmx::joint::JointType::Spring6DOF,
+                rigid_body_a_index: 1,
+                rigid_body_b_index: 2,
+                position: [0.3, 14.0, 0.4],
+                rotation: [0.0, 0.0, 0.0],
+                position_min: [0.0, 0.0, 0.0],
+                position_max: [0.0, 0.0, 0.0],
+                rotation_min: [-0.8, -0.4, -0.4],
+                rotation_max: [0.8, 0.4, 0.4],
+                position_spring: [0.0, 0.0, 0.0],
+                rotation_spring: [2.0, 2.0, 2.0],
+            },
+        ];
+
+        let stats_before = crate::physics::bullet_ffi::get_alloc_stats();
+        let results: Vec<bool> = (0..32_usize)
+            .into_par_iter()
+            .map(|world_idx| {
+                let bones = base_bones.clone_with_new_id();
+                let mut transforms = base_transforms.clone();
+                let mut physics = MMDPhysics::new().expect("create parallel physics world");
+                physics.build_physics(&rbs, &joints, &transforms);
+                physics.init_proxy_colliders(&bones, &transforms);
+                physics.initialize(&transforms);
+
+                let phase = world_idx as f32 * 0.2;
+                let mut ok = true;
+                for frame in 0..500_usize {
+                    let t = frame as f32 * (1.0 / 60.0) + phase;
+                    let model_transform = Mat4::from_translation(Vec3::new(t.sin() * 0.6, 0.0, t.cos() * 0.3));
+                    physics.step_physics_with_bones(&transforms, &bones, 1.0 / 60.0, model_transform, &cfg);
+                    physics.sync_bones(&mut transforms);
+                    if transforms.iter().any(|m| !m.is_finite()) {
+                        ok = false;
+                        break;
+                    }
+                }
+                drop(physics);
+                ok
+            })
+            .collect();
+
+        assert!(results.iter().all(|&ok| ok), "all 32 parallel worlds must remain finite for 500 frames");
+        let stats_after = crate::physics::bullet_ffi::get_alloc_stats();
+        assert_eq!(stats_before.worlds, stats_after.worlds, "worlds count leak detected");
+        assert_eq!(stats_before.shapes, stats_after.shapes, "shapes count leak detected");
+        assert_eq!(stats_before.rigid_bodies, stats_after.rigid_bodies, "rigid_bodies count leak detected");
+        assert_eq!(stats_before.constraints, stats_after.constraints, "constraints count leak detected");
+        assert_eq!(stats_before.motion_states, stats_after.motion_states, "motion_states count leak detected");
+    }
 }

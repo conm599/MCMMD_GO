@@ -76,6 +76,7 @@ fn main() {
         .include(bullet3_dir)
         .include(wrapper_dir)
         .define("BT_NO_PROFILE", None)
+        .define("BT_THREADSAFE", "1")
         .warnings(false)
         .opt_level(3);
 

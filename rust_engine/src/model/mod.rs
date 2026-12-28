@@ -15,13 +15,14 @@ mod vrm_morph;
 mod vrm_skeleton;
 
 pub(crate) use gpu_skinning::{
-    GpuSkinningDraw, GpuSkinningError, GpuSkinningTopology, GpuSkinningVertex, IDENTITY_BONE,
-    MAX_PALETTE_BONES,
+    GpuMaterialMergeKey, GpuSkinningDraw, GpuSkinningError, GpuSkinningTopology,
+    GpuSkinningVertex, IDENTITY_BONE, MAX_PALETTE_BONES,
 };
 pub use loader::load_pmx;
+pub(crate) use material::{is_face_material_name, material_should_outline, pack_material_rgba8};
 pub use material::MmdMaterial;
 pub(crate) use runtime::CpuHeadFilter;
-pub use runtime::{MmdModel, ModelVrDebugSnapshot};
+pub use runtime::{MmdModel, ModelVrDebugSnapshot, PmxAsset};
 pub use submesh::SubMesh;
 pub use vrm_extensions::{
     ColliderShape, ConstraintAxis, ExpressionOverride, FirstPersonConfig,
