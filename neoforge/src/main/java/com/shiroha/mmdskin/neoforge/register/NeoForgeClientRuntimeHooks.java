@@ -99,6 +99,9 @@ final class NeoForgeClientRuntimeHooks {
             return;
         }
         PlayerViewpointSyncService.onJoin();
+        if (!MmdSkinNetworkPack.canSend()) {
+            return;
+        }
 
         String selectedModel = ModelSelectorConfig.getInstance().getPlayerModel(minecraft.player.getName().getString());
         if (selectedModel != null
