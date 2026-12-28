@@ -272,7 +272,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         nativeData, d.request().model().nativeHandle(), d.command(), packedLight);
                                 if (startQuad >= 0) {
                                     staticIrisRustDraws++;
-                                } else if (startQuad == -1) {
+                                } else if (startQuad == -1 && d.mesh().indexStaging != null) {
                                     d.mesh().ensureCpuVerticesUploaded(nativeData, encoder);
                                     materialColor(d.command().materialColor(), matColor);
                                     startQuad = entry.batch.appendCommand(
@@ -391,7 +391,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                                         packedLight);
                                 if (startQuad >= 0) {
                                     activeIrisRustDraws++;
-                                } else if (startQuad == -1) {
+                                } else if (startQuad == -1 && draw.mesh().indexStaging != null) {
                                     draw.mesh().ensureCpuVerticesUploaded(nativeData, encoder);
                                     materialColor(draw.command().materialColor(), matColor);
                                     startQuad = irisBatch.appendCommand(
@@ -1397,6 +1397,24 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         sharedVertexUploadStaging = null;
     }
 
+    static boolean commandsTopologyChanged(List<NativeDrawCommand> previous, List<NativeDrawCommand> current) {
+        if (previous.size() != current.size()) {
+            return true;
+        }
+        for (int i = 0; i < current.size(); i++) {
+            NativeDrawCommand a = previous.get(i);
+            NativeDrawCommand b = current.get(i);
+            if (a.materialId() != b.materialId()
+                    || a.firstIndex() != b.firstIndex()
+                    || a.indexCount() != b.indexCount()
+                    || a.paletteOffset() != b.paletteOffset()
+                    || a.paletteCount() != b.paletteCount()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static BoneSlotPlan buildBoneSlotPlan(List<NativeDrawCommand> commands, int paletteBytes, int boneSlotBytes) {
         if (commands == null || commands.isEmpty() || paletteBytes <= 0 || boneSlotBytes <= 0) {
             return BoneSlotPlan.EMPTY;
@@ -1629,12 +1647,25 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                         resolvedKeys.add(Optional.empty());
                     }
                 }
+                List<NativeDrawCommand> previousCommands = commands;
+                // 动态切换材质显隐可能让合批组重排但保持缓冲总尺寸不变，此时必须比对 draw 布局强制重建 GPU 拓扑。
+                if (description.gpuSkinningActive()
+                        && commandRevision != -1L
+                        && commandsTopologyChanged(previousCommands, decoded)) {
+                    rebuildTopology(nativeData, encoder, handle, description);
+                    latestVertexRevision = description.vertexRevision();
+                    latestVertexBytes = description.vertexBufferBytes();
+                    latestModelHandle = handle;
+                    if (!deferCpuVertices) {
+                        ensureCpuVerticesUploaded(nativeData, encoder);
+                    }
+                }
                 commands = List.copyOf(decoded);
                 commandTextureKeys = List.copyOf(resolvedKeys);
                 if (description.gpuSkinningActive()) {
                     boneSlotPlan = buildBoneSlotPlan(commands, description.paletteBufferBytes(), BONE_SLOT_BYTES);
                     commandBoneSlots = boneSlotPlan.commandSlots();
-                    ensureBoneBufferCapacity(request.model().nativeHandle(), Math.max(boneSlotPlan.uniqueSlotCount(), 1));
+                    ensureBoneBufferCapacity(handle, Math.max(boneSlotPlan.uniqueSlotCount(), 1));
                 } else {
                     boneSlotPlan = BoneSlotPlan.EMPTY;
                     commandBoneSlots = new int[0];
