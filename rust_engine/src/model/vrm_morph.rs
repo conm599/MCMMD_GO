@@ -65,7 +65,7 @@ pub(crate) fn convert_morph_targets(
             offsets.len()
         );
         let mut morph = Morph::new(format!("morph_{}", idx), MorphType::Vertex);
-        morph.vertex_offsets = offsets;
+        morph.vertex_offsets = std::sync::Arc::new(offsets);
         manager.add_morph(morph);
     }
 
@@ -99,7 +99,7 @@ pub(crate) fn convert_morph_targets(
         }
 
         let mut morph = Morph::new(mmd_name, MorphType::Vertex);
-        morph.vertex_offsets = combined_offsets;
+        morph.vertex_offsets = std::sync::Arc::new(combined_offsets);
         manager.add_morph(morph);
     }
 

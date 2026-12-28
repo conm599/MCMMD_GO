@@ -10,10 +10,12 @@ public final class SettingsPresets {
     }
 
     public enum QualityPreset {
+        ULTRA_LOW("ULTRA_LOW", "极低"),
         LOW("LOW", "低"),
         MEDIUM("MEDIUM", "中"),
         HIGH("HIGH", "高"),
         ULTRA("ULTRA", "最高"),
+        MAX("MAX", "MAX"),
         CUSTOM("CUSTOM", "自定义");
 
         private final String id;
@@ -37,16 +39,18 @@ public final class SettingsPresets {
                 return MEDIUM;
             }
             return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+                case "ULTRA_LOW" -> ULTRA_LOW;
                 case "LOW" -> LOW;
                 case "HIGH" -> HIGH;
                 case "ULTRA" -> ULTRA;
+                case "MAX" -> MAX;
                 case "CUSTOM" -> CUSTOM;
                 default -> MEDIUM;
             };
         }
 
         public static QualityPreset[] selectable() {
-            return new QualityPreset[]{LOW, MEDIUM, HIGH, ULTRA};
+            return new QualityPreset[]{ULTRA_LOW, LOW, MEDIUM, HIGH, ULTRA, MAX};
         }
     }
 
@@ -96,6 +100,24 @@ public final class SettingsPresets {
         }
         data.globalQualityPreset = preset.id();
         switch (preset) {
+            case ULTRA_LOW -> {
+                data.gpuSkinningEnabled = true;
+                data.maxVisibleModelsPerFrame = 4;
+                data.maxPhysicsModelsPerFrame = 1;
+                data.physicsLodMaxDistance = 6.0f;
+                data.modelLoadMaxDistance = 20.0f;
+                data.animationLodMediumDistance = 6.0f;
+                data.animationLodFarDistance = 12.0f;
+                data.animationLodMediumUpdateInterval = 4;
+                data.animationLodFarUpdateInterval = 12;
+                data.ragdollAutoFreezeAndLodEnabled = true;
+                data.ragdollWorldInteractionTier = "LOW";
+                data.irisSamplingLod = 3;
+                data.highPrecisionModelLimitEnabled = true;
+                data.highPrecisionModelLimit = 1;
+                data.frustumCullingEnabled = true;
+                data.lodPreset = LodPreset.CUSTOM.id();
+            }
             case LOW -> {
                 data.gpuSkinningEnabled = true;
                 data.maxVisibleModelsPerFrame = 10;
@@ -167,6 +189,24 @@ public final class SettingsPresets {
                 data.highPrecisionModelLimit = 64;
                 data.frustumCullingEnabled = true;
                 applyLodPreset(data, LodPreset.OFF);
+            }
+            case MAX -> {
+                data.gpuSkinningEnabled = true;
+                data.maxVisibleModelsPerFrame = 128;
+                data.maxPhysicsModelsPerFrame = 64;
+                data.physicsLodMaxDistance = 128.0f;
+                data.modelLoadMaxDistance = 256.0f;
+                data.animationLodMediumDistance = 128.0f;
+                data.animationLodFarDistance = 192.0f;
+                data.animationLodMediumUpdateInterval = 1;
+                data.animationLodFarUpdateInterval = 1;
+                data.ragdollAutoFreezeAndLodEnabled = false;
+                data.ragdollWorldInteractionTier = "HIGH";
+                data.irisSamplingLod = 0;
+                data.highPrecisionModelLimitEnabled = false;
+                data.highPrecisionModelLimit = 64;
+                data.frustumCullingEnabled = true;
+                data.lodPreset = LodPreset.CUSTOM.id();
             }
             case CUSTOM -> {
             }

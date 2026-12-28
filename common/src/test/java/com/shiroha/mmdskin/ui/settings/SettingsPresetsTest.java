@@ -90,6 +90,55 @@ class SettingsPresetsTest {
     }
 
     @Test
+    void ultraLowAndMaxPresetsParseNormalizeAndMatchBounds() {
+        assertEquals(QualityPreset.ULTRA_LOW, QualityPreset.fromId("ultra_low"));
+        assertEquals(QualityPreset.MAX, QualityPreset.fromId("max"));
+
+        ConfigData ultraLow = new ConfigData();
+        SettingsPresets.applyQualityPreset(ultraLow, QualityPreset.ULTRA_LOW);
+        ultraLow.normalize();
+        assertEquals("ULTRA_LOW", ultraLow.globalQualityPreset);
+        assertEquals(QualityPreset.ULTRA_LOW, SettingsPresets.detectQualityPreset(ultraLow));
+        assertTrue(ultraLow.gpuSkinningEnabled);
+        assertTrue(ultraLow.frustumCullingEnabled);
+        assertTrue(ultraLow.physicsLodMaxDistance > 0.0f, "极低档不能设为 0（不限距离）");
+        assertTrue(ultraLow.modelLoadMaxDistance > 0.0f, "极低档不能设为 0（不限距离）");
+
+        ConfigData low = new ConfigData();
+        SettingsPresets.applyQualityPreset(low, QualityPreset.LOW);
+        assertTrue(ultraLow.maxVisibleModelsPerFrame < low.maxVisibleModelsPerFrame);
+        assertTrue(ultraLow.maxPhysicsModelsPerFrame < low.maxPhysicsModelsPerFrame);
+        assertTrue(ultraLow.physicsLodMaxDistance < low.physicsLodMaxDistance);
+        assertTrue(ultraLow.modelLoadMaxDistance < low.modelLoadMaxDistance);
+        assertTrue(ultraLow.animationLodMediumDistance < low.animationLodMediumDistance);
+        assertTrue(ultraLow.animationLodFarDistance < low.animationLodFarDistance);
+        assertTrue(ultraLow.animationLodMediumUpdateInterval > low.animationLodMediumUpdateInterval);
+        assertTrue(ultraLow.animationLodFarUpdateInterval > low.animationLodFarUpdateInterval);
+        assertTrue(ultraLow.highPrecisionModelLimit < low.highPrecisionModelLimit);
+
+        ConfigData max = new ConfigData();
+        SettingsPresets.applyQualityPreset(max, QualityPreset.MAX);
+        max.normalize();
+        assertEquals("MAX", max.globalQualityPreset);
+        assertEquals(QualityPreset.MAX, SettingsPresets.detectQualityPreset(max));
+        assertTrue(max.gpuSkinningEnabled);
+        assertTrue(max.frustumCullingEnabled);
+        assertEquals(128, max.maxVisibleModelsPerFrame);
+        assertEquals(64, max.maxPhysicsModelsPerFrame);
+        assertEquals(128.0f, max.physicsLodMaxDistance, 1e-4f);
+        assertEquals(256.0f, max.modelLoadMaxDistance, 1e-4f);
+        assertEquals(128.0f, max.animationLodMediumDistance, 1e-4f);
+        assertEquals(192.0f, max.animationLodFarDistance, 1e-4f);
+        assertEquals(1, max.animationLodMediumUpdateInterval);
+        assertEquals(1, max.animationLodFarUpdateInterval);
+        assertFalse(max.ragdollAutoFreezeAndLodEnabled);
+        assertEquals("HIGH", max.ragdollWorldInteractionTier);
+        assertEquals(0, max.irisSamplingLod);
+        assertFalse(max.highPrecisionModelLimitEnabled);
+        assertEquals(64, max.highPrecisionModelLimit);
+    }
+
+    @Test
     void informationArchitectureAndRagdollFiveParamsAndSimpleRigorousCopy() {
         List<SettingItem> all = SettingsSchema.allItems(SettingsSchema.buildTabs());
 

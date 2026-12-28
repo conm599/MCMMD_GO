@@ -208,6 +208,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
      * 在设置保存等配置变更后重建所有活跃模型实例，确保物理求解器、胶囊标定与开关状态从干净初态生效。
      */
     public void reloadAllModels() {
+        frameUpdater.clearPendingPostPhysics();
         frameQueue.clear();
         firstPerson.reset();
         scenes.releaseLease();
@@ -216,6 +217,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
     }
 
     public void beginFrame(float deltaTicks) {
+        frameUpdater.clearPendingPostPhysics();
         frameQueue.clear();
         firstPerson.beginFrame();
         physicsBudget.beginFrame(
@@ -268,6 +270,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
     }
 
     public void flushWorldFrame(double cameraX, double cameraY, double cameraZ, int packedLight) {
+        flushPendingPostPhysicsBatch();
         textures.setBudgetBytes(Math.multiplyExact(
                 (long) ConfigManager.getTextureCacheBudgetMB(), 1024L * 1024L));
         textures.tick();
@@ -276,6 +279,45 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
         RagdollRenderEntrypoint.contribute(cameraX, cameraY, cameraZ, frameId, frameDeltaSeconds);
         physicsBudget.finishFrame();
         frameQueue.flush(drawDevice);
+    }
+
+    private void flushPendingPostPhysicsBatch() {
+        var pending = frameUpdater.drainPendingPostPhysics();
+        if (pending.isEmpty()) {
+            return;
+        }
+        int count = pending.size();
+        long[] handles = new long[count];
+        float[] dts = new float[count];
+        com.shiroha.mmdskin.client.model.MmdModelInstance firstInstance = null;
+        int valid = 0;
+        for (int i = 0; i < count; i++) {
+            var entry = pending.get(i);
+            if (entry.target() instanceof com.shiroha.mmdskin.client.model.MmdModelInstance modelInstance
+                    && !modelInstance.isClosed()) {
+                long h = modelInstance.handle();
+                if (h > 0L) {
+                    handles[valid] = h;
+                    dts[valid] = entry.deltaSeconds();
+                    if (firstInstance == null) {
+                        firstInstance = modelInstance;
+                    }
+                    valid++;
+                }
+            }
+        }
+        if (valid == 0 || firstInstance == null) {
+            return;
+        }
+        long[] trimmedHandles = valid == count ? handles : java.util.Arrays.copyOf(handles, valid);
+        float[] trimmedDts = valid == count ? dts : java.util.Arrays.copyOf(dts, valid);
+        firstInstance.flushPostPhysicsBatch(trimmedHandles, trimmedDts);
+        for (int i = 0; i < count; i++) {
+            if (pending.get(i).target() instanceof com.shiroha.mmdskin.client.model.MmdModelInstance modelInstance
+                    && !modelInstance.isClosed()) {
+                modelInstance.markPostPhysicsComplete();
+            }
+        }
     }
 
     public void tick() {

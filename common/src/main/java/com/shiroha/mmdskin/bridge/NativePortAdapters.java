@@ -84,6 +84,16 @@ public final class NativePortAdapters {
         }
 
         @Override
+        public void updateModelPrePhysics(long modelHandle, float deltaSeconds) {
+            NativeBindings.UpdateModelPrePhysics(modelHandle, deltaSeconds);
+        }
+
+        @Override
+        public void updateModelsPostPhysicsBatch(long[] modelHandles, float[] deltaSeconds) {
+            NativeBindings.UpdateModelsPostPhysicsBatch(modelHandles, deltaSeconds);
+        }
+
+        @Override
         public void resetPhysics(long modelHandle) {
             NativeBindings.ResetModelPhysics(modelHandle);
         }
