@@ -46,11 +46,6 @@ final class MmdDrawUniformPacker implements AutoCloseable {
             a.mesh().meshId, a.textureViewKey(), a.sequence(),
             b.transparent(), b.distanceSquared(), b.outline(), b.pipeline(), b.mesh().gpuSkinning,
             b.mesh().meshId, b.textureViewKey(), b.sequence());
-    static final Comparator<DrawOrderKey> DRAW_ORDER_COMPARATOR = (a, b) -> compareDrawOrder(
-            a.transparent(), a.distanceSquared(), a.outline(), a.pipeline(), a.gpuSkinning(),
-            a.vertexBufferKey(), a.textureViewKey(), a.sequence(),
-            b.transparent(), b.distanceSquared(), b.outline(), b.pipeline(), b.gpuSkinning(),
-            b.vertexBufferKey(), b.textureViewKey(), b.sequence());
 
     /**
      * UBO 槽位的**步长**（不是内容大小）。内容固定 240 字节，但槽位偏移必须按设备的
@@ -331,17 +326,6 @@ final class MmdDrawUniformPacker implements AutoCloseable {
                 || variant == PipelineVariant.TOON_DOUBLE_SIDED
                 || variant == PipelineVariant.TOON_TRANSLUCENT
                 || variant == PipelineVariant.TOON_TRANSLUCENT_DOUBLE_SIDED;
-    }
-
-    record DrawOrderKey(
-            boolean transparent,
-            double distanceSquared,
-            boolean outline,
-            PipelineVariant pipeline,
-            boolean gpuSkinning,
-            long vertexBufferKey,
-            long textureViewKey,
-            long sequence) {
     }
 
     record PreparedDraw(

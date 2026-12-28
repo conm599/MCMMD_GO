@@ -6,7 +6,6 @@ import com.shiroha.mmdskin.bridge.NativePortAdapters;
 import com.shiroha.mmdskin.bridge.runtime.NativeRagdollPort;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
-import com.shiroha.mmdskin.client.deathscreen.DeathCamFlightController;
 import com.shiroha.mmdskin.client.draw.MmdDrawRequest;
 import com.shiroha.mmdskin.client.draw.PipelineVariant;
 import com.shiroha.mmdskin.client.entity.EntityModelSelection;
@@ -28,7 +27,6 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
@@ -700,7 +698,6 @@ public final class RagdollManager {
         if (runtime == null) {
             return;
         }
-        boolean autoFreezeAndLodEnabled = ConfigManager.isRagdollAutoFreezeAndLodEnabled();
         if (ConfigManager.isRagdollWorldInteractionEnabled()) {
             stepSharedWorldOnce(frameId, deltaSeconds);
         }
