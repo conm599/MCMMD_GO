@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::SystemTime;
 
 use once_cell::sync::Lazy;
@@ -25,7 +25,8 @@ pub(crate) struct CachedVmd {
 pub(crate) struct CachedPmxAsset {
     len: u64,
     modified: Option<SystemTime>,
-    asset: Arc<PmxAsset>,
+    /// 使用 Weak：所有同款实例释放后自动回收静态几何体，避免换装预览后常驻堆内存。
+    asset: Weak<PmxAsset>,
 }
 
 pub(crate) struct NativeRuntime {
@@ -178,7 +179,11 @@ impl NativeRuntime {
     ) -> BridgeResult<Option<Arc<PmxAsset>>> {
         let guard = self.pmx_cache.read()?;
         Ok(guard.get(path).and_then(|cached| {
-            (cached.len == len && cached.modified == modified).then(|| cached.asset.clone())
+            if cached.len == len && cached.modified == modified {
+                cached.asset.upgrade()
+            } else {
+                None
+            }
         }))
     }
 
@@ -189,12 +194,14 @@ impl NativeRuntime {
         modified: Option<SystemTime>,
         asset: Arc<PmxAsset>,
     ) -> BridgeResult<()> {
-        self.pmx_cache.write()?.insert(
+        let mut guard = self.pmx_cache.write()?;
+        guard.retain(|_, cached| cached.asset.strong_count() > 0);
+        guard.insert(
             path,
             CachedPmxAsset {
                 len,
                 modified,
-                asset,
+                asset: Arc::downgrade(&asset),
             },
         );
         Ok(())
@@ -363,8 +370,19 @@ mod tests {
             &m1.morph_manager.get_morph(0).unwrap().vertex_offsets,
             &m2.morph_manager.get_morph(0).unwrap().vertex_offsets,
         ));
+        // 懒构建的默认 GPU 拓扑应跨同款实例直接共享同一个 Arc
+        let t_m1 = m1.gpu_skinning_topology().expect("m1 topo");
+        let t_m2 = m2.gpu_skinning_topology().expect("m2 topo");
+        assert!(Arc::ptr_eq(&t_m1, &t_m2));
         // 但管理器 ID 必须独立唯一，避免动画层绑定缓存 ABA 复用
         assert_ne!(m1.bone_manager.id(), m2.bone_manager.id());
         assert_ne!(m1.morph_manager.id(), m2.morph_manager.id());
+
+        // 释放全部强引用后 Weak 缓存应自动回收
+        drop(m1);
+        drop(m2);
+        drop(hit);
+        drop(asset);
+        assert!(runtime.pmx_asset("model.pmx", 4096, t1).expect("lookup").is_none());
     }
 }
