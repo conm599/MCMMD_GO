@@ -1041,6 +1041,11 @@ public final class MmdSettingsScreen extends Screen {
     }
 
     @Override
+    public boolean isInputCaptured() {
+        return numberEditor.isEditing() || super.isInputCaptured();
+    }
+
+    @Override
     public void onClose() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.gui.screen() == this) {
