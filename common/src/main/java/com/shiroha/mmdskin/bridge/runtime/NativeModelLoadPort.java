@@ -8,6 +8,14 @@ public interface NativeModelLoadPort {
 
     void updateModel(long modelHandle, float deltaSeconds);
 
+    default void updateModelPrePhysics(long modelHandle, float deltaSeconds) {
+        updateModel(modelHandle, deltaSeconds);
+    }
+
+    default void updateModelsPostPhysicsBatch(long[] modelHandles, float[] deltaSeconds) {
+        // 默认实现供测试 fake 与单步回退路径使用：PrePhysics 已完成整步更新时无需二次推进。
+    }
+
     void resetPhysics(long modelHandle);
 
     void setPhysicsEnabled(long modelHandle, boolean enabled);

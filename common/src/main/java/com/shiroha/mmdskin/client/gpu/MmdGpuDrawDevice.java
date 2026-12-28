@@ -177,6 +177,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         GpuBuffer lastVertexBuffer;
         GpuBuffer lastIndexBuffer;
         IndexType lastIndexType;
+        GpuBuffer lastBoneBuffer;
+        int lastBoneSlot = -1;
         com.mojang.renderpearl.api.buffers.GpuBufferSlice lastTransform;
         GpuTextureView cachedOverlayView;
         GpuTextureView cachedLightmapView;
@@ -189,6 +191,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             lastVertexBuffer = null;
             lastIndexBuffer = null;
             lastIndexType = null;
+            lastBoneBuffer = null;
+            lastBoneSlot = -1;
             lastTransform = null;
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.gameRenderer != null) {
@@ -1108,13 +1112,21 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             submitState.lastSampler0 = null;
             submitState.lastOverlay = null;
             submitState.lastLightmap = null;
+            submitState.lastBoneBuffer = null;
+            submitState.lastBoneSlot = -1;
         }
         int stride = uniformStride();
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK,
                 uniformBuffer.slice((long) slot * stride, stride));
         if (mesh.gpuSkinning && mesh.boneBuffer != null) {
-            pass.setUniform(MmdRenderPipelines.MMD_BONES_BLOCK,
-                    mesh.boneBuffer.slice((long) draw.commandIndex() * BONE_SLOT_BYTES, BONE_SLOT_BYTES));
+            int boneSlot = draw.commandIndex() < mesh.commandBoneSlots.length
+                    ? mesh.commandBoneSlots[draw.commandIndex()] : draw.commandIndex();
+            if (boneSlot >= 0 && (submitState.lastBoneBuffer != mesh.boneBuffer || submitState.lastBoneSlot != boneSlot)) {
+                pass.setUniform(MmdRenderPipelines.MMD_BONES_BLOCK,
+                        mesh.boneBuffer.slice((long) boneSlot * BONE_SLOT_BYTES, BONE_SLOT_BYTES));
+                submitState.lastBoneBuffer = mesh.boneBuffer;
+                submitState.lastBoneSlot = boneSlot;
+            }
         }
         GpuTextureView view = draw.textureView() == null || draw.textureView().isClosed()
                 ? fallbackView : draw.textureView();
@@ -1466,6 +1478,84 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         sharedVertexUploadStaging = null;
     }
 
+    static BoneSlotPlan buildBoneSlotPlan(List<NativeDrawCommand> commands, int paletteBytes, int boneSlotBytes) {
+        if (commands == null || commands.isEmpty() || paletteBytes <= 0 || boneSlotBytes <= 0) {
+            return BoneSlotPlan.EMPTY;
+        }
+        int matrixBytes = 16 * Float.BYTES;
+        int[] commandSlots = new int[commands.size()];
+        java.util.Arrays.fill(commandSlots, -1);
+        HashMap<Long, Integer> uniqueSlotByRange = new HashMap<>();
+        int[] slotOffsets = new int[commands.size()];
+        int[] slotCounts = new int[commands.size()];
+        int uniqueCount = 0;
+        for (int index = 0; index < commands.size(); index++) {
+            NativeDrawCommand command = commands.get(index);
+            int offset = command.paletteOffset();
+            int count = command.paletteCount();
+            if (count <= 0 || offset < 0) {
+                continue;
+            }
+            long srcOffsetLong = (long) offset * matrixBytes;
+            long payloadBytesLong = (long) count * matrixBytes;
+            if (payloadBytesLong > boneSlotBytes || srcOffsetLong + payloadBytesLong > paletteBytes) {
+                continue;
+            }
+            long rangeKey = ((long) offset << 32) | (count & 0xFFFFFFFFL);
+            Integer existing = uniqueSlotByRange.get(rangeKey);
+            if (existing != null) {
+                commandSlots[index] = existing;
+            } else {
+                int slot = uniqueCount++;
+                uniqueSlotByRange.put(rangeKey, slot);
+                slotOffsets[slot] = offset;
+                slotCounts[slot] = count;
+                commandSlots[index] = slot;
+            }
+        }
+        if (uniqueCount == 0) {
+            return BoneSlotPlan.EMPTY;
+        }
+        return new BoneSlotPlan(
+                commandSlots,
+                java.util.Arrays.copyOf(slotOffsets, uniqueCount),
+                java.util.Arrays.copyOf(slotCounts, uniqueCount),
+                uniqueCount);
+    }
+
+    static BonePaletteBatchSpan packUniqueBonePalettes(ByteBuffer paletteStaging, int paletteBytes,
+                                                       BoneSlotPlan plan, int boneSlotBytes,
+                                                       ByteBuffer target) {
+        if (paletteStaging == null || plan == null || plan.uniqueSlotCount() <= 0 || boneSlotBytes <= 0 || paletteBytes <= 0) {
+            return BonePaletteBatchSpan.EMPTY;
+        }
+        int matrixBytes = 16 * Float.BYTES;
+        int totalBytes = Math.multiplyExact(plan.uniqueSlotCount(), boneSlotBytes);
+        if (target == null || target.capacity() < totalBytes) {
+            return new BonePaletteBatchSpan(0, totalBytes, false);
+        }
+        ByteBuffer src = paletteStaging.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        target.clear();
+        target.limit(totalBytes);
+        for (int slot = 0; slot < plan.uniqueSlotCount(); slot++) {
+            int srcOffset = plan.slotOffsets()[slot] * matrixBytes;
+            int payloadBytes = plan.slotCounts()[slot] * matrixBytes;
+            int dstOffset = slot * boneSlotBytes;
+            src.clear();
+            src.position(srcOffset);
+            src.limit(srcOffset + payloadBytes);
+            target.position(dstOffset);
+            target.put(src);
+        }
+        target.position(0);
+        target.limit(totalBytes);
+        return new BonePaletteBatchSpan(0, totalBytes, true);
+    }
+
+    record BoneSlotPlan(int[] commandSlots, int[] slotOffsets, int[] slotCounts, int uniqueSlotCount) {
+        static final BoneSlotPlan EMPTY = new BoneSlotPlan(new int[0], new int[0], new int[0], 0);
+    }
+
     static BonePaletteBatchSpan packBonePaletteBatch(ByteBuffer paletteStaging, int paletteBytes,
                                                      List<NativeDrawCommand> commands, int boneSlotBytes,
                                                      ByteBuffer target) {
@@ -1569,6 +1659,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         private ByteBuffer boneUploadStaging;
         private List<NativeDrawCommand> commands = List.of();
         private List<Optional<TextureKey>> commandTextureKeys = List.of();
+        private BoneSlotPlan boneSlotPlan = BoneSlotPlan.EMPTY;
+        private int[] commandBoneSlots = new int[0];
+        private int boneBufferSlots;
         private int vertexBytes;
         private int indexBytes;
         private int indexCount;
@@ -1620,6 +1713,14 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 }
                 commands = List.copyOf(decoded);
                 commandTextureKeys = List.copyOf(resolvedKeys);
+                if (description.gpuSkinningActive()) {
+                    boneSlotPlan = buildBoneSlotPlan(commands, description.paletteBufferBytes(), BONE_SLOT_BYTES);
+                    commandBoneSlots = boneSlotPlan.commandSlots();
+                    ensureBoneBufferCapacity(request.model().nativeHandle(), Math.max(boneSlotPlan.uniqueSlotCount(), 1));
+                } else {
+                    boneSlotPlan = BoneSlotPlan.EMPTY;
+                    commandBoneSlots = new int[0];
+                }
                 commandRevision = description.materialRevision();
                 // draw command 的 palette 区间可能随材质变化，必须重新写骨骼槽位。
                 paletteRevision = -1L;
@@ -1633,6 +1734,20 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 paletteRevision = description.poseRevision();
                 uploadBonePalette(encoder, paletteBytes);
             }
+        }
+
+        private void ensureBoneBufferCapacity(long modelHandle, int requiredSlots) {
+            if (boneBuffer != null && !boneBuffer.isClosed() && boneBufferSlots >= requiredSlots) {
+                return;
+            }
+            if (boneBuffer != null) {
+                boneBuffer.close();
+            }
+            boneBufferSlots = requiredSlots;
+            boneBuffer = RenderSystem.getDevice().createBuffer(
+                    () -> "MMD bone palette " + modelHandle,
+                    GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST,
+                    Math.multiplyExact((long) requiredSlots, BONE_SLOT_BYTES));
         }
 
         private void ensureCpuVerticesUploaded(NativeRenderDataPort nativeData, CommandEncoder encoder) {
@@ -1665,19 +1780,19 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
          * {@code encoder.writeToBuffer(...)}，消除逐材质细碎上传。
          */
         private void uploadBonePalette(CommandEncoder encoder, int paletteBytes) {
-            if (boneBuffer == null || commands.isEmpty() || paletteStaging == null) {
+            if (boneBuffer == null || commands.isEmpty() || paletteStaging == null || boneSlotPlan.uniqueSlotCount() <= 0) {
                 return;
             }
-            BonePaletteBatchSpan span = packBonePaletteBatch(
-                    paletteStaging, paletteBytes, commands, BONE_SLOT_BYTES, boneUploadStaging);
+            BonePaletteBatchSpan span = packUniqueBonePalettes(
+                    paletteStaging, paletteBytes, boneSlotPlan, BONE_SLOT_BYTES, boneUploadStaging);
             if (span.totalBytes() <= 0) {
                 return;
             }
             if (!span.packed()) {
                 int previous = boneUploadStaging == null ? 0 : boneUploadStaging.capacity();
                 boneUploadStaging = direct(Math.max(span.totalBytes(), previous * 2));
-                span = packBonePaletteBatch(
-                        paletteStaging, paletteBytes, commands, BONE_SLOT_BYTES, boneUploadStaging);
+                span = packUniqueBonePalettes(
+                        paletteStaging, paletteBytes, boneSlotPlan, BONE_SLOT_BYTES, boneUploadStaging);
                 if (!span.packed()) {
                     return;
                 }
@@ -1698,6 +1813,10 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             outlineIndexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD outline indices " + modelHandle,
                     GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, outlineIndices);
+            // GPU 蒙皮不走 Iris Java 回退，描边索引上传完成后立即释放源索引引用。
+            if (gpuSkinning) {
+                lazyOutlineIndices.clear();
+            }
             return outlineIndexBuffer;
         }
 
@@ -1729,11 +1848,12 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             requireWritten("copyIndices", nativeData.copyIndices(modelHandle, indices),
                     description.indexBufferBytes());
             indices.clear().limit(description.indexBufferBytes());
-            indexStaging = indices;
             indexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD static indices " + modelHandle,
                     GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, indices);
             lazyOutlineIndices.reset(indices, description.indexCount(), description.indexType());
+            // GPU 蒙皮不走 Iris Java 回退，无需在 GpuMesh 上重复保留 indexStaging。
+            indexStaging = gpuSkinning ? null : indices;
             vertexBuffer = RenderSystem.getDevice().createBuffer(
                     () -> "MMD dynamic vertices " + modelHandle,
                     GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, description.vertexBufferBytes());
@@ -1741,12 +1861,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             vertexStaging = gpuSkinning ? null : direct(description.vertexBufferBytes());
             commandStaging = direct(Math.multiplyExact(description.drawCommandCount(), NativeDrawCommand.BYTES));
             paletteStaging = direct(description.paletteBufferBytes());
-            if (gpuSkinning) {
-                boneBuffer = RenderSystem.getDevice().createBuffer(
-                        () -> "MMD bone palette " + modelHandle,
-                        GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST,
-                        Math.multiplyExact((long) Math.max(drawCount, 1), BONE_SLOT_BYTES));
-            }
+            boneSlotPlan = BoneSlotPlan.EMPTY;
+            commandBoneSlots = new int[0];
+            boneBufferSlots = 0;
             uploadedRevision = -1L;
             latestVertexRevision = -1L;
             commandRevision = -1L;
@@ -1801,7 +1918,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 bytes = Math.addExact(bytes, indexBytes);
             }
             if (boneBuffer != null) {
-                bytes = Math.addExact(bytes, Math.multiplyExact((long) drawCount, BONE_SLOT_BYTES));
+                bytes = Math.addExact(bytes, Math.multiplyExact((long) boneBufferSlots, BONE_SLOT_BYTES));
             }
             return bytes;
         }
@@ -1815,6 +1932,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             commandStaging = null;
             paletteStaging = null;
             boneUploadStaging = null;
+            boneSlotPlan = BoneSlotPlan.EMPTY;
+            commandBoneSlots = new int[0];
+            boneBufferSlots = 0;
             commands = List.of();
             commandTextureKeys = List.of();
         }

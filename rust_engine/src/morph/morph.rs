@@ -1,11 +1,13 @@
 //! Morph 定义
 
+use std::sync::Arc;
+
 use super::{
     BoneMorphOffset, GroupMorphOffset, MaterialMorphOffset, MorphType, UvMorphOffset,
     VertexMorphOffset,
 };
 
-/// Morph 变形
+/// Morph 变形（只读偏移表采用 Arc 共享，61 个同款实例仅保留 1 份堆内存）
 #[derive(Clone, Debug)]
 pub struct Morph {
     pub name: String,
@@ -13,19 +15,19 @@ pub struct Morph {
     pub weight: f32,
 
     // 顶点 Morph
-    pub vertex_offsets: Vec<VertexMorphOffset>,
+    pub vertex_offsets: Arc<Vec<VertexMorphOffset>>,
 
     // 骨骼 Morph
-    pub bone_offsets: Vec<BoneMorphOffset>,
+    pub bone_offsets: Arc<Vec<BoneMorphOffset>>,
 
     // 材质 Morph
-    pub material_offsets: Vec<MaterialMorphOffset>,
+    pub material_offsets: Arc<Vec<MaterialMorphOffset>>,
 
     // UV Morph
-    pub uv_offsets: Vec<UvMorphOffset>,
+    pub uv_offsets: Arc<Vec<UvMorphOffset>>,
 
     // Group Morph 子项
-    pub group_offsets: Vec<GroupMorphOffset>,
+    pub group_offsets: Arc<Vec<GroupMorphOffset>>,
 }
 
 impl Morph {
@@ -34,11 +36,11 @@ impl Morph {
             name,
             morph_type,
             weight: 0.0,
-            vertex_offsets: Vec::new(),
-            bone_offsets: Vec::new(),
-            material_offsets: Vec::new(),
-            uv_offsets: Vec::new(),
-            group_offsets: Vec::new(),
+            vertex_offsets: Arc::new(Vec::new()),
+            bone_offsets: Arc::new(Vec::new()),
+            material_offsets: Arc::new(Vec::new()),
+            uv_offsets: Arc::new(Vec::new()),
+            group_offsets: Arc::new(Vec::new()),
         }
     }
 

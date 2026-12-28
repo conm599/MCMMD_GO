@@ -14,7 +14,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetVersion
 // 模型相关函数
 // ============================================================================
 
-// 加载 PMX 模型
+// 加载 PMX 模型（通过 (path, len, mtime) 缓存只读 Arc<PmxAsset>，61 个同款角色仅解析 1 次、仅存 1 份几何体）
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadModelPMX(
     mut env: JNIEnv,
@@ -25,7 +25,40 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadModelP
 ) -> jlong {
     bridge_or("LoadModelPMX", 0, || {
         let filename_str = read_jstring_checked(&mut env, &filename, "LoadModelPMX")?;
-        match load_pmx(&filename_str) {
+        let metadata = std::fs::metadata(&filename_str).ok();
+        let file_len = metadata.as_ref().map(|m| m.len());
+        let file_modified = metadata.as_ref().and_then(|m| m.modified().ok());
+
+        let loaded_model = if let Some(len) = file_len {
+            if let Ok(Some(cached)) =
+                crate::jni_bridge::runtime::NATIVE_RUNTIME.pmx_asset(&filename_str, len, file_modified)
+            {
+                log::debug!("PMX 资产缓存命中: {}", filename_str);
+                Some(MmdModel::from_pmx_asset(&cached))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let model_result = match loaded_model {
+            Some(model) => Ok(model),
+            None => load_pmx(&filename_str).map(|model| {
+                if let Some(len) = file_len {
+                    let asset = model.to_pmx_asset();
+                    let _ = crate::jni_bridge::runtime::NATIVE_RUNTIME.cache_pmx_asset(
+                        filename_str.clone(),
+                        len,
+                        file_modified,
+                        asset,
+                    );
+                }
+                model
+            }),
+        };
+
+        match model_result {
             Ok(mut model) => {
                 // 物理系统改为懒初始化：仅标记期望启用，在首次实际需要步进物理且通过预算检查时再创建 Bullet3 世界，
                 // 避免远距/超预算的群体替换生物在加载期白建一整套物理世界与刚体。
@@ -75,6 +108,92 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_UpdateMode
     with_model_or("UpdateModel", model, (), |m| {
         // 更新动画（内部已包含物理更新）
         m.tick_animation(delta_time);
+        Ok(())
+    });
+}
+
+// 两段式更新 Phase 1（主线程同步）：求值动画/Morph/主骨骼，供骑乘与手持物 0 延迟读取。
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_UpdateModelPrePhysics(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    delta_time: jfloat,
+) {
+    with_model_or("UpdateModelPrePhysics", model, (), |m| {
+        m.tick_pre_physics(delta_time);
+        Ok(())
+    });
+}
+
+// 两段式更新 Phase 2（批量 rayon 并行）：单次 JNI 推进所有非布娃娃模型的独立 Bullet3 物理与蒙皮。
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_UpdateModelsPostPhysicsBatch(
+    env: JNIEnv,
+    _class: JClass,
+    models: jni::objects::JLongArray,
+    delta_times: jni::objects::JFloatArray,
+) {
+    use rayon::prelude::*;
+
+    bridge_or("UpdateModelsPostPhysicsBatch", (), || {
+        if models.is_null() || delta_times.is_null() {
+            return Ok(());
+        }
+        let handle_count = env.get_array_length(&models).unwrap_or(0) as usize;
+        let dt_count = env.get_array_length(&delta_times).unwrap_or(0) as usize;
+        let count = handle_count.min(dt_count);
+        if count == 0 {
+            return Ok(());
+        }
+        let mut raw_handles = vec![0_i64; count];
+        let mut raw_dts = vec![0.0_f32; count];
+        env.get_long_array_region(&models, 0, &mut raw_handles)
+            .map_err(|e| BridgeError::InvalidData(format!("get_long_array_region failed: {e}")))?;
+        env.get_float_array_region(&delta_times, 0, &mut raw_dts)
+            .map_err(|e| BridgeError::InvalidData(format!("get_float_array_region failed: {e}")))?;
+
+        let mut parallel_batch = Vec::with_capacity(count);
+        for (&raw_handle, &dt) in raw_handles.iter().zip(raw_dts.iter()) {
+            let Ok(handle) = crate::jni_bridge::ModelHandle::from_raw(raw_handle) else {
+                continue;
+            };
+            let Ok(model_arc) = crate::jni_bridge::runtime::NATIVE_RUNTIME.model(handle) else {
+                continue;
+            };
+            parallel_batch.push((model_arc, dt));
+        }
+        if parallel_batch.is_empty() {
+            return Ok(());
+        }
+
+        // 先把含布娃娃（可能共享物理世界）的模型留在主线程串行步进，其余非布娃娃模型进入 rayon 并行。
+        let mut independent = Vec::with_capacity(parallel_batch.len());
+        for (model_arc, dt) in parallel_batch {
+            let is_ragdoll = model_arc
+                .lock()
+                .map(|m| m.has_ragdoll())
+                .unwrap_or(false);
+            if is_ragdoll {
+                if let Ok(mut m) = model_arc.lock() {
+                    m.tick_post_physics(Some(dt), true);
+                }
+            } else {
+                independent.push((model_arc, dt));
+            }
+        }
+
+        if independent.len() >= 2 {
+            independent.into_par_iter().for_each(|(model_arc, dt)| {
+                if let Ok(mut m) = model_arc.lock() {
+                    m.tick_post_physics(Some(dt), false);
+                }
+            });
+        } else if let Some((model_arc, dt)) = independent.into_iter().next() {
+            if let Ok(mut m) = model_arc.lock() {
+                m.tick_post_physics(Some(dt), true);
+            }
+        }
         Ok(())
     });
 }

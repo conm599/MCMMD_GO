@@ -142,8 +142,15 @@ public final class MmdRenderRouter {
                 extraInterval = com.shiroha.mmdskin.client.frame.MmdFrameUpdater.computeEffectiveInterval(
                         1, budgetRank, true, highPrecisionLimit);
             }
-            runtime.frameUpdater().updateOnce(
-                    runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod, extraInterval);
+            if (isInventory) {
+                runtime.frameUpdater().updateOnce(
+                        runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), false, extraInterval);
+            } else {
+                // 世界实体走两段拆分：Phase 1 在主线程同步更新主骨骼（手持物/骑乘 0 延迟），
+                // Phase 2（独立 Bullet3 物理 + 蒙皮）攒到 prepareWorldFrame 一次 JNI 并行推进。
+                runtime.frameUpdater().updateOncePrePhysics(
+                        runtime.frameId(), model, snapshot, runtime.frameDeltaSeconds(), animationLod, extraInterval);
+            }
             // 骑乘/坐下时在骨骼更新完成后，根据本帧臀部骨骼高度动态对齐载具坐点（不写死偏移，兼容高矮模型与任意缩放）
             float seatOffsetY = 0.0F;
             if (isRiding) {

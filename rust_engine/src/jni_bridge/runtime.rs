@@ -9,7 +9,7 @@ use once_cell::sync::Lazy;
 
 use crate::animation::fbx_loader::FbxCache;
 use crate::animation::VmdAnimation;
-use crate::model::MmdModel;
+use crate::model::{MmdModel, PmxAsset};
 use crate::texture::Texture;
 
 use super::{AnimationHandle, BridgeError, BridgeResult, ModelHandle, TextureHandle};
@@ -22,6 +22,12 @@ pub(crate) struct CachedVmd {
     animation: Arc<VmdAnimation>,
 }
 
+pub(crate) struct CachedPmxAsset {
+    len: u64,
+    modified: Option<SystemTime>,
+    asset: Arc<PmxAsset>,
+}
+
 pub(crate) struct NativeRuntime {
     next_handle: AtomicU64,
     models: RwLock<HashMap<ModelHandle, Arc<Mutex<MmdModel>>>>,
@@ -29,6 +35,7 @@ pub(crate) struct NativeRuntime {
     textures: RwLock<HashMap<TextureHandle, Arc<Texture>>>,
     fbx_cache: RwLock<HashMap<String, Arc<FbxCache>>>,
     vmd_cache: RwLock<HashMap<String, CachedVmd>>,
+    pmx_cache: RwLock<HashMap<String, CachedPmxAsset>>,
 }
 
 impl NativeRuntime {
@@ -40,6 +47,7 @@ impl NativeRuntime {
             textures: RwLock::new(HashMap::new()),
             fbx_cache: RwLock::new(HashMap::new()),
             vmd_cache: RwLock::new(HashMap::new()),
+            pmx_cache: RwLock::new(HashMap::new()),
         }
     }
 
@@ -162,6 +170,36 @@ impl NativeRuntime {
         Ok(())
     }
 
+    pub(crate) fn pmx_asset(
+        &self,
+        path: &str,
+        len: u64,
+        modified: Option<SystemTime>,
+    ) -> BridgeResult<Option<Arc<PmxAsset>>> {
+        let guard = self.pmx_cache.read()?;
+        Ok(guard.get(path).and_then(|cached| {
+            (cached.len == len && cached.modified == modified).then(|| cached.asset.clone())
+        }))
+    }
+
+    pub(crate) fn cache_pmx_asset(
+        &self,
+        path: String,
+        len: u64,
+        modified: Option<SystemTime>,
+        asset: Arc<PmxAsset>,
+    ) -> BridgeResult<()> {
+        self.pmx_cache.write()?.insert(
+            path,
+            CachedPmxAsset {
+                len,
+                modified,
+                asset,
+            },
+        );
+        Ok(())
+    }
+
     fn allocate_handle(&self) -> BridgeResult<u64> {
         self.next_handle
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
@@ -257,5 +295,76 @@ mod tests {
         // 文件大小或修改时间变更后必须失效
         assert!(runtime.vmd("walk.vmd", 256, t1).expect("lookup").is_none());
         assert!(runtime.vmd("walk.vmd", 128, t2).expect("lookup").is_none());
+    }
+
+    #[test]
+    fn pmx_asset_cache_should_share_static_buffers_and_give_unique_manager_ids() {
+        use std::time::{Duration, UNIX_EPOCH};
+        use glam::{Vec2, Vec3};
+        use crate::model::{MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
+        use crate::morph::{Morph, MorphType, VertexMorphOffset};
+
+        let mut base = MmdModel::new();
+        base.name = "shared_test".to_string();
+        base.vertices = Arc::new(vec![
+            RuntimeVertex { position: Vec3::new(0.0, 0.0, 0.0), normal: Vec3::Y, uv: Vec2::ZERO },
+            RuntimeVertex { position: Vec3::new(1.0, 0.0, 0.0), normal: Vec3::Y, uv: Vec2::ZERO },
+            RuntimeVertex { position: Vec3::new(0.0, 1.0, 0.0), normal: Vec3::Y, uv: Vec2::ZERO },
+        ]);
+        base.indices = Arc::new(vec![0, 1, 2]);
+        base.weights = Arc::new(vec![
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+        ]);
+        base.materials = Arc::new(vec![MmdMaterial::default()]);
+        base.submeshes = Arc::new(vec![SubMesh::new(0, 3, 0)]);
+        base.update_positions = base.vertices.iter().map(|v| v.position).collect();
+        base.update_normals = base.vertices.iter().map(|v| v.normal).collect();
+        base.update_uvs = base.vertices.iter().map(|v| v.uv).collect();
+        base.bone_manager.add_bone(crate::skeleton::BoneLink::new("root".to_string()));
+        base.bone_manager.build_hierarchy();
+        let mut morph = Morph::new("blink".to_string(), MorphType::Vertex);
+        morph.vertex_offsets = Arc::new(vec![VertexMorphOffset {
+            vertex_index: 0,
+            offset: Vec3::new(0.0, 0.1, 0.0),
+        }]);
+        base.morph_manager.add_morph(morph);
+        base.morph_manager.set_material_count(1);
+        base.morph_manager.set_vertex_count(3);
+        base.init_material_visibility();
+        base.update();
+
+        let runtime = NativeRuntime::new();
+        let t1 = Some(UNIX_EPOCH + Duration::from_secs(10));
+        let t2 = Some(UNIX_EPOCH + Duration::from_secs(20));
+        let asset = base.to_pmx_asset();
+        runtime
+            .cache_pmx_asset("model.pmx".to_string(), 4096, t1, Arc::clone(&asset))
+            .expect("cache_pmx_asset ok");
+
+        let hit = runtime
+            .pmx_asset("model.pmx", 4096, t1)
+            .expect("lookup ok")
+            .expect("same metadata hits");
+        assert!(Arc::ptr_eq(&hit, &asset));
+        assert!(runtime.pmx_asset("model.pmx", 8192, t1).expect("lookup").is_none());
+        assert!(runtime.pmx_asset("model.pmx", 4096, t2).expect("lookup").is_none());
+
+        let m1 = MmdModel::from_pmx_asset(&hit);
+        let m2 = MmdModel::from_pmx_asset(&hit);
+        // 静态几何体、索引、权重、材质、子网格及 Morph 偏移表指针完全相同
+        assert!(Arc::ptr_eq(&m1.vertices, &m2.vertices));
+        assert!(Arc::ptr_eq(&m1.indices, &m2.indices));
+        assert!(Arc::ptr_eq(&m1.weights, &m2.weights));
+        assert!(Arc::ptr_eq(&m1.materials, &m2.materials));
+        assert!(Arc::ptr_eq(&m1.submeshes, &m2.submeshes));
+        assert!(Arc::ptr_eq(
+            &m1.morph_manager.get_morph(0).unwrap().vertex_offsets,
+            &m2.morph_manager.get_morph(0).unwrap().vertex_offsets,
+        ));
+        // 但管理器 ID 必须独立唯一，避免动画层绑定缓存 ABA 复用
+        assert_ne!(m1.bone_manager.id(), m2.bone_manager.id());
+        assert_ne!(m1.morph_manager.id(), m2.morph_manager.id());
     }
 }
