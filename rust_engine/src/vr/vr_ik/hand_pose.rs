@@ -64,7 +64,10 @@ pub(super) fn extract_yaw_rotation(rotation: Quat) -> Quat {
 }
 
 pub(super) fn clamp_scalar(value: f32, limit: f32) -> f32 {
-    if limit <= 1e-6 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    if !limit.is_finite() || limit <= 1e-6 {
         value
     } else {
         value.clamp(-limit, limit)
