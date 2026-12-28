@@ -5,12 +5,12 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.bridge.NativePortAdapters;
 import com.shiroha.mmdskin.bridge.runtime.NativeRagdollPort;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
-import com.shiroha.mmdskin.client.deathscreen.DeathCamFlightController;
-import com.shiroha.mmdskin.client.entity.EntityModelSelection;
-import com.shiroha.mmdskin.client.firstperson.FirstPersonCamera;
 import com.shiroha.mmdskin.client.animation.MmdAnimationIntent;
+import com.shiroha.mmdskin.client.deathscreen.DeathCamFlightController;
 import com.shiroha.mmdskin.client.draw.MmdDrawRequest;
 import com.shiroha.mmdskin.client.draw.PipelineVariant;
+import com.shiroha.mmdskin.client.entity.EntityModelSelection;
+import com.shiroha.mmdskin.client.firstperson.FirstPersonCamera;
 import com.shiroha.mmdskin.client.frame.MmdEntityPose;
 import com.shiroha.mmdskin.client.frame.MmdModelFramePreparation;
 import com.shiroha.mmdskin.client.frame.MmdModelMotion;
@@ -33,24 +33,21 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.Optional;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
@@ -116,20 +113,12 @@ public final class RagdollManager {
     public static final float DEATH_ANIM_SKIP_FRAMES = 3.0f;
     private static final float DEGREES_TO_RADIANS = (float) Math.PI / 180.0F;
 
-    /** 地面高度复检节流（毫秒）。 */
-    private static final long GROUND_CHECK_INTERVAL_MS = 1000;
-    /** 倒地启物理后允许开始检查静置休眠的最小延迟（毫秒）。 */
-    private static final long AUTO_SETTLE_DELAY_MS = 2200L;
-    /** 静置状态查询节流间隔（毫秒）。 */
-    private static final long SETTLE_CHECK_INTERVAL_MS = 400L;
     /** 模型缓存续命 / 重载检测间隔（毫秒）。 */
     private static final long CACHE_TOUCH_INTERVAL_MS = 5000;
     /** 布娃娃启动失败后的重试冷却（毫秒）。 */
     private static final long FAILED_RETRY_COOLDOWN_MS = 5000;
     /** 尸体渲染距离剔除（方块，平方）。 */
     private static final double RENDER_CULL_DISTANCE_SQ = 64.0 * 64.0;
-    /** 地面射线最大下探深度（方块）。 */
-    private static final double GROUND_RAY_MAX_DEPTH = 32.0;
     /** 模型就绪后至少渲染这么多帧才允许启物理（骨骼必须先离开绑定姿势）。 */
     private static final int MIN_RENDERED_FRAMES = 3;
     /** 模型就绪后最多等这么久就无条件启物理（防止尸体在视野外永不启物理）。 */
@@ -138,7 +127,7 @@ public final class RagdollManager {
     private static final String CORPSE_OWNER_PREFIX = "corpse:";
 
     /** 每次死亡一个独立记录；key = 自增 corpseId。 */
-    private final Map<Long, Corpse> corpses = new LinkedHashMap<>();
+    private final Map<Long, CorpseRecord> corpses = new LinkedHashMap<>();
     private long nextCorpseId = 1L;
 
     /** entity 对象身份 → corpseId 索引（渲染抑制查询 O(1)；仅客户端线程访问）。 */
@@ -163,6 +152,7 @@ public final class RagdollManager {
     private final ArrayDeque<String> pendingModelDisposals = new ArrayDeque<>();
 
     private final NativeRagdollPort ragdollPort = NativePortAdapters.ragdoll();
+    private final RagdollNativeGateway nativeGateway = new RagdollNativeGateway(ragdollPort);
 
     // ======== 死亡界面劫持与灵魂出窍相机 ========
     private final RagdollDeathCamController deathCamController = new RagdollDeathCamController();
@@ -171,103 +161,10 @@ public final class RagdollManager {
     /** 当前世界（换世界 / 断线时清空尸体）。 */
     private Level trackedLevel;
     private final RagdollSharedWorldSync sharedWorldSync = new RagdollSharedWorldSync(ragdollPort);
+    private final CorpseFreezeController freezeController =
+            new CorpseFreezeController(nativeGateway, sharedWorldSync);
     private boolean lastWorldInteractionEnabled;
     private boolean lastCloseEyesOnDeath;
-
-    private static final class Corpse {
-        final long id;
-        final UUID subjectId;
-        /** 尸体专用渲染标识（避免与实体自身的快照撞 id）。 */
-        final UUID renderId;
-        /** 精确绑定到死亡时的实体对象；复活后是新的实体对象，即使 UUID 相同也不互相抑制。 */
-        final LivingEntity sourceEntity;
-        /** 尸体专用缓存键（与活人模型分离，每次死亡独立）。 */
-        final ModelKey corpseKey;
-        final long deathTimeMs;
-        /** 布娃娃启动参数快照（[0] 随地面复检/位置跟踪动态刷新）。 */
-        final float[] pendingParams;
-        /**
-         * 一个模型单位对应多少米（含用户模型缩放）。
-         * 地面高度随位置/地面复检动态刷新时必须用同一个值换算，否则缩放不为 1 时地面高度会漂。
-         */
-        final float unitToMeter;
-        /** 尸体世界坐标（死亡动画窗口内跟踪实体，布娃娃启用后冻结为模型原点）。 */
-        double x;
-        double y;
-        double z;
-        /** 尸体身体中心世界坐标（布娃娃启用后随骨盆/躯干实时更新，代替静态死亡坐标）。 */
-        double centerX;
-        double centerY;
-        double centerZ;
-        float yawDegrees;
-        /** 当前地面世界高度（射线检测）。 */
-        double groundWorldY;
-        long lastGroundCheckMs;
-        long lastCacheTouchMs;
-        boolean renderReady;
-        boolean ragdollReady;
-        boolean hasRagdolledBefore;
-        boolean deathAnimStarted;
-        // ===== 死亡实体跟踪（登记即开始，直到启物理交接） =====
-        /** 上一 tick 的实体位置（计算交接速度用）。 */
-        double lastTickX;
-        double lastTickY;
-        double lastTickZ;
-        boolean hasLastTickPos;
-        /** 实体速度 EMA（格/tick）——位置差分比 getDeltaMovement 更能代表"玩家当前真实运动"。 */
-        double emaVelX;
-        double emaVelY;
-        double emaVelZ;
-        int velocitySamples;
-        /** 尸体模型就绪（首次渲染前）的时刻；用于等动画真正应用到骨骼。 */
-        long readyMs;
-        /** 尸体模型实际渲染过的帧数（动画真正作用到骨骼的次数）。 */
-        int renderedFrames;
-        /** 上一次推进骨骼/物理的 frameId（防止 CameraMixin 与 contribute 同帧重复计数/记预算）。 */
-        long lastAdvancedFrameId = Long.MIN_VALUE;
-        /** 启物理成功的时刻（物理保持时长计时起点）。 */
-        long ragdollReadyMs;
-        /** 物理已冻结（静置提前休眠或保持期到点）：姿势保持、跳过布娃娃步进与 MMD 物理。 */
-        boolean physicsFrozen;
-        /** 因倒地静置提前自动休眠（地面塌陷时可自动解冻续落）。 */
-        boolean autoFrozen;
-        /** 达到 ragdollPhysicsKeepSeconds 后的永久冻结。 */
-        boolean permanentFrozen;
-        long lastSettleCheckMs;
-        /** 缓存的打包光照（tick 里刷新，避免每帧重复查光照引擎）。 */
-        int packedLight = LightCoordsUtil.FULL_BRIGHT;
-        /** 共享世界模式下记录上一 tick 部位坐标，供水流推力与浮力阻尼计算。 */
-        final float[] prevWorldPartPos = new float[48];
-        boolean hasPrevWorldPartPos;
-        /** 尸体模型实例（异步加载完成后填充）。 */
-        MmdModelInstance model;
-        /** 尸体模型租约（常驻持有，防止被模型池回收）。 */
-        ModelLease lease;
-
-        Corpse(long id, UUID subjectId, LivingEntity sourceEntity, ModelKey corpseKey,
-               long deathTimeMs, float[] pendingParams, float unitToMeter,
-               double x, double y, double z, float yawDegrees, double groundWorldY) {
-            this.id = id;
-            this.subjectId = subjectId;
-            this.renderId = UUID.nameUUIDFromBytes(
-                    ("mmdskin:corpse:" + id).getBytes(StandardCharsets.UTF_8));
-            this.sourceEntity = sourceEntity;
-            this.corpseKey = corpseKey;
-            this.deathTimeMs = deathTimeMs;
-            this.pendingParams = pendingParams;
-            this.unitToMeter = unitToMeter;
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.centerX = x;
-            this.centerY = y;
-            this.centerZ = z;
-            this.yawDegrees = yawDegrees;
-            this.groundWorldY = groundWorldY;
-            this.lastGroundCheckMs = deathTimeMs;
-            this.lastCacheTouchMs = 0L;
-        }
-    }
 
     private RagdollManager() {
     }
@@ -347,7 +244,8 @@ public final class RagdollManager {
         }
 
         UUID subjectId = entity.getUUID();
-        double groundWorldY = sampleGroundY(entity.level(), entity.getX(), entity.getY(), entity.getZ(), entity.getY());
+        double groundWorldY = freezeController.sampleGroundY(
+                entity.level(), entity.getX(), entity.getY(), entity.getZ(), entity.getY());
         // 单位换算随该模型的实际渲染缩放走（渲染缩放 = 0.09 × 用户模型缩放）。
         float unitToMeter = unitToMeter(modelName);
         float[] params = buildRagdollParams(entity, groundWorldY, unitToMeter);
@@ -358,7 +256,7 @@ public final class RagdollManager {
         ModelKey corpseKey = new ModelKey(modelName,
                 CORPSE_OWNER_PREFIX + subjectId + "|" + corpseId, ModelKey.Usage.ENTITY);
 
-        Corpse corpse = new Corpse(
+        CorpseRecord corpse = new CorpseRecord(
                 corpseId, subjectId, entity, corpseKey,
                 System.currentTimeMillis(), params, unitToMeter,
                 entity.getX(), entity.getY(), entity.getZ(),
@@ -437,7 +335,7 @@ public final class RagdollManager {
         boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
         if (closeEyesOnDeath != lastCloseEyesOnDeath) {
             lastCloseEyesOnDeath = closeEyesOnDeath;
-            safeSetCloseEyesOnDeath(closeEyesOnDeath);
+            nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
         }
         if (!ConfigManager.isRagdollEnabled()) {
             // 布娃娃开关被关掉：已存在的尸体要立刻清掉，否则它们还会继续被推进、
@@ -461,9 +359,9 @@ public final class RagdollManager {
         }
         long now = System.currentTimeMillis();
 
-        Iterator<Corpse> it = corpses.values().iterator();
+        Iterator<CorpseRecord> it = corpses.values().iterator();
         while (it.hasNext()) {
-            Corpse corpse = it.next();
+            CorpseRecord corpse = it.next();
 
             // 保留策略逐出
             if (shouldEvictCorpse(minecraft, corpse, now)) {
@@ -495,107 +393,16 @@ public final class RagdollManager {
                     && corpse.sourceEntity != null && !corpse.sourceEntity.isRemoved()
                     && !(corpse.sourceEntity instanceof net.minecraft.client.player.LocalPlayer
                             && minecraft.player != corpse.sourceEntity)) {
-                LivingEntity tracked = corpse.sourceEntity;
-                corpse.x = tracked.getX();
-                corpse.y = tracked.getY();
-                corpse.z = tracked.getZ();
-                corpse.centerX = corpse.x;
-                corpse.centerY = corpse.y;
-                corpse.centerZ = corpse.z;
-                corpse.yawDegrees = tracked.yBodyRot;
-                corpse.pendingParams[0] = (float) ((corpse.groundWorldY - corpse.y) / corpse.unitToMeter);
-
-                if (corpse.hasLastTickPos) {
-                    double dvx = corpse.x - corpse.lastTickX;
-                    double dvy = corpse.y - corpse.lastTickY;
-                    double dvz = corpse.z - corpse.lastTickZ;
-                    corpse.emaVelX = corpse.emaVelX * 0.5 + dvx * 0.5;
-                    corpse.emaVelY = corpse.emaVelY * 0.5 + dvy * 0.5;
-                    corpse.emaVelZ = corpse.emaVelZ * 0.5 + dvz * 0.5;
-                    corpse.velocitySamples++;
-                }
-                corpse.lastTickX = corpse.x;
-                corpse.lastTickY = corpse.y;
-                corpse.lastTickZ = corpse.z;
-                corpse.hasLastTickPos = true;
+                corpse.trackSourceEntity(corpse.sourceEntity);
             }
 
-            // 布娃娃激活期间从引擎同步真实的骨盆/身体中心点到世界坐标
-            if (corpse.ragdollReady && !corpse.physicsFrozen) {
-                syncCorpseCenter(corpse);
-            } else if (worldInteractionEnabled
-                    && corpse.ragdollReady
-                    && corpse.physicsFrozen
-                    && !corpse.permanentFrozen) {
-                long handle = handleOf(corpse);
-                if (handle != 0L && safeIsSharedRagdollWoken(handle)) {
-                    safeUnfreezeRagdoll(handle);
-                    corpse.physicsFrozen = false;
-                    corpse.autoFrozen = false;
-                    corpse.lastSettleCheckMs = now;
-                    syncCorpseCenter(corpse);
-                }
-            }
-
-            // 地面高度复检（射线检测，节流；已永久冻结则跳过，静置自动休眠的仍检测以支持挖空地面续落）
-            if (corpse.renderReady && !corpse.permanentFrozen
-                    && now - corpse.lastGroundCheckMs > GROUND_CHECK_INTERVAL_MS) {
-                corpse.lastGroundCheckMs = now;
-                double rayBaseY = Math.max(corpse.centerY, corpse.groundWorldY);
-                double groundY = sampleGroundY(
-                        minecraft.level, corpse.centerX, rayBaseY, corpse.centerZ, corpse.groundWorldY);
-                if (Math.abs(groundY - corpse.groundWorldY) > 0.01) {
-                    boolean dropped = groundY < corpse.groundWorldY - 0.05;
-                    LOGGER.info("[Ragdoll] 地面高度变化: id={} {} -> {}", corpse.id, corpse.groundWorldY, groundY);
-                    corpse.groundWorldY = groundY;
-                    corpse.pendingParams[0] = (float) ((groundY - corpse.y) / corpse.unitToMeter);
-                    long handle = handleOf(corpse);
-                    if (corpse.ragdollReady && handle != 0L) {
-                        if (corpse.autoFrozen && dropped) {
-                            safeUnfreezeRagdoll(handle);
-                            corpse.physicsFrozen = false;
-                            corpse.autoFrozen = false;
-                            corpse.lastSettleCheckMs = now;
-                        }
-                        safeSetRagdollGround(handle, corpse.pendingParams[0]);
-                    }
-                }
-            }
+            freezeController.updateCenterAndSharedWake(corpse, worldInteractionEnabled, now);
+            freezeController.updateGroundAndAutoUnfreeze(minecraft.level, corpse, now);
 
             // 刷新尸体所在位置的原版打包光照（tick 频率即可；26.3 没有 LevelRenderer.getLightColor）
             refreshPackedLight(minecraft.level, corpse);
 
-            // 物理冻结与静置自动休眠：
-            // 1. 保持期到点 → 永久冻结；
-            // 2. 开启「布娃娃静止冻结与动画 LOD」时，倒地 2.2 秒后全部刚体已静置 → 提前自动休眠，地面塌陷可恢复；
-            //    若玩家在设置里关闭了该开关，则已自动休眠但未到保持期上限的尸体恢复激活。
-            if (corpse.ragdollReady && !corpse.permanentFrozen) {
-                int keepSeconds = ConfigManager.getRagdollPhysicsKeepSeconds();
-                long handle = handleOf(corpse);
-                boolean autoFreezeEnabled = ConfigManager.isRagdollAutoFreezeAndLodEnabled();
-                if (keepSeconds > 0 && now - corpse.ragdollReadyMs > keepSeconds * 1000L && handle != 0L) {
-                    if (!corpse.physicsFrozen) {
-                        safeFreezeRagdoll(handle);
-                    }
-                    corpse.physicsFrozen = true;
-                    corpse.autoFrozen = false;
-                    corpse.permanentFrozen = true;
-                    LOGGER.info("[Ragdoll] 物理保持期到点，尸体冻结: id={} ({} s)", corpse.id, keepSeconds);
-                } else if (!autoFreezeEnabled && corpse.autoFrozen && handle != 0L) {
-                    safeUnfreezeRagdoll(handle);
-                    corpse.physicsFrozen = false;
-                    corpse.autoFrozen = false;
-                } else if (autoFreezeEnabled && !corpse.physicsFrozen && handle != 0L
-                        && now - corpse.ragdollReadyMs >= AUTO_SETTLE_DELAY_MS
-                        && now - corpse.lastSettleCheckMs >= SETTLE_CHECK_INTERVAL_MS) {
-                    corpse.lastSettleCheckMs = now;
-                    if (safeIsRagdollSettled(handle)) {
-                        safeFreezeRagdoll(handle);
-                        corpse.physicsFrozen = true;
-                        corpse.autoFrozen = true;
-                    }
-                }
-            }
+            freezeController.updateFreezeState(corpse, now);
 
             // 死亡动画窗口结束 → 从当前姿势启物理。
             // 前置：模型至少实际渲染过 3 帧（动画已应用到骨骼，离开 T-pose）；
@@ -619,7 +426,7 @@ public final class RagdollManager {
         tickCameraHijack(minecraft);
     }
 
-    private boolean shouldEvictCorpse(Minecraft minecraft, Corpse corpse, long now) {
+    private boolean shouldEvictCorpse(Minecraft minecraft, CorpseRecord corpse, long now) {
         boolean hasPlayer = minecraft.player != null;
         double px = hasPlayer ? minecraft.player.getX() : 0.0;
         double py = hasPlayer ? minecraft.player.getY() : 0.0;
@@ -652,7 +459,7 @@ public final class RagdollManager {
      * <p>{@code modelLoadMaxDistance} &lt;= 0 表示不限制（闸门关闭，等价于旧行为）。
      * 距离按玩家位置算（相机就在玩家眼睛上，与实体路径的口径一致）。
      */
-    private static boolean exceedsModelLoadDistance(Corpse corpse) {
+    private static boolean exceedsModelLoadDistance(CorpseRecord corpse) {
         Minecraft minecraft = Minecraft.getInstance();
         boolean hasPlayer = minecraft != null && minecraft.player != null;
         return RagdollEvictionPolicy.exceedsDistance(
@@ -664,27 +471,8 @@ public final class RagdollManager {
                 hasPlayer ? minecraft.player.getZ() : 0.0);
     }
 
-    /**
-     * 尸体是否还需要每帧推进模型。
-     *
-     * <p>冻结（{@code physicsFrozen}）后姿势已经定型，引擎侧也不再步进布娃娃，
-     * 继续推进动画只是白烧 CPU（动画求值 + 骨骼矩阵 + 蒙皮）。
-     *
-     * <p>停止的前提是"布娃娃已就绪 || 已冻结"：布娃娃还没就绪时绝不能停推，
-     * 否则远离视线的尸体骨骼永远停在 T-pose，2 秒兜底启物理就会按 T-pose 摊开
-     *（26.3 移植期踩过的坑）。
-     */
-    private static boolean shouldAdvanceCorpse(Corpse corpse) {
-        if (!corpse.ragdollReady && !corpse.physicsFrozen) {
-            // 布娃娃还没就绪：必须继续推进，骨骼要从绑定姿势（T-pose）走出来。
-            return true;
-        }
-        // 已就绪：只有冻结之后才停（冻结 = 姿势定型）。
-        return !corpse.physicsFrozen;
-    }
-
     /** 获取尸体模型；实例被外部销毁时干净复位，等新实例加载后完整重来。 */
-    private void touchCache(Corpse corpse) {
+    private void touchCache(CorpseRecord corpse) {
         try {
             MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
             if (runtime == null) {
@@ -698,39 +486,7 @@ public final class RagdollManager {
                     LOGGER.info("[Ragdoll] 尸体模型实例被外部销毁，等待重载: id={}", corpse.id);
                     boolean wasRagdollReady = corpse.ragdollReady;
                     closeLease(corpse);
-                    corpse.model = null;
-                    corpse.renderReady = false;
-                    corpse.ragdollReady = false;
-                    corpse.deathAnimStarted = false;
-                    corpse.renderedFrames = 0;
-                    corpse.readyMs = 0L;
-                    corpse.ragdollReadyMs = 0L;
-                    corpse.lastSettleCheckMs = 0L;
-                    corpse.lastAdvancedFrameId = Long.MIN_VALUE;
-                    corpse.physicsFrozen = false;
-                    corpse.autoFrozen = false;
-                    corpse.permanentFrozen = false;
-                    corpse.hasPrevWorldPartPos = false;
-                    if (wasRagdollReady) {
-                        double driftX = corpse.centerX - corpse.x;
-                        double driftZ = corpse.centerZ - corpse.z;
-                        if (Double.isFinite(driftX) && Double.isFinite(driftZ)
-                                && (driftX * driftX + driftZ * driftZ) > 1.25D * 1.25D) {
-                            corpse.x = corpse.centerX;
-                            corpse.z = corpse.centerZ;
-                        }
-                        if (Double.isFinite(corpse.groundWorldY)) {
-                            corpse.y = corpse.groundWorldY;
-                        }
-                        corpse.centerX = corpse.x;
-                        corpse.centerY = corpse.y;
-                        corpse.centerZ = corpse.z;
-                        corpse.pendingParams[0] = 0.0F;
-                        corpse.pendingParams[1] = 0.0F;
-                        corpse.pendingParams[2] = 0.0F;
-                        corpse.pendingParams[3] = 0.0F;
-                        corpse.velocitySamples = 0;
-                    }
+                    corpse.resetAfterExternalModelDisposal(wasRagdollReady);
                 }
                 return;
             }
@@ -765,7 +521,7 @@ public final class RagdollManager {
     }
 
     /** 播放死亡前置动画并按已流逝时间对齐进度（30fps）；播放期间不关闭 MMD 衣服/头发物理。 */
-    private void startCorpseDeathAnim(Corpse corpse) {
+    private void startCorpseDeathAnim(CorpseRecord corpse) {
         if (corpse.deathAnimStarted || corpse.model == null) {
             return;
         }
@@ -803,8 +559,8 @@ public final class RagdollManager {
     }
 
     /** 启物理；false = 启动失败（记冷却并逐出该尸体）。 */
-    private boolean enableRagdollOn(Corpse corpse) {
-        long handle = handleOf(corpse);
+    private boolean enableRagdollOn(CorpseRecord corpse) {
+        long handle = corpse.handle();
         if (handle == 0L) {
             return false;
         }
@@ -828,7 +584,7 @@ public final class RagdollManager {
         // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/关节强度/死亡闭眼/世界交互开关
         boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
         lastCloseEyesOnDeath = closeEyesOnDeath;
-        safeSetCloseEyesOnDeath(closeEyesOnDeath);
+        nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
         // 重置基准重力与关节强度，保证同一具 Corpse 二次启物理或重算时完全幂等（避免 params[10] 累乘或被 0 锁死）
         RagdollPhysicsParamsHelper.resetBaseGravity(params, GRAVITY_METERS_PER_SEC2, MODEL_SCALE);
         params[11] = ConfigManager.getRagdollJointStrength();
@@ -870,7 +626,7 @@ public final class RagdollManager {
             if (level != null) {
                 RagdollWorldInteraction.TierSpec spec = RagdollWorldInteraction.specForTier(tierIndex);
                 sharedWorldSync.beginCenterCollection();
-                for (Corpse existing : corpses.values()) {
+                for (CorpseRecord existing : corpses.values()) {
                     if (existing.ragdollReady && !existing.permanentFrozen) {
                         sharedWorldSync.appendCenter(existing.centerX, existing.centerY, existing.centerZ);
                     }
@@ -889,13 +645,7 @@ public final class RagdollManager {
             params[19] = 0.0f;
         }
         corpse.hasPrevWorldPartPos = false;
-        boolean ok;
-        try {
-            ok = ragdollPort.enterRagdoll(handle, params);
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 布娃娃启动异常: id={}", corpse.id, error);
-            ok = false;
-        }
+        boolean ok = nativeGateway.enterRagdoll(handle, params, corpse.id);
         if (!ok) {
             LOGGER.info("[Ragdoll] 布娃娃启动失败（冷却 {} ms）: id={}", FAILED_RETRY_COOLDOWN_MS, corpse.id);
             failedAttempts.put(corpse.sourceEntity, System.currentTimeMillis());
@@ -914,14 +664,6 @@ public final class RagdollManager {
         return RagdollPhysicsParamsHelper.nextRandomSeed(
                 ConfigManager.isRagdollRandomPoseEnabled(),
                 java.util.concurrent.ThreadLocalRandom.current());
-    }
-
-    private void safeSetCloseEyesOnDeath(boolean enabled) {
-        try {
-            ragdollPort.setCloseEyesOnDeath(enabled);
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 设置死亡闭眼开关失败: enabled={}", enabled, error);
-        }
     }
 
     static void applyRandomPhysicsParams(float[] params, java.util.Random rng) {
@@ -969,7 +711,7 @@ public final class RagdollManager {
         Vec3 lookVector = camera != null && camera.isInitialized()
                 ? Vec3.directionFromRotation(camera.xRot(), camera.yRot())
                 : null;
-        for (Corpse corpse : corpses.values()) {
+        for (CorpseRecord corpse : corpses.values()) {
             if (!corpse.renderReady || corpse.model == null) {
                 continue;
             }
@@ -1018,7 +760,7 @@ public final class RagdollManager {
         }
     }
 
-    private static MmdRenderSnapshot buildCorpseSnapshot(Corpse corpse, Matrix4f transform, double distanceSquared) {
+    private static MmdRenderSnapshot buildCorpseSnapshot(CorpseRecord corpse, Matrix4f transform, double distanceSquared) {
         return new MmdRenderSnapshot(
                 corpse.renderId,
                 corpse.corpseKey,
@@ -1042,10 +784,10 @@ public final class RagdollManager {
         return !frozen && withinRange && budgetAllowed;
     }
 
-    private void advanceCorpseSimulation(Corpse corpse, MmdClientRenderRuntime runtime,
+    private void advanceCorpseSimulation(CorpseRecord corpse, MmdClientRenderRuntime runtime,
                                          long frameId, float deltaSeconds,
                                          MmdRenderSnapshot snapshot, double distanceSquared) {
-        if (!shouldAdvanceCorpse(corpse) || corpse.lastAdvancedFrameId == frameId) {
+        if (!corpse.shouldAdvance() || corpse.lastAdvancedFrameId == frameId) {
             return;
         }
         corpse.lastAdvancedFrameId = frameId;
@@ -1067,7 +809,7 @@ public final class RagdollManager {
         corpse.renderedFrames++;
     }
 
-    private boolean isLocalCorpseFirstPersonHeadFollowActive(Corpse corpse, Minecraft minecraft) {
+    private boolean isLocalCorpseFirstPersonHeadFollowActive(CorpseRecord corpse, Minecraft minecraft) {
         return minecraft != null
                 && minecraft.player != null
                 && corpse.sourceEntity == minecraft.player
@@ -1096,7 +838,7 @@ public final class RagdollManager {
                 || !ConfigManager.isFirstPersonHeadFollowEnabled()) {
             return Optional.empty();
         }
-        Corpse corpse = findCorpseForEntity(living);
+        CorpseRecord corpse = findCorpseForEntity(living);
         if (corpse == null || !corpse.renderReady || corpse.model == null || corpse.model.handle() == 0L) {
             return Optional.empty();
         }
@@ -1147,7 +889,7 @@ public final class RagdollManager {
      *
      * <p>26.3 已经没有 {@code LevelRenderer.getLightColor}，改用 {@link LightCoordsUtil}。
      */
-    private static void refreshPackedLight(Level level, Corpse corpse) {
+    private static void refreshPackedLight(Level level, CorpseRecord corpse) {
         if (level == null) {
             corpse.packedLight = LightCoordsUtil.FULL_BRIGHT;
             return;
@@ -1166,41 +908,6 @@ public final class RagdollManager {
             return PipelineVariant.TOON;
         }
         return PipelineVariant.OPAQUE;
-    }
-
-    // ========================================================================
-    // 地面采样（射线检测）
-    // ========================================================================
-
-    /**
-     * 从 (x, y+0.5, z) 垂直向下射线取最高实体方块表面（跳过水/岩浆等流体）。
-     *
-     * <p>历史水下裁剪问题已通过调整 MMD 渲染通道至半透明水之前解决，因此这里必须只检测实体方块，
-     * 避免尸体被水表面当成“实体地板”平躺在半空水面之上。
-     *
-     * @param fallback 射线未命中实体方块时的返回值（保持当前地面，不突变）
-     */
-    private double sampleGroundY(Level level, double x, double y, double z, double fallback) {
-        if (level == null) {
-            return fallback;
-        }
-        try {
-            Vec3 from = new Vec3(x, y + 0.5, z);
-            Vec3 to = new Vec3(x, y - GROUND_RAY_MAX_DEPTH, z);
-
-            ClipContext solidClip = new ClipContext(
-                    from, to,
-                    ClipContext.Block.COLLIDER,
-                    ClipContext.Fluid.NONE,
-                    Minecraft.getInstance().player);
-            BlockHitResult solidHit = level.clip(solidClip);
-            if (solidHit.getType() == HitResult.Type.BLOCK) {
-                return solidHit.getLocation().y;
-            }
-        } catch (Exception e) {
-            LOGGER.debug("[Ragdoll] 地面射线检测失败，保持当前地面", e);
-        }
-        return fallback;
     }
 
     // ========================================================================
@@ -1224,7 +931,7 @@ public final class RagdollManager {
         if (entity == null || !entity.isDeadOrDying()) {
             return false;
         }
-        Corpse corpse = findCorpseForEntity(entity);
+        CorpseRecord corpse = findCorpseForEntity(entity);
         if (corpse == null) {
             return false;
         }
@@ -1274,7 +981,7 @@ public final class RagdollManager {
         if (id == null) {
             return false;
         }
-        Corpse corpse = corpses.get(id);
+        CorpseRecord corpse = corpses.get(id);
         if (corpse == null) {
             return false;
         }
@@ -1283,7 +990,7 @@ public final class RagdollManager {
     }
 
     /** O(1) 身份查找：entity 对象 → corpse。 */
-    private Corpse findCorpseForEntity(LivingEntity entity) {
+    private CorpseRecord findCorpseForEntity(LivingEntity entity) {
         Long id = corpseIdByEntity.get(entity);
         return id != null ? corpses.get(id) : null;
     }
@@ -1316,7 +1023,7 @@ public final class RagdollManager {
         double pz = 0.0;
         float startYaw = 0.0f;
         if (minecraft.player != null) {
-            Corpse corpse = findCorpseForEntity(minecraft.player);
+            CorpseRecord corpse = findCorpseForEntity(minecraft.player);
             if (corpse != null) {
                 px = corpse.centerX;
                 py = corpse.centerY + (corpse.ragdollReady ? 1.1 : 1.5);
@@ -1403,7 +1110,7 @@ public final class RagdollManager {
             minecraft.execute(this::clearAll);
             return;
         }
-        for (Corpse corpse : corpses.values()) {
+        for (CorpseRecord corpse : corpses.values()) {
             releaseCorpse(corpse);
         }
         corpses.clear();
@@ -1420,11 +1127,11 @@ public final class RagdollManager {
         if (max <= 0 || corpses.size() <= max) {
             return;
         }
-        ArrayList<Corpse> sorted = new ArrayList<>(corpses.values());
+        ArrayList<CorpseRecord> sorted = new ArrayList<>(corpses.values());
         sorted.sort(Comparator.comparingLong(c -> c.deathTimeMs));
         int toEvict = corpses.size() - max;
         for (int i = 0; i < toEvict && i < sorted.size(); i++) {
-            Corpse corpse = sorted.get(i);
+            CorpseRecord corpse = sorted.get(i);
             corpses.remove(corpse.id);
             releaseCorpse(corpse);
             sharedWorldSync.markTerrainDirty();
@@ -1432,15 +1139,8 @@ public final class RagdollManager {
         }
     }
 
-    private void releaseCorpse(Corpse corpse) {
-        try {
-            long handle = handleOf(corpse);
-            if (handle != 0L) {
-                ragdollPort.disableRagdoll(handle);
-            }
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 尸体释放异常: id={}", corpse.id, error);
-        }
+    private void releaseCorpse(CorpseRecord corpse) {
+        nativeGateway.disableRagdoll(corpse.handle(), corpse.id);
         Long indexedId = corpseIdByEntity.get(corpse.sourceEntity);
         if (indexedId != null && indexedId == corpse.id) {
             corpseIdByEntity.remove(corpse.sourceEntity);
@@ -1475,7 +1175,7 @@ public final class RagdollManager {
         }
     }
 
-    private void closeLease(Corpse corpse) {
+    private void closeLease(CorpseRecord corpse) {
         ModelLease lease = corpse.lease;
         corpse.lease = null;
         if (lease == null) {
@@ -1488,124 +1188,9 @@ public final class RagdollManager {
         }
     }
 
-    private static long handleOf(Corpse corpse) {
-        MmdModelInstance instance = corpse.model;
-        return instance == null ? 0L : instance.handle();
-    }
-
-    // ========================================================================
-    // native 兜底
-    //
-    // Rust 原生库没重编（缺少布娃娃导出）时，调用会抛 UnsatisfiedLinkError——
-    // 那是 Error 不是 Exception，必须单独兜住，否则整个客户端会被带崩。
-    // 兜住之后的表现是：尸体照常渲染与播死亡动画，只是没有布娃娃物理。
-    // ========================================================================
-
-    private void syncCorpseCenter(Corpse corpse) {
-        long handle = handleOf(corpse);
-        if (handle == 0L) {
-            return;
-        }
-        float[] offset = new float[3];
-        try {
-            if (!ragdollPort.getRagdollCenterOffset(handle, offset)) {
-                return;
-            }
-        } catch (Throwable ignored) {
-            return;
-        }
-        if (!Float.isFinite(offset[0]) || !Float.isFinite(offset[1]) || !Float.isFinite(offset[2])) {
-            return;
-        }
-        double rad = -Math.toRadians(corpse.yawDegrees);
-        double cos = Math.cos(rad);
-        double sin = Math.sin(rad);
-        double sx = offset[0] * corpse.unitToMeter;
-        double sy = offset[1] * corpse.unitToMeter;
-        double sz = offset[2] * corpse.unitToMeter;
-        corpse.centerX = corpse.x + sx * cos + sz * sin;
-        corpse.centerY = corpse.y + sy;
-        corpse.centerZ = corpse.z - sx * sin + sz * cos;
-    }
-
-    private void safeSetRagdollGround(long handle, float groundLocalY) {
-        try {
-            ragdollPort.setRagdollGround(handle, groundLocalY);
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 更新地面高度失败（原生库可能未重编）: handle={}", handle, error);
-        }
-    }
-
-    private void safeFreezeRagdoll(long handle) {
-        try {
-            ragdollPort.setModelPhysicsEnabled(handle, false);
-            ragdollPort.setRagdollFrozen(handle, true);
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 冻结失败（原生库可能未重编）: handle={}", handle, error);
-        }
-    }
-
-    private void safeUnfreezeRagdoll(long handle) {
-        try {
-            ragdollPort.setRagdollFrozen(handle, false);
-            ragdollPort.setModelPhysicsEnabled(handle, true);
-        } catch (Throwable error) {
-            LOGGER.warn("[Ragdoll] 解冻失败（原生库可能未重编）: handle={}", handle, error);
-        }
-    }
-
-    private boolean safeIsRagdollSettled(long handle) {
-        try {
-            return ragdollPort.isRagdollSettled(handle);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
     /** 收到客户端爆炸包时唤醒附近尸体并施加 TNT 物理冲击波。 */
     public void onWorldExplosion(double cx, double cy, double cz, float radius) {
-        if (!ConfigManager.isRagdollEnabled()
-                || !ConfigManager.isRagdollWorldInteractionEnabled()
-                || corpses.isEmpty()
-                || !sharedWorldSync.hasAnchor()) {
-            return;
-        }
-        int tierIndex = ConfigManager.getRagdollWorldInteractionTierIndex();
-        RagdollWorldInteraction.TierSpec spec = RagdollWorldInteraction.specForTier(tierIndex);
-        double clampedRadius = Math.max(0.5, Math.min(24.0, radius));
-        double wakeRange = clampedRadius * spec.explosionRadiusMultiplier() + 2.5;
-        double wakeRangeSq = wakeRange * wakeRange;
-        float relX = (float) (cx - sharedWorldSync.anchorX());
-        float relY = (float) (cy - sharedWorldSync.anchorY());
-        float relZ = (float) (cz - sharedWorldSync.anchorZ());
-        long now = System.currentTimeMillis();
-
-        for (Corpse corpse : corpses.values()) {
-            if (!corpse.ragdollReady) {
-                continue;
-            }
-            long handle = handleOf(corpse);
-            if (handle == 0L) {
-                continue;
-            }
-            double dx = corpse.centerX - cx;
-            double dy = corpse.centerY - cy;
-            double dz = corpse.centerZ - cz;
-            if (dx * dx + dy * dy + dz * dz > wakeRangeSq) {
-                continue;
-            }
-            if (corpse.physicsFrozen || corpse.permanentFrozen) {
-                safeUnfreezeRagdoll(handle);
-                corpse.physicsFrozen = false;
-                corpse.autoFrozen = false;
-                corpse.permanentFrozen = false;
-            }
-            corpse.ragdollReadyMs = now;
-            corpse.lastSettleCheckMs = now;
-            corpse.hasPrevWorldPartPos = false;
-            sharedWorldSync.markTerrainDirty();
-            sharedWorldSync.safeApplyExplosion(handle, relX, relY, relZ, radius, tierIndex);
-        }
+        freezeController.onWorldExplosion(corpses.values(), cx, cy, cz, radius);
     }
 
     private void syncWorldInteractionTick(Minecraft minecraft, long now, boolean worldInteractionEnabled) {
@@ -1618,7 +1203,7 @@ public final class RagdollManager {
         sharedWorldSync.safeConfigure(true, tierIndex, minRelY);
 
         sharedWorldSync.beginCenterCollection();
-        for (Corpse corpse : corpses.values()) {
+        for (CorpseRecord corpse : corpses.values()) {
             if (corpse.ragdollReady && !corpse.permanentFrozen) {
                 sharedWorldSync.appendCenter(corpse.centerX, corpse.centerY, corpse.centerZ);
             }
@@ -1632,18 +1217,18 @@ public final class RagdollManager {
         sharedWorldSync.syncEntities(minecraft.level, corpseIdByEntity.keySet(), spec);
 
         if (!sharedWorldSync.hasAnyLiquidNearActiveCorpses(minecraft.level)) {
-            for (Corpse corpse : corpses.values()) {
+            for (CorpseRecord corpse : corpses.values()) {
                 corpse.hasPrevWorldPartPos = false;
             }
             return;
         }
 
         RagdollWorldInteraction.FluidSampler sampler = RagdollWorldInteraction.levelFluidSampler(minecraft.level);
-        for (Corpse corpse : corpses.values()) {
+        for (CorpseRecord corpse : corpses.values()) {
             if (!corpse.ragdollReady || corpse.permanentFrozen) {
                 continue;
             }
-            long handle = handleOf(corpse);
+            long handle = corpse.handle();
             if (handle == 0L) {
                 continue;
             }
@@ -1654,12 +1239,7 @@ public final class RagdollManager {
             }
             corpse.hasPrevWorldPartPos = true;
             if (impulses.length >= 4) {
-                if (corpse.physicsFrozen && corpse.autoFrozen) {
-                    safeUnfreezeRagdoll(handle);
-                    corpse.physicsFrozen = false;
-                    corpse.autoFrozen = false;
-                    corpse.lastSettleCheckMs = now;
-                }
+                freezeController.wakeForFluidImpulse(corpse, handle, now);
                 sharedWorldSync.safeApplyImpulses(handle, impulses);
             }
         }
@@ -1670,7 +1250,7 @@ public final class RagdollManager {
             return;
         }
         boolean anyActive = false;
-        for (Corpse corpse : corpses.values()) {
+        for (CorpseRecord corpse : corpses.values()) {
             if (corpse.ragdollReady && !corpse.physicsFrozen) {
                 anyActive = true;
                 break;
@@ -1680,13 +1260,5 @@ public final class RagdollManager {
             return;
         }
         sharedWorldSync.stepOnce(frameId, deltaSeconds);
-    }
-
-    private boolean safeIsSharedRagdollWoken(long handle) {
-        try {
-            return ragdollPort.isSharedRagdollWoken(handle);
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 }
