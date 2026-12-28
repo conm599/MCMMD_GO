@@ -400,7 +400,9 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
             }
         } else {
-            irisCoordinator.clearStaticIrisCorpses();
+            if (!isTargetOverride) {
+                irisCoordinator.clearStaticIrisCorpses();
+            }
             uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
             irisCoordinator.resetActiveCounters();
             lastFrameIrisRustDraws = 0;
