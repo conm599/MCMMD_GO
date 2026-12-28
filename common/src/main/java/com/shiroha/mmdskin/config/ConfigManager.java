@@ -340,15 +340,15 @@ public final class ConfigManager {
     }
 
     public static boolean isRagdollRandomPhysicsEnabled() {
-        return provider != null && provider.isRagdollRandomPhysicsEnabled();
+        return provider != null ? provider.isRagdollRandomPhysicsEnabled() : true;
     }
 
     public static float getRagdollRandomPhysicsMin() {
-        return provider != null ? provider.getRagdollRandomPhysicsMin() : 1.30f;
+        return provider != null ? provider.getRagdollRandomPhysicsMin() : 0.20f;
     }
 
     public static float getRagdollRandomPhysicsMax() {
-        return provider != null ? provider.getRagdollRandomPhysicsMax() : 2.20f;
+        return provider != null ? provider.getRagdollRandomPhysicsMax() : 1.70f;
     }
 
     public static boolean isRagdollCloseEyesOnDeath() {

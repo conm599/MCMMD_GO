@@ -1,17 +1,11 @@
-# MMD GO 1.2.51-01（Minecraft 26.4）
+# MMD GO 1.2.51-02（Minecraft 26.4）
 
-> 维护更新版本：补齐多人联机通道探测守卫与多场景单元测试，修复 `vr_ik` 数值边界 panic，并将 VR / Vivecraft 集成标注为当前暂不支持/暂停优化（内部 Mod ID 仍保持 `mmdskin`，完全兼容既有配置与存档）。
+> 文档与默认值对齐版本：统一布娃娃死亡物理随机的兜底默认值与注释，并在 `README.md` 补充双关随机开关下的已知行为说明（内部 Mod ID 仍保持 `mmdskin`，完全兼容既有配置与存档）。
 
 ## 本次更新内容
-
-### 1. 多人联机同步防护与场景测试
-- 在 `MmdSkinNetworkPack` 新增 `canSend()`（Fabric `ClientPlayNetworking.canSend` / NeoForge `hasChannel`），对客户端全部发包入口与进服钩子（`FabricClientRuntimeHooks.onJoin` / `NeoForgeClientRuntimeHooks.onPlayerLoggedIn`）增加通道探测守卫，避免在未安装本模组的原版服务器或局域网环境下发送无效同步包。
-- 新增 `MultiplayerSyncScenariosTest`（4 项场景单测），覆盖双端装模组、局域网联机、单端装模组连原版服务器等场景。
-
-### 2. VR / Vivecraft 状态标注与安全防护
-- 在 `README.md` 与设置界面 `SettingsSchema.java`（`vrEnabled` 选项说明与警告）中明确标注：VR / Vivecraft 集成目前无法继续优化适配、暂不支持。
-- 在 Rust 引擎 `rust_engine/src/vr/vr_ik/hand_pose.rs` 的 `clamp_scalar` 中增加 `!value.is_finite()` / `!limit.is_finite()` 防护，避免异常浮点输入导致原生锁中毒崩溃。
+- 对齐 `ConfigManager.java` 与 `IRagdollConfig.java` 中死亡物理随机的兜底默认值与注释至 `默认开启 / 0.20 ~ 1.70`，与 `ConfigData`、`SettingsSchema`、`RagdollPhysicsParamsHelper` 保持一致。
+- 在 `README.md`「死亡布娃娃与灵魂出窍」章节补充已知现象说明：同时关闭「倒地随机姿势」与「死亡物理随机」后，受实时帧率步长（`dt`）、限位 `STOP_ERP` 回弹与按帧防微抖阻尼/清零影响，少数死亡仍可能略显发硬，并标注引擎侧 `erp` 有效变化区间（约 `0.40 ~ 2.40`）。
 
 ## 构建产物
-- `MMD-GO-fabric-1.2.51-01-26.4.jar` / `MMD-GO-fabric-1.2.51-01-26.4-universal.jar`
-- `MMD-GO-neoforge-1.2.51-01-26.4.jar` / `MMD-GO-neoforge-1.2.51-01-26.4-universal.jar`
+- `MMD-GO-fabric-1.2.51-02-26.4.jar` / `MMD-GO-fabric-1.2.51-02-26.4-universal.jar`
+- `MMD-GO-neoforge-1.2.51-02-26.4.jar` / `MMD-GO-neoforge-1.2.51-02-26.4-universal.jar`
