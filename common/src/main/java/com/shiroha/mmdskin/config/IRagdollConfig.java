@@ -67,19 +67,19 @@ public interface IRagdollConfig {
         return false;
     }
 
-    /** 死亡物理随机模式：每次死亡启物理时在区间内随机抽取关节强度并微调物理参数（默认关闭）。 */
+    /** 死亡物理随机模式：每次死亡启物理时在区间内随机抽取关节强度并微调物理参数（默认开启）。 */
     default boolean isRagdollRandomPhysicsEnabled() {
-        return false;
+        return true;
     }
 
-    /** 死亡物理随机最小值（0.00 ~ 5.00，默认 1.30）。 */
+    /** 死亡物理随机最小值（0.00 ~ 5.00，默认 0.20）。 */
     default float getRagdollRandomPhysicsMin() {
-        return 1.30f;
+        return 0.20f;
     }
 
-    /** 死亡物理随机最大值（0.00 ~ 5.00，默认 2.20）。 */
+    /** 死亡物理随机最大值（0.00 ~ 5.00，默认 1.70）。 */
     default float getRagdollRandomPhysicsMax() {
-        return 2.20f;
+        return 1.70f;
     }
 
     /** 布娃娃死亡闭眼开关（默认关闭 = 睁眼；开启 = 强制闭眼）。 */
