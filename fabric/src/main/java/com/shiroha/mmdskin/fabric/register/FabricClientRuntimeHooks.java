@@ -199,6 +199,9 @@ final class FabricClientRuntimeHooks {
             return;
         }
         PlayerViewpointSyncService.onJoin();
+        if (!MmdSkinNetworkPack.canSend()) {
+            return;
+        }
 
         String selectedModel = ModelSelectorConfig.getInstance().getPlayerModel(player.getName().getString());
         if (selectedModel != null

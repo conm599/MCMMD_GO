@@ -13,15 +13,29 @@ import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 public class MmdSkinNetworkPack {
+    public static boolean canSend() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.getConnection() != null && mc.getConnection().hasChannel(MmdSkinPayload.TYPE);
+    }
+
     public static void sendToServer(int opCode, UUID playerUUID, int arg0) {
+        if (!canSend()) {
+            return;
+        }
         ClientPacketDistributor.sendToServer(MmdSkinPayload.createInt(opCode, playerUUID, arg0));
     }
 
     public static void sendBinaryToServer(int opCode, UUID playerUUID, byte[] data) {
+        if (!canSend()) {
+            return;
+        }
         ClientPacketDistributor.sendToServer(MmdSkinPayload.createBinary(opCode, playerUUID, data));
     }
 
     public static void sendToServer(int opCode, UUID playerUUID, String animId) {
+        if (!canSend()) {
+            return;
+        }
         ClientPacketDistributor.sendToServer(MmdSkinPayload.createString(opCode, playerUUID, animId));
     }
 

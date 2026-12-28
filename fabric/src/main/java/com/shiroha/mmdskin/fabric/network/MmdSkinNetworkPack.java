@@ -13,15 +13,28 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 
 public class MmdSkinNetworkPack {
+    public static boolean canSend() {
+        return ClientPlayNetworking.canSend(MmdSkinPayload.TYPE);
+    }
+
     public static void sendToServer(int opCode, UUID playerUUID, int arg0) {
+        if (!canSend()) {
+            return;
+        }
         ClientPlayNetworking.send(MmdSkinPayload.createInt(opCode, playerUUID, arg0));
     }
 
     public static void sendBinaryToServer(int opCode, UUID playerUUID, byte[] data) {
+        if (!canSend()) {
+            return;
+        }
         ClientPlayNetworking.send(MmdSkinPayload.createBinary(opCode, playerUUID, data));
     }
 
     public static void sendToServer(int opCode, UUID playerUUID, String animId) {
+        if (!canSend()) {
+            return;
+        }
         ClientPlayNetworking.send(MmdSkinPayload.createString(opCode, playerUUID, animId));
     }
 
