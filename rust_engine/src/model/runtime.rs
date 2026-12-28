@@ -81,7 +81,7 @@ pub struct PmxAsset {
     initial_normals: Arc<Vec<Vec3>>,
     initial_uvs: Arc<Vec<Vec2>>,
     render_data_cache: Option<Arc<crate::jni_bridge::render_data::StaticRenderCache>>,
-    default_gpu_topology: Option<Result<Arc<GpuSkinningTopology>, GpuSkinningError>>,
+    default_gpu_topology: Mutex<Option<Result<Arc<GpuSkinningTopology>, GpuSkinningError>>>,
 }
 
 /// CPU 蒙皮路径的头部掩码过滤结果。
@@ -166,6 +166,8 @@ pub struct MmdModel {
     pub(crate) temp_texture_files: Vec<std::path::PathBuf>,
     pub rigid_bodies: Arc<Vec<mmd::pmx::rigid_body::RigidBody>>,
     pub joints: Arc<Vec<mmd::pmx::joint::Joint>>,
+    /// 持有所属共享 PMX 资产强引用（维持 Weak 缓存存活并实现默认 GPU 拓扑懒共享）。
+    pmx_asset: Option<Arc<PmxAsset>>,
 
     // 运行时数据
     pub update_positions: Vec<Vec3>,
@@ -357,6 +359,7 @@ impl MmdModel {
             temp_texture_files: Vec::new(),
             rigid_bodies: Arc::new(Vec::new()),
             joints: Arc::new(Vec::new()),
+            pmx_asset: None,
             update_positions: Vec::new(),
             update_normals: Vec::new(),
             update_uvs: Vec::new(),
@@ -2259,7 +2262,7 @@ impl MmdModel {
     pub(crate) fn gpu_skinning_topology(
         &self,
     ) -> Result<Arc<GpuSkinningTopology>, GpuSkinningError> {
-        // 快路径：缓存命中直接复用
+        // 快路径：实例缓存命中直接复用
         {
             let cache = self.gpu_skinning_topology_cache();
             if let Some(cached) = cache.as_ref() {
@@ -2267,57 +2270,84 @@ impl MmdModel {
             }
         }
 
-        // 慢路径：缓存为空 → 按当前掩码状态与严格材质合批键重建
+        // 若处于默认态（无头掩码且全材质可见），优先跨同款实例懒共享 PmxAsset 上的默认拓扑
+        let use_shared_default = !self.head_mask_active()
+            && self.material_visible.iter().all(|&v| v);
+        if use_shared_default {
+            if let Some(ref asset) = self.pmx_asset {
+                let mut shared_guard = asset
+                    .default_gpu_topology
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                let built = match shared_guard.as_ref() {
+                    Some(existing) => clone_topology_result(existing),
+                    None => {
+                        let newly_built = self.build_gpu_skinning_topology_uncached();
+                        *shared_guard = Some(newly_built.clone());
+                        newly_built
+                    }
+                };
+                *self.gpu_skinning_topology_cache() = Some(built.clone());
+                return built;
+            }
+        }
+
+        // 慢路径：独立重建（含头掩码或部分材质隐藏）
         let mut cache = self.gpu_skinning_topology_cache();
         if cache.is_none() {
-            let morph_affected = self
-                .morph_manager
-                .material_morph_affected_flags(self.materials.len());
-            let merge_keys: Vec<GpuMaterialMergeKey> = self
-                .materials
-                .iter()
-                .enumerate()
-                .map(|(idx, mat)| {
-                    let texture_path = usize::try_from(mat.texture_index)
-                        .ok()
-                        .and_then(|ti| self.texture_paths.get(ti))
-                        .map_or("", String::as_str);
-                    let visible = self.is_material_visible(idx);
-                    let alpha = mat.diffuse.w.clamp(0.0, 1.0);
-                    let opaque = alpha >= 1.0 - f32::EPSILON && alpha > f32::EPSILON;
-                    let affected_by_morph = morph_affected.get(idx).copied().unwrap_or(false);
-                    GpuMaterialMergeKey {
-                        texture_index: mat.texture_index,
-                        double_sided: mat.is_double_sided(),
-                        should_outline: material_should_outline(&mat.name, texture_path),
-                        is_face: is_face_material_name(&mat.name),
-                        packed_rgba: pack_material_rgba8(
-                            mat.diffuse.x,
-                            mat.diffuse.y,
-                            mat.diffuse.z,
-                            alpha,
-                        ),
-                        can_merge: visible && opaque && !affected_by_morph,
-                    }
-                })
-                .collect();
-            let built = GpuSkinningTopology::build_with_batching(
-                &self.vertices,
-                &self.indices,
-                &self.weights,
-                &self.submeshes,
-                self.bone_manager.bone_count(),
-                self.effective_head_mask(),
-                Some(&merge_keys),
-            )
-            .map(Arc::new);
-            *cache = Some(built);
+            *cache = Some(self.build_gpu_skinning_topology_uncached());
         }
         clone_topology_result(
             cache
                 .as_ref()
                 .expect("gpu skinning topology should be cached after build"),
         )
+    }
+
+    fn build_gpu_skinning_topology_uncached(
+        &self,
+    ) -> Result<Arc<GpuSkinningTopology>, GpuSkinningError> {
+        let morph_affected = self
+            .morph_manager
+            .material_morph_affected_flags(self.materials.len());
+        let merge_keys: Vec<GpuMaterialMergeKey> = self
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(idx, mat)| {
+                let texture_path = usize::try_from(mat.texture_index)
+                    .ok()
+                    .and_then(|ti| self.texture_paths.get(ti))
+                    .map_or("", String::as_str);
+                let visible = self.is_material_visible(idx);
+                let alpha = mat.diffuse.w.clamp(0.0, 1.0);
+                let opaque = alpha >= 1.0 - f32::EPSILON && alpha > f32::EPSILON;
+                let affected_by_morph = morph_affected.get(idx).copied().unwrap_or(false);
+                GpuMaterialMergeKey {
+                    texture_index: mat.texture_index,
+                    double_sided: mat.is_double_sided(),
+                    should_outline: material_should_outline(&mat.name, texture_path),
+                    is_face: is_face_material_name(&mat.name),
+                    packed_rgba: pack_material_rgba8(
+                        mat.diffuse.x,
+                        mat.diffuse.y,
+                        mat.diffuse.z,
+                        alpha,
+                    ),
+                    can_merge: visible && opaque && !affected_by_morph,
+                }
+            })
+            .collect();
+        GpuSkinningTopology::build_with_batching(
+            &self.vertices,
+            &self.indices,
+            &self.weights,
+            &self.submeshes,
+            self.bone_manager.bone_count(),
+            self.effective_head_mask(),
+            Some(&merge_keys),
+        )
+        .map(Arc::new)
     }
 
     fn refresh_morph_revisions(&mut self) {
@@ -2686,6 +2716,10 @@ impl MmdModel {
     /// 两段式更新 Phase 2（支持按模型 rayon 并行）：懒初始化 Bullet3、步进独立物理世界、收尾蒙皮。
     /// 若本帧未经过 Phase 1 且未传入 `elapsed_override`，则安全空转（幂等复位）。
     pub fn tick_post_physics(&mut self, elapsed_override: Option<f32>, allow_inner_parallel: bool) {
+        if self.ragdoll_frozen {
+            self.pending_post_physics_dt = None;
+            return;
+        }
         let Some(elapsed) = self.pending_post_physics_dt.take().or(elapsed_override) else {
             return;
         };
@@ -2762,6 +2796,7 @@ impl MmdModel {
         physics.init_proxy_colliders(&self.bone_manager, &self.physics_bone_transforms_buf);
         physics.initialize(&self.physics_bone_transforms_buf);
         physics.set_riding_mode(self.riding_mode);
+        physics.set_ragdoll_active(self.ragdoll.is_some());
 
         self.physics = Some(physics);
         self.physics_enabled = true;
@@ -2813,6 +2848,10 @@ impl MmdModel {
                     .set_ragdoll_bone_indices(ragdoll.ragdoll_bone_indices());
                 self.ragdoll = Some(ragdoll);
                 self.ragdoll_frozen = false;
+                if let Some(ref mut physics) = self.physics {
+                    physics.set_ragdoll_active(true);
+                    physics.clear_dynamic_velocities();
+                }
                 true
             }
             None => false,
@@ -2825,6 +2864,9 @@ impl MmdModel {
             self.bone_manager.clear_ragdoll_bone_indices();
         }
         self.ragdoll_frozen = false;
+        if let Some(ref mut physics) = self.physics {
+            physics.set_ragdoll_active(false);
+        }
     }
 
     /// 布娃娃是否激活
@@ -3341,12 +3383,16 @@ impl MmdModel {
             initial_normals: Arc::new(self.update_normals.clone()),
             initial_uvs: Arc::new(self.update_uvs.clone()),
             render_data_cache,
-            default_gpu_topology,
+            default_gpu_topology: Mutex::new(default_gpu_topology),
         })
     }
 
+    pub(crate) fn attach_pmx_asset(&mut self, asset: Arc<PmxAsset>) {
+        self.pmx_asset = Some(asset);
+    }
+
     /// 从共享 PMX 静态资产实例化一个独立运行时模型（独立骨骼/Morph 状态与唯一管理器 ID，零几何复制）。
-    pub fn from_pmx_asset(asset: &PmxAsset) -> Self {
+    pub fn from_pmx_asset(asset: &Arc<PmxAsset>) -> Self {
         let mut model = Self::new();
         model.name = asset.name.clone();
         model.vertices = Arc::clone(&asset.vertices);
@@ -3357,6 +3403,7 @@ impl MmdModel {
         model.texture_paths = Arc::clone(&asset.texture_paths);
         model.rigid_bodies = Arc::clone(&asset.rigid_bodies);
         model.joints = Arc::clone(&asset.joints);
+        model.pmx_asset = Some(Arc::clone(asset));
         model.bone_manager = asset.bone_manager_template.clone_with_new_id();
         model.morph_manager = asset.morph_manager_template.clone_with_new_id();
         model.update_positions = (*asset.initial_positions).clone();
@@ -3368,7 +3415,11 @@ impl MmdModel {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(cached));
         }
-        if let Some(ref topo) = asset.default_gpu_topology {
+        if let Some(ref topo) = *asset
+            .default_gpu_topology
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+        {
             *model.gpu_skinning_topology_cache() = Some(topo.clone());
         }
         model.init_material_visibility();
@@ -4282,6 +4333,13 @@ mod tests {
 
         // 再次空参调用 Phase 2 必须幂等跳过
         model.tick_post_physics(None, false);
+        assert_eq!(model.pose_revision(), after_pose_rev);
+
+        // 冻结尸体短路守卫：即使外部误传 Some(dt) 也必须直接跳过
+        model.ragdoll_frozen = true;
+        model.pending_post_physics_dt = Some(0.05);
+        model.tick_post_physics(Some(0.05), true);
+        assert_eq!(model.pending_post_physics_dt, None);
         assert_eq!(model.pose_revision(), after_pose_rev);
     }
 }
