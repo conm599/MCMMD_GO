@@ -511,15 +511,32 @@ public final class MmdSettingsScreen extends Screen {
                 ui("preset_badge", "一键预设"), null);
 
         QualityPreset detected = SettingsPresets.detectQualityPreset(workingData);
-        int cardH = 44;
+        QualityPreset[] presets = QualityPreset.selectable();
+        boolean stackPresets = w < 440;
+        int cardH;
+        int btnW;
+        int segW;
+        int sx;
+        int sy;
+        int maxTextW;
+        if (stackPresets) {
+            cardH = 62;
+            btnW = Math.max(28, (w - 20) / presets.length);
+            segW = btnW * presets.length;
+            sx = x + 10;
+            sy = y + 36;
+            maxTextW = Math.max(40, w - 20);
+        } else {
+            cardH = 44;
+            btnW = w >= 520 ? 42 : 36;
+            segW = btnW * presets.length;
+            sx = x + w - 10 - segW;
+            sy = y + 12;
+            maxTextW = Math.max(40, sx - x - 18);
+        }
         g.fill(x, y, x + w, y + cardH, COL_CARD_BG);
         drawOutline(g, x, y, w, cardH, COL_LINE_2);
         g.fill(x, y, x + 2, y + cardH, COL_ACCENT);
-        QualityPreset[] presets = QualityPreset.selectable();
-        int segW = presets.length * 44;
-        int sx = x + w - 10 - segW;
-        int sy = y + 12;
-        int maxTextW = Math.max(40, sx - x - 18);
         g.text(font, trimToWidth(uiMode("quality_card_title", "流畅与画质平衡", "画质与性能档位"), maxTextW), x + 10, y + 9, COL_TEXT, false);
         String hint = detected == QualityPreset.CUSTOM
                 ? uiMode("quality_card_custom", "已手动微调部分选项", "当前为自定义（已在高级选项微调）")
@@ -531,17 +548,18 @@ public final class MmdSettingsScreen extends Screen {
         for (int i = 0; i < presets.length; i++) {
             QualityPreset p = presets[i];
             String pLabel = presetLabel(p);
+            String shownLabel = trimToWidth(pLabel, Math.max(16, btnW - 4));
             boolean on = p == detected;
-            int bx = sx + i * 44;
-            boolean hover = inRect(mouseX, mouseY, bx, sy, 44, 20) && inRect(mouseX, mouseY, contentX, contentY, contentW, contentH);
+            int bx = sx + i * btnW;
+            boolean hover = inRect(mouseX, mouseY, bx, sy, btnW, 20) && inRect(mouseX, mouseY, contentX, contentY, contentW, contentH);
             if (on) {
-                g.fill(bx, sy, bx + 44, sy + 20, COL_ACCENT);
+                g.fill(bx, sy, bx + btnW, sy + 20, COL_ACCENT);
             } else if (hover) {
-                g.fill(bx, sy, bx + 44, sy + 20, 0x24FFFFFF);
+                g.fill(bx, sy, bx + btnW, sy + 20, 0x24FFFFFF);
             }
-            int tw = font.width(pLabel);
-            g.text(font, pLabel, bx + (44 - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
-            addContentClick(bx, sy, 44, 20, () -> {
+            int tw = font.width(shownLabel);
+            g.text(font, shownLabel, bx + (btnW - tw) / 2, sy + 6, on ? COL_ACCENT_INK : COL_DIM, false);
+            addContentClick(bx, sy, btnW, 20, () -> {
                 cancelNumberEdit();
                 SettingsPresets.applyQualityPreset(workingData, p);
                 showToast(SettingsI18n.format("mmdskin.settings.ui.toast_quality", "已切换画质档位为「%s」", pLabel));

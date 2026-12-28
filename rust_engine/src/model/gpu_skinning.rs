@@ -1,6 +1,6 @@
 //! 负责把模型拓扑拆分为受 96 骨骼 uniform palette 约束的 GPU 蒙皮批次。
 
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
@@ -8,6 +8,18 @@ use super::{RuntimeVertex, SubMesh, VertexWeight};
 
 pub const MAX_PALETTE_BONES: usize = 96;
 pub const IDENTITY_BONE: u32 = u32::MAX;
+
+/// GPU 拓扑合批安全键。仅当 `can_merge == true`（可见、不透明、不受材质 Morph 影响）
+/// 且其余渲染状态完全一致时，才允许把多个子网格合并为同一条 DrawCall。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GpuMaterialMergeKey {
+    pub texture_index: i32,
+    pub double_sided: bool,
+    pub should_outline: bool,
+    pub is_face: bool,
+    pub packed_rgba: u32,
+    pub can_merge: bool,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GpuSkinningVertex {
@@ -61,6 +73,7 @@ impl GpuSkinningTopology {
     /// 传入后，凡是命中掩码的三角形会被整块丢弃 —— 材质级隐藏救不了「身体皮肤和
     /// 脖子皮肤在同一个材质里」的模型（整块隐藏会把四肢一起弄没），
     /// 只有在索引层面剔除才能既去掉脖子又不动身体。
+    #[cfg(test)]
     pub fn build(
         vertices: &[RuntimeVertex],
         indices: &[u32],
@@ -68,6 +81,27 @@ impl GpuSkinningTopology {
         submeshes: &[SubMesh],
         bone_count: usize,
         head_mask: Option<&[bool]>,
+    ) -> Result<Self, GpuSkinningError> {
+        Self::build_with_batching(
+            vertices, indices, weights, submeshes, bone_count, head_mask, None,
+        )
+    }
+
+    /// 构建 GPU 蒙皮拓扑，并可选执行：
+    /// 1. 严格同状态材质合批（仅限可见、不透明、不受材质 Morph 影响且骨骼并集 ≤ 96）；
+    /// 2. 跨材质骨骼调色板去重共享（即使无法合并，只要骨骼集合相同就复用同一 palette_offset）。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "拓扑构建需要显式传入几何、权重、掩码与可选合批键"
+    )]
+    pub fn build_with_batching(
+        vertices: &[RuntimeVertex],
+        indices: &[u32],
+        weights: &[VertexWeight],
+        submeshes: &[SubMesh],
+        bone_count: usize,
+        head_mask: Option<&[bool]>,
+        merge_keys: Option<&[GpuMaterialMergeKey]>,
     ) -> Result<Self, GpuSkinningError> {
         if vertices.len() != weights.len() {
             return Err(GpuSkinningError::WeightCountMismatch {
@@ -83,13 +117,76 @@ impl GpuSkinningTopology {
             palette_bones: Vec::new(),
             draws: Vec::with_capacity(submeshes.len()),
         };
+        let mut shared_palettes = HashMap::<Vec<u32>, u32>::new();
 
+        let Some(keys) = merge_keys else {
+            for submesh in submeshes {
+                topology.append_submesh(
+                    vertices,
+                    indices,
+                    weights,
+                    submesh,
+                    bone_count,
+                    head_mask,
+                    &mut shared_palettes,
+                )?;
+            }
+            return Ok(topology);
+        };
+
+        // 为可合批的不透明子网格按严格渲染状态分组，保持首次出现顺序稳定。
+        let mut merge_group_index = HashMap::<GpuMaterialMergeKey, usize>::new();
+        let mut merge_groups: Vec<(i32, Vec<&SubMesh>)> = Vec::new();
+        let mut unmergeable: Vec<&SubMesh> = Vec::new();
         for submesh in submeshes {
-            topology.append_submesh(vertices, indices, weights, submesh, bone_count, head_mask)?;
+            let key = usize::try_from(submesh.material_id)
+                .ok()
+                .and_then(|idx| keys.get(idx))
+                .copied();
+            if let Some(k) = key.filter(|k| k.can_merge) {
+                if let Some(&group_idx) = merge_group_index.get(&k) {
+                    merge_groups[group_idx].1.push(submesh);
+                } else {
+                    let group_idx = merge_groups.len();
+                    merge_group_index.insert(k, group_idx);
+                    merge_groups.push((submesh.material_id, vec![submesh]));
+                }
+            } else {
+                unmergeable.push(submesh);
+            }
+        }
+
+        for (representative_material_id, group_submeshes) in merge_groups {
+            topology.append_submesh_group(
+                vertices,
+                indices,
+                weights,
+                representative_material_id,
+                &group_submeshes,
+                bone_count,
+                head_mask,
+                &mut shared_palettes,
+            )?;
+        }
+        // 不可合并子网格（半透明/隐藏/受 Morph 影响）保持原始顺序，避免半透明穿帮。
+        for submesh in unmergeable {
+            topology.append_submesh(
+                vertices,
+                indices,
+                weights,
+                submesh,
+                bone_count,
+                head_mask,
+                &mut shared_palettes,
+            )?;
         }
         Ok(topology)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "子网格批次切分需要显式传入拓扑切片与共享调色板表"
+    )]
     fn append_submesh(
         &mut self,
         vertices: &[RuntimeVertex],
@@ -98,75 +195,129 @@ impl GpuSkinningTopology {
         submesh: &SubMesh,
         bone_count: usize,
         head_mask: Option<&[bool]>,
+        shared_palettes: &mut HashMap<Vec<u32>, u32>,
     ) -> Result<(), GpuSkinningError> {
-        let begin = submesh.begin_index as usize;
-        let end = begin
-            .checked_add(submesh.index_count as usize)
-            .ok_or(GpuSkinningError::SizeOverflow)?;
-        if end > indices.len() {
-            return Err(GpuSkinningError::SubmeshOutOfBounds {
-                begin,
-                end,
-                index_count: indices.len(),
-            });
+        self.append_submesh_group(
+            vertices,
+            indices,
+            weights,
+            submesh.material_id,
+            std::slice::from_ref(&submesh),
+            bone_count,
+            head_mask,
+            shared_palettes,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "合批组贪心切分需要显式传入几何 slices、代表材质与共享调色板表"
+    )]
+    fn append_submesh_group(
+        &mut self,
+        vertices: &[RuntimeVertex],
+        indices: &[u32],
+        weights: &[VertexWeight],
+        material_id: i32,
+        submeshes: &[&SubMesh],
+        bone_count: usize,
+        head_mask: Option<&[bool]>,
+        shared_palettes: &mut HashMap<Vec<u32>, u32>,
+    ) -> Result<(), GpuSkinningError> {
+        let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(submeshes.len());
+        for submesh in submeshes {
+            let begin = submesh.begin_index as usize;
+            let end = begin
+                .checked_add(submesh.index_count as usize)
+                .ok_or(GpuSkinningError::SizeOverflow)?;
+            if end > indices.len() {
+                return Err(GpuSkinningError::SubmeshOutOfBounds {
+                    begin,
+                    end,
+                    index_count: indices.len(),
+                });
+            }
+            if !(end - begin).is_multiple_of(3) {
+                return Err(GpuSkinningError::NonTriangleSubmesh(end - begin));
+            }
+            if begin < end {
+                ranges.push((begin, end));
+            }
         }
-        if !(end - begin).is_multiple_of(3) {
-            return Err(GpuSkinningError::NonTriangleSubmesh(end - begin));
+        if ranges.is_empty() {
+            return Ok(());
         }
 
-        let mut cursor = begin;
-        while cursor < end {
-            let batch_begin = cursor;
-            let mut palette = Vec::with_capacity(MAX_PALETTE_BONES);
-            let mut palette_lookup = HashMap::with_capacity(MAX_PALETTE_BONES);
+        let mut range_idx = 0_usize;
+        let mut cursor = ranges[0].0;
+        while range_idx < ranges.len() {
+            let mut palette_set = HashSet::<u32>::with_capacity(MAX_PALETTE_BONES);
+            let mut batch_ranges: Vec<(usize, usize)> = Vec::new();
             let mut kept_triangles = 0_usize;
 
-            while cursor < end {
-                let triangle = &indices[cursor..cursor + 3];
-                // 命中头部掩码的三角形整块丢弃：
-                // 只丢掉一部分顶点会让剩下的顶点被身体骨骼拉出长尖刺。
-                if is_head_masked(triangle, head_mask) {
+            while range_idx < ranges.len() {
+                let (_, range_end) = ranges[range_idx];
+                let seg_begin = cursor;
+                let mut overflowed = false;
+                while cursor < range_end {
+                    let triangle = &indices[cursor..cursor + 3];
+                    // 命中头部掩码的三角形整块丢弃：
+                    // 只丢掉一部分顶点会让剩下的顶点被身体骨骼拉出长尖刺。
+                    if is_head_masked(triangle, head_mask) {
+                        cursor += 3;
+                        continue;
+                    }
+                    let triangle_bones = triangle_bones(triangle, weights, bone_count)?;
+                    let missing = triangle_bones
+                        .iter()
+                        .filter(|bone| !palette_set.contains(*bone))
+                        .count();
+                    if !palette_set.is_empty() && palette_set.len() + missing > MAX_PALETTE_BONES {
+                        overflowed = true;
+                        break;
+                    }
+                    palette_set.extend(triangle_bones);
+                    kept_triangles += 1;
                     cursor += 3;
-                    continue;
                 }
-                let triangle_bones = triangle_bones(triangle, weights, bone_count)?;
-                let missing = triangle_bones
-                    .iter()
-                    .filter(|bone| !palette_lookup.contains_key(*bone))
-                    .count();
-                if !palette.is_empty() && palette.len() + missing > MAX_PALETTE_BONES {
+                if cursor > seg_begin {
+                    batch_ranges.push((seg_begin, cursor));
+                }
+                if overflowed {
                     break;
                 }
-                for bone in triangle_bones {
-                    if let Entry::Vacant(entry) = palette_lookup.entry(bone) {
-                        let local = u16::try_from(palette.len())
-                            .map_err(|_| GpuSkinningError::SizeOverflow)?;
-                        entry.insert(local);
-                        palette.push(bone);
-                    }
+                range_idx += 1;
+                if range_idx < ranges.len() {
+                    cursor = ranges[range_idx].0;
                 }
-                kept_triangles += 1;
-                cursor += 3;
             }
 
-            // 整个子网格都被头部掩码吃掉时不要产生空批次：
+            // 整个批次都被头部掩码吃掉时不要产生空批次：
             // 空批次的 palette 长度为 0，Java 侧会绑到 0 长度的骨骼槽位区间。
-            // 没有掩码时必然至少保留一个三角形，这个条件不会成立（行为与原来完全一致）。
             if kept_triangles == 0 {
                 continue;
+            }
+
+            // 规范化（排序）骨骼集合以跨批次/跨材质复用同一份 palette_offset。
+            let mut sorted_palette: Vec<u32> = palette_set.into_iter().collect();
+            sorted_palette.sort_unstable();
+            let mut palette_lookup = HashMap::<u32, u16>::with_capacity(sorted_palette.len());
+            for (local_idx, &bone) in sorted_palette.iter().enumerate() {
+                let local = u16::try_from(local_idx).map_err(|_| GpuSkinningError::SizeOverflow)?;
+                palette_lookup.insert(bone, local);
             }
 
             self.append_batch(
                 vertices,
                 indices,
                 weights,
-                submesh.material_id,
-                batch_begin,
-                cursor,
+                material_id,
+                &batch_ranges,
                 bone_count,
-                &palette,
+                &sorted_palette,
                 &palette_lookup,
                 head_mask,
+                shared_palettes,
             )?;
         }
         Ok(())
@@ -174,7 +325,7 @@ impl GpuSkinningTopology {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "批次编码需要显式传入拓扑切片与 palette"
+        reason = "批次编码需要显式传入拓扑切片、palette 与共享去重表"
     )]
     fn append_batch(
         &mut self,
@@ -182,57 +333,65 @@ impl GpuSkinningTopology {
         indices: &[u32],
         weights: &[VertexWeight],
         material_id: i32,
-        begin: usize,
-        end: usize,
+        ranges: &[(usize, usize)],
         bone_count: usize,
         palette: &[u32],
         palette_lookup: &HashMap<u32, u16>,
         head_mask: Option<&[bool]>,
+        shared_palettes: &mut HashMap<Vec<u32>, u32>,
     ) -> Result<(), GpuSkinningError> {
         let first_index = checked_u32(self.indices.len())?;
-        let palette_offset = checked_u32(self.palette_bones.len())?;
-        self.palette_bones.extend_from_slice(palette);
+        let palette_offset = if let Some(&existing_offset) = shared_palettes.get(palette) {
+            existing_offset
+        } else {
+            let new_offset = checked_u32(self.palette_bones.len())?;
+            self.palette_bones.extend_from_slice(palette);
+            shared_palettes.insert(palette.to_vec(), new_offset);
+            new_offset
+        };
 
         let mut vertex_remap = HashMap::<u32, u32>::new();
         let mut center = [0.0_f32; 3];
         let mut center_count = 0_u32;
         let mut kept_indices = 0_u32;
-        let mut cursor = begin;
-        while cursor < end {
-            let triangle = &indices[cursor..cursor + 3];
-            // 与 append_submesh 用同一把尺子过滤，保证 palette 里有的骨骼
-            // 一定出现在保留下来的三角形上。
-            if !is_head_masked(triangle, head_mask) {
-                for source_index in triangle.iter().copied() {
-                    let mapped = if let Some(mapped) = vertex_remap.get(&source_index) {
-                        *mapped
-                    } else {
-                        let source = vertices.get(source_index as usize).ok_or(
-                            GpuSkinningError::VertexOutOfBounds {
-                                index: source_index,
-                                vertex_count: vertices.len(),
-                            },
-                        )?;
-                        let encoded = encode_weight(
-                            source_index,
-                            &weights[source_index as usize],
-                            bone_count,
-                            palette_lookup,
-                        )?;
-                        let mapped = checked_u32(self.vertices.len())?;
-                        self.vertices.push(encoded);
-                        vertex_remap.insert(source_index, mapped);
-                        center[0] += source.position.x;
-                        center[1] += source.position.y;
-                        center[2] += source.position.z;
-                        center_count += 1;
-                        mapped
-                    };
-                    self.indices.push(mapped);
+        for &(begin, end) in ranges {
+            let mut cursor = begin;
+            while cursor < end {
+                let triangle = &indices[cursor..cursor + 3];
+                // 与 append_submesh_group 用同一把尺子过滤，保证 palette 里有的骨骼
+                // 一定出现在保留下来的三角形上。
+                if !is_head_masked(triangle, head_mask) {
+                    for source_index in triangle.iter().copied() {
+                        let mapped = if let Some(mapped) = vertex_remap.get(&source_index) {
+                            *mapped
+                        } else {
+                            let source = vertices.get(source_index as usize).ok_or(
+                                GpuSkinningError::VertexOutOfBounds {
+                                    index: source_index,
+                                    vertex_count: vertices.len(),
+                                },
+                            )?;
+                            let encoded = encode_weight(
+                                source_index,
+                                &weights[source_index as usize],
+                                bone_count,
+                                palette_lookup,
+                            )?;
+                            let mapped = checked_u32(self.vertices.len())?;
+                            self.vertices.push(encoded);
+                            vertex_remap.insert(source_index, mapped);
+                            center[0] += source.position.x;
+                            center[1] += source.position.y;
+                            center[2] += source.position.z;
+                            center_count += 1;
+                            mapped
+                        };
+                        self.indices.push(mapped);
+                    }
+                    kept_indices += 3;
                 }
-                kept_indices += 3;
+                cursor += 3;
             }
-            cursor += 3;
         }
 
         if center_count != 0 {
@@ -566,5 +725,145 @@ mod tests {
 
         assert!(topology.indices.is_empty());
         assert!(topology.draws.is_empty());
+    }
+
+    #[test]
+    fn batching_should_merge_matching_opaque_submeshes_and_respect_safety_keys() {
+        let vertex = |x: f32| RuntimeVertex {
+            position: Vec3::new(x, 0.0, 0.0),
+            normal: Vec3::Y,
+            uv: Vec2::ZERO,
+        };
+        let vertices = (0..18).map(|i| vertex(i as f32)).collect::<Vec<_>>();
+        let indices = (0..18u32).collect::<Vec<_>>();
+        let weights = vec![
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef1 { bone: 0 },
+        ];
+        let submeshes = (0..6)
+            .map(|m| SubMesh {
+                material_id: m,
+                begin_index: (m as u32) * 3,
+                index_count: 3,
+            })
+            .collect::<Vec<_>>();
+        let base_key = GpuMaterialMergeKey {
+            texture_index: 0,
+            double_sided: false,
+            should_outline: true,
+            is_face: false,
+            packed_rgba: 0xFFFF_FFFF,
+            can_merge: true,
+        };
+        let keys = [
+            base_key, // mat 0: 可合并 (bone 0)
+            GpuMaterialMergeKey {
+                packed_rgba: 0xFF80_8080,
+                ..base_key
+            }, // mat 1: 不同材质色，不能合并
+            base_key, // mat 2: 与 mat 0 完全同键，应合并 (bone 0)
+            GpuMaterialMergeKey {
+                can_merge: false,
+                ..base_key
+            }, // mat 3: 隐藏/半透明/受 Morph 影响，不能合并 (bones 0,1)
+            GpuMaterialMergeKey {
+                texture_index: 1,
+                ..base_key
+            }, // mat 4: 不同贴图，不能合并 (bone 1)
+            GpuMaterialMergeKey {
+                can_merge: false,
+                ..base_key
+            }, // mat 5: 不可合并，但骨骼集合与 mat 3 相同（bones 1,0），应共享 palette_offset
+        ];
+
+        let topo = GpuSkinningTopology::build_with_batching(
+            &vertices,
+            &indices,
+            &weights,
+            &submeshes,
+            2,
+            None,
+            Some(&keys),
+        )
+        .expect("batched topology should build");
+
+        // 6 个子网格中 mat 0 + mat 2 合并，其余 4 个保持独立 -> 共 5 条 draw
+        assert_eq!(topo.draws.len(), 5);
+        assert_eq!(topo.indices.len(), 18);
+
+        let merged = topo.draws.iter().find(|d| d.material_id == 0).unwrap();
+        assert_eq!(merged.index_count, 6);
+        assert!(topo.draws.iter().all(|d| d.material_id != 2));
+
+        let d3 = topo.draws.iter().find(|d| d.material_id == 3).unwrap();
+        let d5 = topo.draws.iter().find(|d| d.material_id == 5).unwrap();
+        assert_eq!(d3.palette_offset, d5.palette_offset, "同骨骼集应共享 palette_offset");
+        assert_eq!(d3.palette_count, 2);
+        assert_eq!(d5.palette_count, 2);
+
+        // 规范化去重后 palette_bones 仅需 [0] + [1] + [0, 1] = 4 条，而不是 0+1+0+0,1+1+1,0 = 8 条
+        assert_eq!(topo.palette_bones.len(), 4);
+    }
+
+    #[test]
+    fn batching_should_split_group_when_union_exceeds_max_palette_bones() {
+        let tris_per_submesh = MAX_PALETTE_BONES / 3;
+        let submesh_count = 2;
+        let total_verts = tris_per_submesh * submesh_count * 3;
+        let vertices = (0..total_verts)
+            .map(|i| RuntimeVertex {
+                position: Vec3::new(i as f32, 0.0, 0.0),
+                normal: Vec3::Y,
+                uv: Vec2::ZERO,
+            })
+            .collect::<Vec<_>>();
+        let indices = (0..total_verts as u32).collect::<Vec<_>>();
+        let weights = (0..total_verts)
+            .map(|i| VertexWeight::Bdef1 { bone: i as i32 })
+            .collect::<Vec<_>>();
+        let submeshes = (0..submesh_count)
+            .map(|s| SubMesh {
+                material_id: s as i32,
+                begin_index: (s * tris_per_submesh * 3) as u32,
+                index_count: (tris_per_submesh * 3) as u32,
+            })
+            .collect::<Vec<_>>();
+        let key = GpuMaterialMergeKey {
+            texture_index: 0,
+            double_sided: false,
+            should_outline: true,
+            is_face: false,
+            packed_rgba: 0xFFFF_FFFF,
+            can_merge: true,
+        };
+        let keys = [key, key];
+        let topo = GpuSkinningTopology::build_with_batching(
+            &vertices,
+            &indices,
+            &weights,
+            &submeshes,
+            total_verts,
+            None,
+            Some(&keys),
+        )
+        .expect("batched topology should split on overflow");
+        assert_eq!(topo.draws.len(), 2);
+        assert_eq!(topo.indices.len(), total_verts);
     }
 }
