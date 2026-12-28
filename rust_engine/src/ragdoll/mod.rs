@@ -210,7 +210,7 @@ fn resolve_ragdoll_template(model: &crate::model::MmdModel) -> Arc<RagdollTempla
 
     let mut min_y = f32::MAX;
     let mut max_y = f32::MIN;
-    for v in &model.vertices {
+    for v in model.vertices.iter() {
         min_y = min_y.min(v.position.y);
         max_y = max_y.max(v.position.y);
     }

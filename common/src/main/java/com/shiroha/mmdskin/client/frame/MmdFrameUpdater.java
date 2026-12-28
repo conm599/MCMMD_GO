@@ -3,7 +3,9 @@ package com.shiroha.mmdskin.client.frame;
 
 import com.shiroha.mmdskin.config.ConfigManager;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -11,6 +13,7 @@ import java.util.WeakHashMap;
 public final class MmdFrameUpdater {
     private final FrameUpdatePreparation preparation;
     private final Map<FrameUpdateTarget, Boolean> updatedTargets = new IdentityHashMap<>();
+    private final List<PendingPostPhysics> pendingPostPhysics = new ArrayList<>();
     /**
      * 动画 LOD 状态（每个目标一份）：连续没推进的帧数 + 这些帧累计的 deltaSeconds。
      *
@@ -73,7 +76,71 @@ public final class MmdFrameUpdater {
             target.update(snapshot, stepDelta);
             return true;
         }
-        return advanceWithLod(target, snapshot, deltaSeconds, Math.max(1, extraInterval));
+        return advanceWithLod(target, snapshot, deltaSeconds, Math.max(1, extraInterval), false);
+    }
+
+    /**
+     * 两段式更新 Phase 1（主线程同步）：仅运行动画层/Morph/首次骨骼传播，
+     * 返回实际消费的步长（>= 0）并登记待批量执行的 Phase 2；若本帧跳过则返回 -1。
+     */
+    public float updateOncePrePhysics(long frameId, FrameUpdateTarget target,
+                                      MmdRenderSnapshot snapshot, float deltaSeconds,
+                                      boolean animationLodEnabled, int extraInterval) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(snapshot, "snapshot");
+        if (!Float.isFinite(deltaSeconds) || deltaSeconds < 0.0F) {
+            throw new IllegalArgumentException("deltaSeconds must be finite and non-negative");
+        }
+        beginFrame(frameId);
+        if (updatedTargets.put(target, Boolean.TRUE) != null) {
+            return -1.0F;
+        }
+        if (!animationLodEnabled && extraInterval <= 1) {
+            AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
+            float stepDelta = deltaSeconds;
+            if (state.wasCulled || state.needsDeltaClamp) {
+                state.wasCulled = false;
+                state.needsDeltaClamp = false;
+                state.pendingFrames = 0;
+                state.pendingDelta = 0.0F;
+                stepDelta = clampResumedDelta(deltaSeconds);
+            }
+            state.hasUpdatedOnce = true;
+            preparation.prepare(target, snapshot);
+            float applied = invokePrePhysics(target, snapshot, stepDelta);
+            pendingPostPhysics.add(new PendingPostPhysics(target, applied));
+            return applied;
+        }
+        float[] appliedOut = new float[]{-1.0F};
+        if (advanceWithLodCapture(target, snapshot, deltaSeconds, Math.max(1, extraInterval), true, appliedOut)) {
+            pendingPostPhysics.add(new PendingPostPhysics(target, appliedOut[0]));
+            return appliedOut[0];
+        }
+        return -1.0F;
+    }
+
+    public List<PendingPostPhysics> drainPendingPostPhysics() {
+        if (pendingPostPhysics.isEmpty()) {
+            return List.of();
+        }
+        List<PendingPostPhysics> drained = List.copyOf(pendingPostPhysics);
+        pendingPostPhysics.clear();
+        return drained;
+    }
+
+    public void clearPendingPostPhysics() {
+        pendingPostPhysics.clear();
+    }
+
+    public record PendingPostPhysics(FrameUpdateTarget target, float deltaSeconds) {
+    }
+
+    private static float invokePrePhysics(FrameUpdateTarget target, MmdRenderSnapshot snapshot, float stepDelta) {
+        if (target instanceof com.shiroha.mmdskin.client.model.MmdModelInstance modelInstance) {
+            return modelInstance.updatePrePhysics(snapshot, stepDelta);
+        }
+        target.update(snapshot, stepDelta);
+        return stepDelta;
     }
 
     /**
@@ -107,10 +174,16 @@ public final class MmdFrameUpdater {
      * （远处的模型动作会明显滞后），这是这类降频实现最容易做错的地方。
      */
     private boolean advanceWithLod(FrameUpdateTarget target, MmdRenderSnapshot snapshot,
-                                   float deltaSeconds, int extraInterval) {
+                                   float deltaSeconds, int extraInterval, boolean prePhysicsOnly) {
+        return advanceWithLodCapture(target, snapshot, deltaSeconds, extraInterval, prePhysicsOnly, null);
+    }
+
+    private boolean advanceWithLodCapture(FrameUpdateTarget target, MmdRenderSnapshot snapshot,
+                                          float deltaSeconds, int extraInterval,
+                                          boolean prePhysicsOnly, float[] appliedOut) {
         int interval = Math.max(animationLodInterval(snapshot.cameraDistanceSquared()), extraInterval);
         AnimationLodState state = lodStates.computeIfAbsent(target, ignored -> new AnimationLodState());
-        boolean forceImmediate = state.wasCulled && !state.hasUpdatedOnce;
+        boolean forceImmediate = !state.hasUpdatedOnce;
         boolean shouldClamp = state.wasCulled || state.needsDeltaClamp;
         state.pendingFrames++;
         state.pendingDelta += deltaSeconds;
@@ -120,7 +193,10 @@ public final class MmdFrameUpdater {
             return false;
         }
         float accumulatedDelta = state.pendingDelta;
-        state.pendingFrames = 0;
+        boolean firstInit = !state.hasUpdatedOnce;
+        state.pendingFrames = (firstInit && interval > 1)
+                ? Math.floorMod(target.lodStaggerSeed(), interval)
+                : 0;
         state.pendingDelta = 0.0F;
         state.wasCulled = false;
         state.needsDeltaClamp = false;
@@ -129,7 +205,14 @@ public final class MmdFrameUpdater {
         // 正常 LOD 累积帧保留真实 delta，防止低帧率时远处动作变慢。
         float stepDelta = shouldClamp ? clampResumedDelta(accumulatedDelta) : accumulatedDelta;
         preparation.prepare(target, snapshot);
-        target.update(snapshot, stepDelta);
+        if (prePhysicsOnly) {
+            float applied = invokePrePhysics(target, snapshot, stepDelta);
+            if (appliedOut != null && appliedOut.length > 0) {
+                appliedOut[0] = applied;
+            }
+        } else {
+            target.update(snapshot, stepDelta);
+        }
         return true;
     }
 
@@ -181,6 +264,7 @@ public final class MmdFrameUpdater {
         }
         currentFrame = frameId;
         updatedTargets.clear();
+        pendingPostPhysics.clear();
     }
 
     private static final class AnimationLodState {

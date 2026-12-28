@@ -18,6 +18,10 @@ final class NativeBindings {
 
     static native void UpdateModel(long modelHandle, float deltaSeconds);
 
+    static native void UpdateModelPrePhysics(long modelHandle, float deltaSeconds);
+
+    static native void UpdateModelsPostPhysicsBatch(long[] modelHandles, float[] deltaSeconds);
+
     static native boolean SetGpuSkinningEnabled(long modelHandle, boolean enabled);
 
     static native long GetVertexCount(long modelHandle);

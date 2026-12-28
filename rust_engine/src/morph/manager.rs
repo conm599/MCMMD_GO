@@ -155,6 +155,23 @@ impl MorphManager {
         self.morphs.push(morph);
     }
 
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// 克隆为独立实例：分配新的全局唯一 ID（避免动画层绑定缓存 ABA 复用），偏移表通过 Arc 零拷贝共享。
+    pub fn clone_with_new_id(&self) -> Self {
+        Self {
+            id: NEXT_MORPH_MANAGER_ID.fetch_add(1, Ordering::Relaxed),
+            morphs: self.morphs.clone(),
+            name_to_index: self.name_to_index.clone(),
+            material_morph_results: vec![MaterialMorphResult::default(); self.material_count],
+            material_count: self.material_count,
+            uv_morph_deltas: vec![Vec2::ZERO; self.vertex_count],
+            vertex_count: self.vertex_count,
+        }
+    }
+
     pub fn find_morph_by_name(&self, name: &str) -> Option<usize> {
         self.name_to_index.get(name).copied()
     }
@@ -196,6 +213,27 @@ impl MorphManager {
 
     pub fn get_material_morph_results(&self) -> &[MaterialMorphResult] {
         &self.material_morph_results
+    }
+
+    /// 标记受任意材质 Morph（含全局 material_index < 0）影响的材质，禁止它们参与 GPU 拓扑合批。
+    pub fn material_morph_affected_flags(&self, material_count: usize) -> Vec<bool> {
+        let mut affected = vec![false; material_count];
+        if material_count == 0 {
+            return affected;
+        }
+        for morph in &self.morphs {
+            for offset in morph.material_offsets.iter() {
+                if offset.material_index < 0 {
+                    affected.fill(true);
+                    return affected;
+                }
+                let mat_idx = offset.material_index as usize;
+                if mat_idx < material_count {
+                    affected[mat_idx] = true;
+                }
+            }
+        }
+        affected
     }
 
     pub fn get_uv_morph_deltas(&self) -> &[Vec2] {
@@ -291,7 +329,7 @@ fn accumulate_effective_weight(
 
     match morph.morph_type {
         MorphType::Group => {
-            for sub in &morph.group_offsets {
+            for sub in morph.group_offsets.iter() {
                 let sub_idx = sub.morph_index as usize;
                 if sub_idx < morphs.len() && sub_idx != morph_idx {
                     accumulate_effective_weight(
@@ -362,7 +400,7 @@ fn apply_single_morph(
             }
         }
         MorphType::Group => {
-            for sub in &morph.group_offsets {
+            for sub in morph.group_offsets.iter() {
                 let sub_idx = sub.morph_index as usize;
                 if sub_idx < morphs.len() && sub_idx != morph_idx {
                     apply_single_morph(
