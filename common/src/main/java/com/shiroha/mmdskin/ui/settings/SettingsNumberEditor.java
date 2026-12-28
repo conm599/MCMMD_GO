@@ -11,9 +11,12 @@ import net.minecraft.client.input.KeyEvent;
 import java.util.function.Consumer;
 
 final class SettingsNumberEditor {
+    private static final int MAX_BUFFER_LEN = 16;
+
     private SettingItem editingItem = null;
     private String editingBuffer = "";
     private boolean keepEditAfterClick = false;
+    private char pendingSuppressChar = 0;
 
     boolean isEditing() {
         return editingItem != null;
@@ -21,6 +24,10 @@ final class SettingsNumberEditor {
 
     boolean isEditing(SettingItem item) {
         return editingItem == item;
+    }
+
+    String buffer() {
+        return editingBuffer;
     }
 
     String displayBufferWithCaret() {
@@ -34,6 +41,7 @@ final class SettingsNumberEditor {
             });
             editingItem = item;
             editingBuffer = item.formatNumberInput(currentValue);
+            pendingSuppressChar = 0;
         }
     }
 
@@ -59,6 +67,7 @@ final class SettingsNumberEditor {
         String raw = editingBuffer;
         editingItem = null;
         editingBuffer = "";
+        pendingSuppressChar = 0;
         NumberParseResult result = MmdSettingsScreen.parseNumberInput(raw, item.min, item.max);
         switch (result.status()) {
             case IGNORED -> {
@@ -86,34 +95,32 @@ final class SettingsNumberEditor {
     void cancel() {
         editingItem = null;
         editingBuffer = "";
+        pendingSuppressChar = 0;
     }
 
     boolean handleCharTyped(CharacterEvent event) {
+        return handleCharCodepoint(event.codepoint());
+    }
+
+    boolean handleCharCodepoint(int cp) {
         if (editingItem == null) {
+            pendingSuppressChar = 0;
             return false;
         }
-        int cp = event.codepoint();
-        if (cp >= '0' && cp <= '9') {
-            if (editingBuffer.length() < 16) {
-                editingBuffer += (char) cp;
+        if (pendingSuppressChar != 0) {
+            char expected = pendingSuppressChar;
+            pendingSuppressChar = 0;
+            if (cp == expected) {
+                return true;
             }
-            return true;
         }
-        if (cp == '.' && editingItem.decimals > 0 && !editingBuffer.contains(".")) {
-            if (editingBuffer.length() < 16) {
-                editingBuffer += '.';
-            }
-            return true;
-        }
-        if (cp == '-' && editingBuffer.isEmpty() && editingItem.min < 0.0) {
-            editingBuffer = "-";
-            return true;
-        }
+        appendChar(cp);
         return true;
     }
 
     boolean handleKeyPressed(KeyEvent event, ConfigData workingData, Consumer<String> toast) {
         if (editingItem == null) {
+            pendingSuppressChar = 0;
             return false;
         }
         if (event.isEscape()) {
@@ -125,11 +132,64 @@ final class SettingsNumberEditor {
             return true;
         }
         if (event.key() == InputConstants.KEY_BACKSPACE) {
+            pendingSuppressChar = 0;
             if (!editingBuffer.isEmpty()) {
                 editingBuffer = editingBuffer.substring(0, editingBuffer.length() - 1);
             }
             return true;
         }
+        // MC 26.3/26.4 基于 SDL3 TextInputManager：非 EditBox 自绘输入框默认不触发 charTyped，
+        // 这里直接按 InputConstants 映射物理数字键（26.3/26.4 scancode 不连续，必须显式 switch）。
+        // 同步记录 pendingSuppressChar，避免 GLFW 或输入法激活时随后触发的 charTyped 重复输入。
+        boolean plain = !event.hasControlDown() && !event.hasAltDown() && !event.hasShiftDown();
+        if (plain) {
+            char mapped = mapNumericKey(event.key());
+            if (mapped != 0) {
+                appendChar(mapped);
+                pendingSuppressChar = mapped;
+                return true;
+            }
+        }
+        pendingSuppressChar = 0;
         return true;
+    }
+
+    void appendChar(int cp) {
+        if (editingItem == null) {
+            return;
+        }
+        if (cp >= '0' && cp <= '9') {
+            if (editingBuffer.length() < MAX_BUFFER_LEN) {
+                editingBuffer += (char) cp;
+            }
+            return;
+        }
+        if (cp == '.' && editingItem.decimals > 0 && !editingBuffer.contains(".")) {
+            if (editingBuffer.length() < MAX_BUFFER_LEN) {
+                editingBuffer += '.';
+            }
+            return;
+        }
+        if (cp == '-' && editingBuffer.isEmpty() && editingItem.min < 0.0) {
+            editingBuffer = "-";
+        }
+    }
+
+    static char mapNumericKey(int key) {
+        return switch (key) {
+            case InputConstants.KEY_0, InputConstants.KEY_NUMPAD0 -> '0';
+            case InputConstants.KEY_1, InputConstants.KEY_NUMPAD1 -> '1';
+            case InputConstants.KEY_2, InputConstants.KEY_NUMPAD2 -> '2';
+            case InputConstants.KEY_3, InputConstants.KEY_NUMPAD3 -> '3';
+            case InputConstants.KEY_4, InputConstants.KEY_NUMPAD4 -> '4';
+            case InputConstants.KEY_5, InputConstants.KEY_NUMPAD5 -> '5';
+            case InputConstants.KEY_6, InputConstants.KEY_NUMPAD6 -> '6';
+            case InputConstants.KEY_7, InputConstants.KEY_NUMPAD7 -> '7';
+            case InputConstants.KEY_8, InputConstants.KEY_NUMPAD8 -> '8';
+            case InputConstants.KEY_9, InputConstants.KEY_NUMPAD9 -> '9';
+            case InputConstants.KEY_PERIOD -> '.';
+            case InputConstants.KEY_MINUS -> '-';
+            default -> 0;
+        };
     }
 }
