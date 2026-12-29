@@ -206,7 +206,7 @@ public final class ConfigManager {
     }
 
     public static float getPhysicsArmAvoidanceDistance() {
-        return provider != null ? provider.getPhysicsArmAvoidanceDistance() : 0.05f;
+        return provider != null ? provider.getPhysicsArmAvoidanceDistance() : 0.0f;
     }
 
     public static boolean isPhysicsClothLegCollisionEnabled() {

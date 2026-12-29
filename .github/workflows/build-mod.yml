@@ -999,7 +999,22 @@ jobs:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-java, build-java-universal, build-java-neoforge]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    # macOS runner 排队取消或失败时不阻塞 Windows/Linux/Android 与主模组包发布；其余平台仍须严格成功。
+    if: >-
+      ${{
+        startsWith(github.ref, 'refs/tags/v')
+        && !cancelled()
+        && needs.prepare-natives.result == 'success'
+        && needs.build-java.result == 'success'
+        && (needs.prepare-natives.outputs.has_windows_x64 == 'true' || needs.build-rust-windows-x64.result == 'success')
+        && (needs.prepare-natives.outputs.has_windows_arm64 == 'true' || needs.build-rust-windows-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_x64 == 'true' || needs.build-rust-linux-x64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_arm64 == 'true' || needs.build-rust-linux-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_loongarch64 == 'true' || needs.build-rust-linux-loongarch64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_riscv64 == 'true' || needs.build-rust-linux-riscv64.result == 'success')
+        && (needs.prepare-natives.outputs.has_android_arm64 == 'true' || needs.build-rust-android-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_android_amd64 == 'true' || needs.build-rust-android-amd64.result == 'success')
+      }}
     permissions:
       contents: write
       actions: read
@@ -1020,22 +1035,42 @@ jobs:
 
       - name: Rename artifacts for clarity
         run: |
+          set -euo pipefail
           mv artifacts/native-windows-x64/mmd_engine.dll "artifacts/native-windows-x64/mmd_engine-windows-x64_${GITHUB_REF_NAME}.dll"
           mv artifacts/native-windows-arm64/mmd_engine.dll "artifacts/native-windows-arm64/mmd_engine-windows-arm64_${GITHUB_REF_NAME}.dll"
           mv artifacts/native-linux-x64/libmmd_engine.so "artifacts/native-linux-x64/libmmd_engine-linux-x64_${GITHUB_REF_NAME}.so"
           mv artifacts/native-linux-arm64/libmmd_engine.so "artifacts/native-linux-arm64/libmmd_engine-linux-arm64_${GITHUB_REF_NAME}.so"
           mv artifacts/native-linux-loongarch64/libmmd_engine.so "artifacts/native-linux-loongarch64/libmmd_engine-linux-loongarch64_${GITHUB_REF_NAME}.so"
           mv artifacts/native-linux-riscv64/libmmd_engine.so "artifacts/native-linux-riscv64/libmmd_engine-linux-riscv64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-macos-x64/libmmd_engine.dylib "artifacts/native-macos-x64/libmmd_engine-macos-x64_${GITHUB_REF_NAME}.dylib"
-          mv artifacts/native-macos-arm64/libmmd_engine.dylib "artifacts/native-macos-arm64/libmmd_engine-macos-arm64_${GITHUB_REF_NAME}.dylib"
           mv artifacts/native-android-arm64/libmmd_engine.so "artifacts/native-android-arm64/libmmd_engine-android-arm64_${GITHUB_REF_NAME}.so"
           mv artifacts/native-android-amd64/libmmd_engine.so "artifacts/native-android-amd64/libmmd_engine-android-amd64_${GITHUB_REF_NAME}.so"
+
+          cp .github/RELEASE_NOTES.md release-notes-generated.md
+          macos_missing=0
+          if [ -s artifacts/native-macos-x64/libmmd_engine.dylib ]; then
+            mv artifacts/native-macos-x64/libmmd_engine.dylib "artifacts/native-macos-x64/libmmd_engine-macos-x64_${GITHUB_REF_NAME}.dylib"
+          else
+            echo "::warning::native-macos-x64 missing (macOS runner unavailable or cancelled); releasing remaining platforms."
+            macos_missing=1
+          fi
+          if [ -s artifacts/native-macos-arm64/libmmd_engine.dylib ]; then
+            mv artifacts/native-macos-arm64/libmmd_engine.dylib "artifacts/native-macos-arm64/libmmd_engine-macos-arm64_${GITHUB_REF_NAME}.dylib"
+          else
+            echo "::warning::native-macos-arm64 missing (macOS runner unavailable or cancelled); releasing remaining platforms."
+            macos_missing=1
+          fi
+          if [ "${macos_missing}" -ne 0 ]; then
+            {
+              echo ""
+              echo "> **说明**：本次构建因 GitHub \`macos-latest\` runner 不可用或排队取消，暂未包含 macOS 原生库与 universal 全平台通用包；Windows / Linux / Android 平台产物完整可用。"
+            } >> release-notes-generated.md
+          fi
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           name: MMD GO ${{ github.ref_name }}
-          body_path: .github/RELEASE_NOTES.md
+          body_path: release-notes-generated.md
           files: |
             # 注意：这里**不能**再额外列 `*-universal/*.jar`。
             # 通用版 jar 的 artifact 目录名是 `MMD-GO-fabric-<version>-universal`，

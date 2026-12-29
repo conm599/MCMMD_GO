@@ -469,10 +469,10 @@ class ConfigDataTest {
         assertEquals(0.5f, data.physicsInertiaStrength);
         assertEquals(1.0f, data.physicsMaxLinearVelocity);
         assertEquals(100.0f, data.physicsMaxAngularVelocity);
-        assertEquals(0.05f, data.physicsArmAvoidanceDistance);
-        assertEquals(0.05f, new ConfigData().physicsArmAvoidanceDistance);
-        assertEquals(0.05f, ConfigManager.getPhysicsArmAvoidanceDistance());
-        assertEquals(0.05f, new IPhysicsConfig() {}.getPhysicsArmAvoidanceDistance());
+        assertEquals(0.0f, data.physicsArmAvoidanceDistance);
+        assertEquals(0.0f, new ConfigData().physicsArmAvoidanceDistance);
+        assertEquals(0.0f, ConfigManager.getPhysicsArmAvoidanceDistance());
+        assertEquals(0.0f, new IPhysicsConfig() {}.getPhysicsArmAvoidanceDistance());
         assertEquals(2.0f, data.firstPersonCameraForwardOffset);
         assertEquals(-2.0f, data.firstPersonCameraVerticalOffset);
         assertEquals(3600L, data.corpseKeepSeconds);

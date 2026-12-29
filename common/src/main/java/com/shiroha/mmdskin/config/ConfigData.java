@@ -89,8 +89,8 @@ public class ConfigData {
     public boolean physicsDebugLog = false;
     /** 手臂自动避让（默认关闭：防止手臂/手掌穿入躯干或裙摆刚体）。 */
     public boolean physicsArmAvoidanceEnabled = false;
-    /** 手臂避让额外距离偏移（-0.35 ~ +0.80，默认 0.05）。 */
-    public float physicsArmAvoidanceDistance = 0.05f;
+    /** 手臂避让额外距离偏移（-0.35 ~ +0.80，默认 0.00）。 */
+    public float physicsArmAvoidanceDistance = 0.0f;
     /** 衣物/裙摆防腿穿模（默认关闭：物理步进后由腿部胶囊抵开穿入腿部的动态裙摆刚体）。 */
     public boolean physicsClothLegCollisionEnabled = false;
     /** 静止物理防抖稳定（默认开启：抑制待机/静止时的微小抖动并休眠省电）。 */
@@ -300,7 +300,7 @@ public class ConfigData {
         physicsInertiaStrength = Float.isFinite(physicsInertiaStrength) ? clamp(physicsInertiaStrength, 0.0f, 2.0f) : 0.5f;
         physicsMaxLinearVelocity = Float.isFinite(physicsMaxLinearVelocity) ? clamp(physicsMaxLinearVelocity, 1.0f, 100.0f) : 20.0f;
         physicsMaxAngularVelocity = Float.isFinite(physicsMaxAngularVelocity) ? clamp(physicsMaxAngularVelocity, 1.0f, 100.0f) : 20.0f;
-        physicsArmAvoidanceDistance = Float.isFinite(physicsArmAvoidanceDistance) ? clamp(physicsArmAvoidanceDistance, -0.35f, 0.80f) : 0.05f;
+        physicsArmAvoidanceDistance = Float.isFinite(physicsArmAvoidanceDistance) ? clamp(physicsArmAvoidanceDistance, -0.35f, 0.80f) : 0.0f;
         firstPersonCameraForwardOffset = Float.isFinite(firstPersonCameraForwardOffset) ? clamp(firstPersonCameraForwardOffset, -2.0f, 2.0f) : 0.0f;
         firstPersonCameraVerticalOffset = Float.isFinite(firstPersonCameraVerticalOffset) ? clamp(firstPersonCameraVerticalOffset, -2.0f, 2.0f) : 0.0f;
         physicsMaxSubstepCount = Math.max(1, Math.min(15, physicsMaxSubstepCount));

@@ -634,7 +634,7 @@ public final class SettingsSchema {
                                 .rigorous("手臂自动避让", "采样稳态避让角，防止手臂或手掌穿入躯干与裙摆刚体。")
                                 .rigorousDepends("未生效"),
                         SettingItem.floatNum("physicsArmAvoidanceDistance", "手臂外张距离", "调整手臂多避开一点还是贴近一点。",
-                                false, false, false, 0.05f, -0.35f, 0.80f, 0.05f, 2, "",
+                                false, false, false, 0.0f, -0.35f, 0.80f, 0.05f, 2, "",
                                 d -> d.physicsEnabled && d.physicsArmAvoidanceEnabled, "先开避让",
                                 d -> d.physicsArmAvoidanceDistance, (d, v) -> d.physicsArmAvoidanceDistance = v)
                                 .rigorous("手臂避让距离偏移", "在自动避让基础上微调手臂离身体的额外间距。")
