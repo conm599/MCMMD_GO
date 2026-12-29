@@ -381,6 +381,8 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         handle = 0L;
         animationState.dispose();
         if (currentHandle != 0L) {
+            com.shiroha.mmdskin.expression.ModelMorphCatalog.invalidate(currentHandle);
+            com.shiroha.mmdskin.expression.ExpressionApplicationService.invalidate(currentHandle);
             modelAccess.deleteModel(currentHandle);
         }
     }

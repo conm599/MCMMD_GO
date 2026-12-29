@@ -515,11 +515,21 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             state.lastSampler0 = albedoView;
         }
         if (state.lastOverlay != overlayView) {
-            pass.setUniform("Sampler1", overlayView, sampler);
+            pass.setUniform("Sampler1", overlayView,
+                    RenderSystem.getSamplerCache().getSampler(
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.renderpearl.api.textures.FilterMode.LINEAR,
+                            com.mojang.renderpearl.api.textures.FilterMode.LINEAR, false));
             state.lastOverlay = overlayView;
         }
         if (state.lastLightmap != lightmapView) {
-            pass.setUniform("Sampler2", lightmapView, sampler);
+            pass.setUniform("Sampler2", lightmapView,
+                    RenderSystem.getSamplerCache().getSampler(
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.renderpearl.api.textures.FilterMode.LINEAR,
+                            com.mojang.renderpearl.api.textures.FilterMode.LINEAR, false));
             state.lastLightmap = lightmapView;
         }
         if (state.lastVertexBuffer != vertexBuffer) {

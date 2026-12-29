@@ -84,7 +84,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private volatile int lastFrameIrisRustDraws;
     private volatile int lastFrameIrisJavaDraws;
     private boolean closed;
-    private PendingBatch pendingWorldBatch;
+    private volatile PendingBatch pendingWorldBatch;
+    private boolean warnedInvalidBoneSlot;
 
     public MmdGpuDrawDevice(NativeRenderDataPort nativeData, TextureRepository textures) {
         this.nativeData = java.util.Objects.requireNonNull(nativeData, "nativeData");
@@ -211,7 +212,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
     }
 
-    public void clearPendingWorldBatch() {
+    public synchronized void clearPendingWorldBatch() {
         PendingBatch stale = pendingWorldBatch;
         pendingWorldBatch = null;
         if (stale != null) {
@@ -619,8 +620,16 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK, uniformPacker.uniformSlice(slot));
         if (mesh.gpuSkinning && mesh.boneBuffer != null) {
             int boneSlot = draw.commandIndex() < mesh.commandBoneSlots.length
-                    ? mesh.commandBoneSlots[draw.commandIndex()] : draw.commandIndex();
-            if (boneSlot >= 0 && (submitState.lastBoneBuffer != mesh.boneBuffer || submitState.lastBoneSlot != boneSlot)) {
+                    ? mesh.commandBoneSlots[draw.commandIndex()] : -1;
+            if (boneSlot < 0) {
+                if (!warnedInvalidBoneSlot) {
+                    warnedInvalidBoneSlot = true;
+                    LOGGER.warn("跳过骨骼调色板槽位无效的 GPU 蒙皮绘制命令: commandIndex={}, slots={}",
+                            draw.commandIndex(), mesh.commandBoneSlots.length);
+                }
+                return;
+            }
+            if (submitState.lastBoneBuffer != mesh.boneBuffer || submitState.lastBoneSlot != boneSlot) {
                 pass.setUniform(MmdRenderPipelines.MMD_BONES_BLOCK,
                         mesh.boneBuffer.slice((long) boneSlot * GpuMesh.BONE_SLOT_BYTES, GpuMesh.BONE_SLOT_BYTES));
                 submitState.lastBoneBuffer = mesh.boneBuffer;

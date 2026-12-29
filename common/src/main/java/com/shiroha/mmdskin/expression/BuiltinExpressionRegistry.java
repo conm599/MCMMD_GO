@@ -63,7 +63,7 @@ public final class BuiltinExpressionRegistry {
 
         register(new BuiltinExpressionPreset("surprised", "gui.mmdskin.expression.surprised",
                 List.of(target(0.95f, aliasesWithTokens(
-                        List.of("びっくり", "surprised", "surprise", "fun", "驚き", "瞳小", "小瞳", "pupilsmall", "smallpupil", "smalliris", "irissmall"),
+                        List.of("びっくり", "surprised", "surprise", "驚き", "瞳小", "小瞳", "pupilsmall", "smallpupil", "smalliris", "irissmall"),
                         List.of(
                                 List.of("pupil", "small"),
                                 List.of("iris", "small"),

@@ -182,54 +182,27 @@ public final class MmdSkinApi {
         return floats != null ? floats : new float[0];
     }
 
+    private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
+
     static List<String> parseBoneNames(String json) {
-        if (json == null || json.length() <= 2) {
+        if (json == null || json.isBlank()) {
             return Collections.emptyList();
         }
-        if (json.charAt(0) != '[' || json.charAt(json.length() - 1) != ']') {
+        try {
+            java.lang.reflect.Type listType = new com.google.gson.reflect.TypeToken<List<String>>() {}.getType();
+            List<String> parsed = GSON.fromJson(json, listType);
+            if (parsed == null || parsed.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<String> names = new ArrayList<>(parsed.size());
+            for (String item : parsed) {
+                names.add(item != null ? item : "");
+            }
+            return Collections.unmodifiableList(names);
+        } catch (com.google.gson.JsonParseException e) {
             LOGGER.debug("Ignored malformed bone-name payload: {}", json);
             return Collections.emptyList();
         }
-
-        String content = json.substring(1, json.length() - 1);
-        if (content.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<String> names = new ArrayList<>();
-
-        boolean inQuote = false;
-        boolean escaped = false;
-        StringBuilder sb = new StringBuilder();
-
-        for (int i = 0; i < content.length(); i++) {
-            char c = content.charAt(i);
-            if (escaped) {
-                sb.append(c);
-                escaped = false;
-                continue;
-            }
-            if (c == '\\') {
-                escaped = true;
-                continue;
-            }
-            if (c == '"') {
-                inQuote = !inQuote;
-                continue;
-            }
-            if (c == ',' && !inQuote) {
-                names.add(sb.toString());
-                sb.setLength(0);
-                continue;
-            }
-            if (inQuote) {
-                sb.append(c);
-            }
-        }
-        if (sb.length() > 0) {
-            names.add(sb.toString());
-        }
-        return Collections.unmodifiableList(names);
     }
 
     private static List<String> clampBoneNames(List<String> boneNames, int boneCount, long handle) {
