@@ -31,7 +31,13 @@ public class PlayerModelSyncManager {
     }
 
     public static void onRemotePlayerModelReceived(UUID playerUUID, String modelName) {
+        if (playerUUID == null) {
+            return;
+        }
         if (modelName == null || modelName.isEmpty()) {
+            remotePlayerModels.remove(playerUUID);
+        } else if (!com.shiroha.mmdskin.config.PathConstants.isSafeModelPath(modelName)) {
+            logger.warn("忽略包含非法路径字符的远端模型名: {}", modelName);
             remotePlayerModels.remove(playerUUID);
         } else {
             remotePlayerModels.put(playerUUID, modelName);

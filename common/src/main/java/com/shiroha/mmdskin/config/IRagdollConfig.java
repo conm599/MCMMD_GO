@@ -34,9 +34,9 @@ public interface IRagdollConfig {
         return 2;
     }
 
-    /** 关节限位强度（1.40 = 标准手感；越大越硬，影响 Bullet 限位 ERP/CFM）。 */
+    /** 关节限位强度（1.20 = 标准手感；越大越硬，影响 Bullet 限位 ERP/CFM）。 */
     default float getRagdollJointStrength() {
-        return 1.40f;
+        return 1.20f;
     }
 
     /** 有 MMD 尸体时隐藏原版死亡白烟。 */

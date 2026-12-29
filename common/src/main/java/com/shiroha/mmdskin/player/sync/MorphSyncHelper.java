@@ -44,19 +44,24 @@ public final class MorphSyncHelper {
     }
 
     private static String findVpdFile(String morphName, String modelName) {
+        if (!PathConstants.isSafeEntryName(morphName)) {
+            LOGGER.warn("[MorphSync] Rejected unsafe morph name: {}", morphName);
+            return null;
+        }
+
         String path = PathConstants.getCustomMorphPath(morphName);
-        if (new File(path).exists()) {
+        if (path != null && new File(path).exists()) {
             return path;
         }
 
         path = PathConstants.getDefaultMorphPath(morphName);
-        if (new File(path).exists()) {
+        if (path != null && new File(path).exists()) {
             return path;
         }
 
-        if (modelName != null && !modelName.isEmpty()) {
+        if (modelName != null && !modelName.isEmpty() && PathConstants.isSafeEntryName(modelName)) {
             path = PathConstants.getModelMorphPath(modelName, morphName);
-            if (new File(path).exists()) {
+            if (path != null && new File(path).exists()) {
                 return path;
             }
         }

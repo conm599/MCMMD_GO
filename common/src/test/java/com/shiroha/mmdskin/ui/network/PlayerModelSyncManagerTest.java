@@ -51,4 +51,21 @@ class PlayerModelSyncManagerTest {
 
         assertEquals("mmd/local", captured.get());
     }
+
+    @Test
+    void shouldRejectNullUuidAndPathTraversalModelNames() {
+        PlayerModelSyncManager.onRemotePlayerModelReceived(null, "mmd/remote");
+        assertTrue(PlayerModelSyncManager.getAllRemotePlayerModels().isEmpty());
+
+        UUID playerId = UUID.randomUUID();
+        PlayerModelSyncManager.onRemotePlayerModelReceived(playerId, "mmd/valid");
+        PlayerModelSyncManager.onRemotePlayerModelReceived(playerId, "../secret");
+        assertTrue(PlayerModelSyncManager.getAllRemotePlayerModels().isEmpty());
+
+        PlayerModelSyncManager.onRemotePlayerModelReceived(playerId, "a\\b");
+        assertTrue(PlayerModelSyncManager.getAllRemotePlayerModels().isEmpty());
+
+        PlayerModelSyncManager.onRemotePlayerModelReceived(playerId, "C:/evil");
+        assertTrue(PlayerModelSyncManager.getAllRemotePlayerModels().isEmpty());
+    }
 }

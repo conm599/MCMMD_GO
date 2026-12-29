@@ -71,11 +71,15 @@ public class MmdSkinRegisterCommon {
                         if (player.hasDisconnected()) {
                             return;
                         }
-                        applyPlayerViewpointSync(player, spec);
-                        String ackPayload = spec.reset()
+                        boolean allowReachScaling = context.server().isSingleplayer() || player.canUseGameMasterBlocks();
+                        ViewpointSyncState.SyncSpec appliedSpec = allowReachScaling || spec.reset()
+                                ? spec
+                                : new ViewpointSyncState.SyncSpec(false, spec.viewpointHeight(), 1.0F);
+                        applyPlayerViewpointSync(player, appliedSpec);
+                        String ackPayload = appliedSpec.reset()
                                 ? ViewpointSyncState.RESET_PAYLOAD
                                 : ViewpointSyncState.encodeSyncPayload(
-                                        spec.viewpointHeight(), spec.reachMultiplier());
+                                        appliedSpec.viewpointHeight(), appliedSpec.reachMultiplier());
                         ServerPlayNetworking.send(player,
                                 MmdSkinPayload.createString(NetworkOpCode.VIEWPOINT_SYNC, realUUID, ackPayload));
                     });
