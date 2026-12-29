@@ -590,7 +590,7 @@ mod tests {
     fn default_physics_config_keeps_collision_features_disabled() {
         let cfg = super::super::config::PhysicsConfig::default();
         assert!(!cfg.arm_avoidance_enabled);
-        assert!((cfg.arm_avoidance_distance - 0.05).abs() < 1e-6);
+        assert!((cfg.arm_avoidance_distance - 0.0).abs() < 1e-6);
         assert!(!cfg.cloth_leg_collision_enabled);
     }
 

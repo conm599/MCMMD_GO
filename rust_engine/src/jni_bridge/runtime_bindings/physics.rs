@@ -211,7 +211,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
         config.arm_avoidance_distance = if distance.is_finite() {
             distance.clamp(-0.35, 0.80)
         } else {
-            0.05
+            0.0
         };
         set_config(config);
         Ok(())
