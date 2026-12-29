@@ -696,27 +696,47 @@ impl MmdRagdoll {
         } else {
             self.ground_y - 1.5 / unit_to_m
         };
+        // 任意单段出现 NaN 或越界时整具尸体协同复位清速，避免只瞬移一段扯爆 6DOF 约束；
+        // 共享世界水平距离相对 origin_rel 计算，避免远离世界原点被误判越界。
+        let mut any_invalid = false;
         for b in &self.bodies {
             let Some(ref body) = b.bullet_body else { continue };
             let t = body.get_transform();
             let pos = t.w_axis.truncate();
             let out_of_bounds = if is_shared {
-                pos.y < rescue_y || pos.x.abs() > 2048.0 || pos.z.abs() > 2048.0
+                pos.y < rescue_y
+                    || (pos.x - self.origin_rel.x).abs() > 2048.0
+                    || (pos.z + self.origin_rel.z).abs() > 2048.0
             } else {
                 pos.y < rescue_y || pos.x.abs() > 700.0 || pos.z.abs() > 700.0
             };
             if !t.is_finite() || !pos.is_finite() || out_of_bounds {
-                body.set_transform(b.initial_transform);
-                body.set_linear_velocity(0.0, 0.0, 0.0);
-                body.set_angular_velocity(0.0, 0.0, 0.0);
-            } else if !is_shared && pos.y < self.ground_y - 3.0 {
-                // 独立世界额外防穿地钳制：极端高速/关节反弹时兜底拉回地板上方
-                let mut fixed = t;
-                fixed.w_axis.y = self.ground_y + 0.25;
-                body.set_transform(fixed);
-                let v = body.get_linear_velocity();
-                if v.y < 0.0 {
-                    body.set_linear_velocity(v.x * 0.5, 0.0, v.z * 0.5);
+                any_invalid = true;
+                break;
+            }
+        }
+        if any_invalid {
+            for b in &self.bodies {
+                if let Some(ref body) = b.bullet_body {
+                    body.set_transform(b.initial_transform);
+                    body.set_linear_velocity(0.0, 0.0, 0.0);
+                    body.set_angular_velocity(0.0, 0.0, 0.0);
+                }
+            }
+        } else if !is_shared {
+            for b in &self.bodies {
+                let Some(ref body) = b.bullet_body else { continue };
+                let t = body.get_transform();
+                let pos = t.w_axis.truncate();
+                if pos.y < self.ground_y - 3.0 {
+                    // 独立世界额外防穿地钳制：极端高速/关节反弹时兜底拉回地板上方
+                    let mut fixed = t;
+                    fixed.w_axis.y = self.ground_y + 0.25;
+                    body.set_transform(fixed);
+                    let v = body.get_linear_velocity();
+                    if v.y < 0.0 {
+                        body.set_linear_velocity(v.x * 0.5, 0.0, v.z * 0.5);
+                    }
                 }
             }
         }
@@ -745,6 +765,10 @@ impl MmdRagdoll {
     }
 
     /// 更新地面高度（模型局部单位，仅独立世界模式使用）
+    pub fn ground_y(&self) -> f32 {
+        self.ground_y
+    }
+
     pub fn set_ground_y(&mut self, y: f32) {
         if self.shared_world.is_some() || (y - self.ground_y).abs() < 1e-4 {
             return;

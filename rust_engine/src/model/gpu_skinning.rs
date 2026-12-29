@@ -453,11 +453,13 @@ fn triangle_bones(
                 vertex_count: weights.len(),
             })?;
         let (source_bones, source_weights) = weight_components(weight);
-        for (&bone, &weight) in source_bones.iter().zip(source_weights.iter()) {
-            if weight > f32::EPSILON {
-                let bone = valid_bone(bone, bone_count);
-                if !bones.contains(&bone) {
-                    bones.push(bone);
+        if let Ok(quantized) = quantize_weights(vertex, source_weights) {
+            for (&bone, &qw) in source_bones.iter().zip(quantized.iter()) {
+                if qw > 0 {
+                    let bone = valid_bone(bone, bone_count);
+                    if !bones.contains(&bone) {
+                        bones.push(bone);
+                    }
                 }
             }
         }
@@ -498,10 +500,14 @@ fn encode_weight(
 fn weight_components(weight: &VertexWeight) -> ([i32; 4], [f32; 4]) {
     match weight {
         VertexWeight::Bdef1 { bone } => ([*bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
-        VertexWeight::Bdef2 { bones, weight } | VertexWeight::Sdef { bones, weight, .. } => (
-            [bones[0], bones[1], 0, 0],
-            [*weight, 1.0 - *weight, 0.0, 0.0],
-        ),
+        VertexWeight::Bdef2 { bones, weight } | VertexWeight::Sdef { bones, weight, .. } => {
+            let w = if weight.is_finite() {
+                weight.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            ([bones[0], bones[1], 0, 0], [w, 1.0 - w, 0.0, 0.0])
+        }
         VertexWeight::Bdef4 { bones, weights } | VertexWeight::Qdef { bones, weights } => {
             (*bones, *weights)
         }

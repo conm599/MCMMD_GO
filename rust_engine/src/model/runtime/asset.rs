@@ -43,6 +43,16 @@ impl MmdModel {
         } else {
             None
         };
+        let mut bone_manager_template = self.bone_manager.clone_with_new_id();
+        bone_manager_template.clear_physics_bone_indices();
+        bone_manager_template.clear_ragdoll_bone_indices();
+        bone_manager_template.reset_all_ik_enabled();
+        bone_manager_template.reset_all_transforms();
+        let mut morph_manager_template = self.morph_manager.clone_with_new_id();
+        morph_manager_template.reset_all_weights();
+        let initial_positions: Vec<Vec3> = self.vertices.iter().map(|v| v.position).collect();
+        let initial_normals: Vec<Vec3> = self.vertices.iter().map(|v| v.normal).collect();
+        let initial_uvs: Vec<Vec2> = self.vertices.iter().map(|v| v.uv).collect();
         Arc::new(PmxAsset {
             name: self.name.clone(),
             vertices: Arc::clone(&self.vertices),
@@ -53,11 +63,11 @@ impl MmdModel {
             texture_paths: Arc::clone(&self.texture_paths),
             rigid_bodies: Arc::clone(&self.rigid_bodies),
             joints: Arc::clone(&self.joints),
-            bone_manager_template: self.bone_manager.clone_with_new_id(),
-            morph_manager_template: self.morph_manager.clone_with_new_id(),
-            initial_positions: Arc::new(self.update_positions.clone()),
-            initial_normals: Arc::new(self.update_normals.clone()),
-            initial_uvs: Arc::new(self.update_uvs.clone()),
+            bone_manager_template,
+            morph_manager_template,
+            initial_positions: Arc::new(initial_positions),
+            initial_normals: Arc::new(initial_normals),
+            initial_uvs: Arc::new(initial_uvs),
             render_data_cache,
             default_gpu_topology: Mutex::new(default_gpu_topology),
         })
