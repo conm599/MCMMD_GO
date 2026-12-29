@@ -138,6 +138,21 @@ final class SettingsNumberEditor {
             }
             return true;
         }
+        // 允许 Ctrl+V 粘贴数字文本（逐字符过滤，遵守小数点与负号规则）
+        if (event.hasControlDown() && !event.hasAltDown() && event.key() == InputConstants.KEY_V) {
+            pendingSuppressChar = 0;
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.keyboardHandler != null) {
+                String clip = mc.keyboardHandler.getClipboard();
+                if (clip != null) {
+                    String trimmed = clip.trim();
+                    for (int i = 0; i < trimmed.length(); i++) {
+                        appendChar(trimmed.charAt(i));
+                    }
+                }
+            }
+            return true;
+        }
         // MC 26.3/26.4 基于 SDL3 TextInputManager：非 EditBox 自绘输入框默认不触发 charTyped，
         // 这里直接按 InputConstants 映射物理数字键（26.3/26.4 scancode 不连续，必须显式 switch）。
         // 同步记录 pendingSuppressChar，避免 GLFW 或输入法激活时随后触发的 charTyped 重复输入。

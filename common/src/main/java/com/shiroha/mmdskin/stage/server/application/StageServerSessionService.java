@@ -161,12 +161,14 @@ public final class StageServerSessionService {
                 if (sessionId.equals(playerSessions.get(sender.getUuid()))) {
                     playerSessions.remove(sender.getUuid());
                 }
+                cleanupIfEmpty(session);
             }
             case BUSY -> {
                 member.setState(StageMemberState.BUSY);
                 if (sessionId.equals(playerSessions.get(sender.getUuid()))) {
                     playerSessions.remove(sender.getUuid());
                 }
+                cleanupIfEmpty(session);
             }
         }
 
@@ -283,7 +285,7 @@ public final class StageServerSessionService {
 
     private void handleFrameSync(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = requireHostSession(sender.getUuid(), parseUUID(packet.sessionId));
-        if (session == null || packet.frame == null) {
+        if (session == null || packet.frame == null || !Float.isFinite(packet.frame) || packet.frame < 0.0F) {
             return;
         }
 
@@ -420,7 +422,9 @@ public final class StageServerSessionService {
 
     private void cleanupIfEmpty(StageServerSession session) {
         boolean hasAnyGuest = session.getMembers().values().stream()
-                .anyMatch(member -> !member.getUuid().equals(session.getHostId()));
+                .anyMatch(member -> !member.getUuid().equals(session.getHostId())
+                        && member.getState() != StageMemberState.DECLINED
+                        && member.getState() != StageMemberState.BUSY);
         if (!hasAnyGuest) {
             sessions.remove(session.getSessionId());
             playerSessions.remove(session.getHostId());

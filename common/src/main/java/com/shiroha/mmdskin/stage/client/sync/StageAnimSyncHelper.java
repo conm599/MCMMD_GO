@@ -161,33 +161,34 @@ public final class StageAnimSyncHelper {
     }
 
     private static void applyStageAnim(UUID playerUUID, PlayerModelResolver.Result resolved, StageDescriptor descriptor) {
-        cleanupRemoteStageAnim(playerUUID);
+        try (resolved) {
+            cleanupRemoteStageAnim(playerUUID);
 
-        File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
-        if (!stageDir.exists() || !stageDir.isDirectory()) {
-            logger.warn("[舞台同步] 本地没有舞台包: {}", descriptor.getPackName());
-            return;
+            File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
+            if (!stageDir.exists() || !stageDir.isDirectory()) {
+                logger.warn("[舞台同步] 本地没有舞台包: {}", descriptor.getPackName());
+                return;
+            }
+
+            long mergedAnim = loadAndMergeAnimations(stageDir, descriptor.getMotionFiles());
+            if (mergedAnim == 0) {
+                return;
+            }
+
+            MmdModelInstance model = resolved.model();
+            long modelHandle = model.handle();
+            MmdSkinRendererPlayerHelper.startStageAnimation(model, mergedAnim);
+
+            List<Long> tracked = new CopyOnWriteArrayList<>();
+            tracked.add(mergedAnim);
+            remoteStageAnims.put(playerUUID, tracked);
+            remoteStageModels.put(playerUUID, modelHandle);
+
+            MMDCameraController controller = MMDCameraController.getInstance();
+            if (controller.isActive()) {
+                ANIMATIONS.seekLayer(modelHandle, 0, controller.getCurrentFrame());
+            }
         }
-
-        long mergedAnim = loadAndMergeAnimations(stageDir, descriptor.getMotionFiles());
-        if (mergedAnim == 0) {
-            return;
-        }
-
-        MmdModelInstance model = resolved.model();
-        long modelHandle = model.handle();
-        MmdSkinRendererPlayerHelper.startStageAnimation(model, mergedAnim);
-
-        List<Long> tracked = new CopyOnWriteArrayList<>();
-        tracked.add(mergedAnim);
-        remoteStageAnims.put(playerUUID, tracked);
-        remoteStageModels.put(playerUUID, modelHandle);
-
-        MMDCameraController controller = MMDCameraController.getInstance();
-        if (controller.isActive()) {
-            ANIMATIONS.seekLayer(modelHandle, 0, controller.getCurrentFrame());
-        }
-        resolved.close();
     }
 
     private static long loadAndMergeAnimations(File stageDir, List<String> motionFiles) {

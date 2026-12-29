@@ -466,6 +466,9 @@ public final class MmdSettingsScreen extends Screen {
             g.text(font, tabName, x + (hasMod ? 13 : 9), tabBarY + 9, isOn ? COL_TEXT : (hover ? COL_TEXT : COL_DIM), false);
             String tid = tab.id();
             addClippedClick(x, tabBarY, tw, TAB_H, shellX + 1, tabBarY, shellW - 2, TAB_H, () -> {
+                if (numberEditor.isEditing()) {
+                    numberEditor.cancel();
+                }
                 activeTabId = tid;
                 lastQuery = "";
                 if (searchBox != null) {
@@ -967,7 +970,7 @@ public final class MmdSettingsScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (activeSlider != null) {
+        if (activeSlider != null && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             activeSlider.apply(event.x(), workingData);
             return true;
         }
