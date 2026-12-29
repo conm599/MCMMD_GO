@@ -255,8 +255,8 @@ public final class MobReplacementPickerScreen extends Screen {
                 filteredModels.add(modelName);
             }
         }
-        if (selectedModel != null && !filteredModels.contains(selectedModel)) {
-            selectedModel = filteredModels.isEmpty() ? null : filteredModels.get(0);
+        if (selectedModel == null && !filteredModels.isEmpty()) {
+            selectedModel = filteredModels.get(0);
         }
     }
 

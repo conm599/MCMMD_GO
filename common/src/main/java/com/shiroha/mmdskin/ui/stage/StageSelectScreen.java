@@ -303,10 +303,11 @@ public class StageSelectScreen extends Screen {
         int footerHeight = facade.isSessionMember() ? GUEST_FOOTER_HEIGHT : HOST_FOOTER_HEIGHT;
         footerTop = leftPanelY + leftPanelHeight - footerHeight;
         packListTop = leftPanelY + HEADER_HEIGHT + SECTION_GAP;
-        motionHeaderY = leftPanelY + Math.max(92, (leftPanelHeight - footerHeight - HEADER_HEIGHT) / 2 + HEADER_HEIGHT);
-        packListBottom = motionHeaderY - SECTION_GAP;
+        int middleRoom = Math.max(0, footerTop - packListTop - 16 - SECTION_GAP * 2);
+        motionHeaderY = packListTop + middleRoom / 2 + SECTION_GAP;
+        packListBottom = Math.max(packListTop, motionHeaderY - SECTION_GAP);
         motionListTop = motionHeaderY + 16;
-        motionListBottom = footerTop - SECTION_GAP;
+        motionListBottom = Math.max(motionListTop, footerTop - SECTION_GAP);
 
         footerButtonY = footerTop + footerHeight - BUTTON_HEIGHT - 8;
         footerButtonWidth = (LEFT_PANEL_WIDTH - 24) / 2;

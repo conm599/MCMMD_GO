@@ -100,6 +100,9 @@ public class MorphWheelScreen extends AbstractWheelScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (this.getChildAt(event.x(), event.y()).isPresent()) {
+            return super.mouseClicked(event, doubleClick);
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && selectedSlot >= 0 && selectedSlot < morphSlots.size()) {
             executeMorph(morphSlots.get(selectedSlot));
             if (triggerKey == null) {

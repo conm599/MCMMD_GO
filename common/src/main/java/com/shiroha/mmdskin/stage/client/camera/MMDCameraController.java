@@ -258,6 +258,7 @@ public class MMDCameraController {
         }
 
         this.cinematicMode = cinematic;
+        this.modelName = modelName;
         this.cameraHeightOffset = heightOffset;
 
         if (cinematic) {
@@ -913,6 +914,7 @@ public class MMDCameraController {
             this.watchingHostUUID = null;
         } else {
             sessionPort.stopWatchingStageOnly();
+            this.watchingHostUUID = null;
             this.waitingForHost = true;
         }
         

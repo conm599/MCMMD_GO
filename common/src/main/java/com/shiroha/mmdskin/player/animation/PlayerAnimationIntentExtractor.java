@@ -37,19 +37,28 @@ public final class PlayerAnimationIntentExtractor {
         if (player == null) {
             return MmdAnimationIntent.none();
         }
-        int effectiveHurtTime = player.getHealth() > 0.0F ? Math.max(0, player.hurtTime) : 0;
+        boolean dying = player.isDeadOrDying() || player.getHealth() <= 0.0F;
+        int effectiveHurtTime = !dying ? Math.max(0, player.hurtTime) : 0;
+        boolean allowSneakOverlay = !dying
+                && player.isShiftKeyDown()
+                && !player.isVisuallyCrawling()
+                && !player.isSwimming()
+                && !player.isFallFlying()
+                && !player.isSleeping()
+                && !player.isPassenger()
+                && !player.onClimbable();
         return new MmdAnimationIntent(
                 resolveBaseState(player).propertyName,
                 resolveAction(player),
-                player.isShiftKeyDown() && !player.isVisuallyCrawling()
-                        ? EntityAnimState.State.Sneak.propertyName : null,
+                allowSneakOverlay ? EntityAnimState.State.Sneak.propertyName : null,
                 HURT_ANIMATION,
                 false,
                 effectiveHurtTime);
     }
 
     private static EntityAnimState.State resolveBaseState(AbstractClientPlayer player) {
-        boolean airSuppressed = player.getHealth() == 0.0F
+        boolean dying = player.isDeadOrDying() || player.getHealth() <= 0.0F;
+        boolean airSuppressed = dying
                 || player.isFallFlying()
                 || player.isSleeping()
                 || player.isPassenger()
@@ -59,17 +68,17 @@ public final class PlayerAnimationIntentExtractor {
                 || player.isInWater();
         boolean jumping = JUMP_TRACKER.isJumping(
                 player.getUUID(), player.onGround(), player.getY() - player.yo, airSuppressed);
-        if (player.getHealth() == 0.0F) return EntityAnimState.State.Die;
+        if (dying) return EntityAnimState.State.Die;
         if (player.isFallFlying()) return EntityAnimState.State.ElytraFly;
         if (player.isSleeping()) return EntityAnimState.State.Sleep;
         if (player.isPassenger()) return resolveRidingState(player);
         if (player.isSwimming()) return EntityAnimState.State.Swim;
         if (player.onClimbable()) return resolveClimbingState(player);
         if (jumping && shouldPlayAirAnimation()) return EntityAnimState.State.Air;
-        if (player.isSprinting() && !player.isShiftKeyDown()) return EntityAnimState.State.Sprint;
         if (player.isVisuallyCrawling()) {
             return hasMovement(player) ? EntityAnimState.State.Crawl : EntityAnimState.State.LieDown;
         }
+        if (player.isSprinting() && !player.isShiftKeyDown()) return EntityAnimState.State.Sprint;
         if (hasMovement(player)) return EntityAnimState.State.Walk;
         return EntityAnimState.State.Idle;
     }
@@ -141,7 +150,8 @@ public final class PlayerAnimationIntentExtractor {
         String alternate = candidates.size() > 1 ? candidates.get(1) : null;
         String trigger = using ? resolveUseTriggerAnimationName(useAnimation) : null;
         if (trigger != null) {
-            return MmdAnimationIntent.Action.play(trigger, itemAnimation, alternate != null ? alternate : fallback, false);
+            String safeFallback = (useAnimation == ItemUseAnimation.BOW) ? null : fallback;
+            return MmdAnimationIntent.Action.play(trigger, itemAnimation, alternate != null ? alternate : safeFallback, false);
         }
         return MmdAnimationIntent.Action.play(itemAnimation, alternate, fallback, !using && !swordSwing);
     }

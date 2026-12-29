@@ -80,6 +80,9 @@ public class ActionWheelScreen extends AbstractWheelScreen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (this.getChildAt(event.x(), event.y()).isPresent()) {
+            return super.mouseReleased(event);
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && selectedSlot >= 0 && selectedSlot < actionSlots.size()) {
             ActionSlot slot = actionSlots.get(selectedSlot);
             executeAction(slot);
