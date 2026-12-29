@@ -474,6 +474,12 @@ public class ModelSettingsScreen extends Screen {
     }
 
     private static String truncate(String s, int max) {
-        return s.length() > max ? s.substring(0, max - 2) + ".." : s;
+        if (s == null || max <= 0) {
+            return "";
+        }
+        if (s.length() <= max) {
+            return s;
+        }
+        return max <= 2 ? s.substring(0, max) : s.substring(0, max - 2) + "..";
     }
 }

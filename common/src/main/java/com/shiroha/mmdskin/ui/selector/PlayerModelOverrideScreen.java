@@ -313,7 +313,7 @@ public final class PlayerModelOverrideScreen extends Screen {
         nameBox.setBordered(false);
         nameBox.setTextColor(TranslucentTrayChrome.BODY_TEXT);
         nameBox.setTextColorUneditable(TranslucentTrayChrome.MUTED_TEXT);
-        nameBox.setSuggestion(Component.translatable("gui.mmdskin.override.player_name.hint").getString());
+        nameBox.setHint(Component.translatable("gui.mmdskin.override.player_name.hint"));
         nameBox.setValue(query);
         nameBox.setResponder(value -> {
             // 输入框用于填写玩家名而非筛选模型列表；保留已选模型和滚动位置，避免打字、TAB 补全或窗口缩放时被清空。
@@ -324,7 +324,8 @@ public final class PlayerModelOverrideScreen extends Screen {
 
     private void updateLayout() {
         int panelWidth = Math.clamp(Math.round(this.width * 0.24f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-        int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
+        int availableHeight = Math.max(80, this.height - WINDOW_MARGIN * 2);
+        int panelHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, availableHeight), availableHeight);
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 

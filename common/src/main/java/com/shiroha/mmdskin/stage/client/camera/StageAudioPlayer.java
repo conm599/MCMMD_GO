@@ -77,6 +77,11 @@ public class StageAudioPlayer {
             return false;
         }
         
+        if (pcm.sampleRate <= 0 || pcm.channels <= 0 || pcm.bitsPerSample <= 0) {
+            logger.error("[StageAudio] 非法 PCM 参数: rate={}, ch={}, bits={}", pcm.sampleRate, pcm.channels, pcm.bitsPerSample);
+            MemoryUtil.memFree(pcm.data);
+            return false;
+        }
         int alFormat = getAlFormat(pcm.channels, pcm.bitsPerSample);
         if (alFormat == 0) {
             logger.error("[StageAudio] 不支持的 PCM 格式: ch={}, bits={}", pcm.channels, pcm.bitsPerSample);
@@ -102,10 +107,6 @@ public class StageAudioPlayer {
         AL10.alSourcei(alSource, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
         AL10.alSource3f(alSource, AL10.AL_POSITION, 0, 0, 0);
 
-        if (pcm.sampleRate <= 0 || pcm.channels <= 0) {
-            MemoryUtil.memFree(pcm.data);
-            return false;
-        }
         int totalSamples = pcm.data.remaining() / (pcm.channels * (pcm.bitsPerSample / 8));
         durationSeconds = (float) totalSamples / pcm.sampleRate;
 

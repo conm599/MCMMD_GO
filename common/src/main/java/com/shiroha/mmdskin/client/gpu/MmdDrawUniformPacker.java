@@ -48,9 +48,9 @@ final class MmdDrawUniformPacker implements AutoCloseable {
             b.mesh().meshId, b.textureViewKey(), b.sequence());
 
     /**
-     * UBO 槽位的**步长**（不是内容大小）。内容固定 240 字节，但槽位偏移必须按设备的
+     * UBO 槽位的**步长**（不是内容大小）。内容固定 256 字节，但槽位偏移必须按设备的
      * {@code minUniformBufferOffsetAlignment} 对齐——vanilla 的
-     * {@code DynamicGpuDataStorageMapped} 就是这么取整的（内容 240、步长 256）。
+     * {@code DynamicGpuDataStorageMapped} 就是这么取整的。
      * 步长不对齐时第 2 个 draw 之后的偏移不是对齐倍数，同帧多个模型的材质参数会串台。
      */
     private int uniformStride;
