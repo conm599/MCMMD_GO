@@ -154,6 +154,12 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQu
         if cmd_count == 0 {
             return Ok(0);
         }
+        if cmd_meta_buffer.is_null() || buffer.is_null() {
+            return Err(BridgeError::NotDirectBuffer);
+        }
+        let meta_bytes = (cmd_count as usize)
+            .checked_mul(16)
+            .ok_or(BridgeError::SizeOverflow)?;
         let model = NATIVE_RUNTIME.model(ModelHandle::from_raw(raw_model)?)?;
         let model = model.lock()?;
         let cmd_meta_ptr = env
@@ -165,8 +171,14 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_copyIrisQu
         let cmd_meta_cap = env
             .get_direct_buffer_capacity(&cmd_meta_buffer)
             .map_err(|e| BridgeError::InvalidData(format!("cmd_meta capacity error: {e}")))?;
-        // 拷贝元信息到独立 Vec，彻底避免与输出 DirectByteBuffer 指向重叠内存造成 aliasing UB
-        let cmd_meta = unsafe { slice::from_raw_parts(cmd_meta_ptr, cmd_meta_cap) }.to_vec();
+        if cmd_meta_cap < meta_bytes {
+            return Err(BridgeError::InvalidData(format!(
+                "cmd_meta buffer too small: {} < {}",
+                cmd_meta_cap, meta_bytes
+            )));
+        }
+        // 仅拷贝实际所需的 cmd_count * 16 字节，避免大复用 staging 全量分配拷贝，同时避免与输出重叠 UB
+        let cmd_meta = unsafe { slice::from_raw_parts(cmd_meta_ptr, meta_bytes) }.to_vec();
         with_direct_buffer(&env, &buffer, |destination| {
             copy_iris_quads_batch(
                 &model,

@@ -172,6 +172,22 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetSeatBon
 
 // 获取所有骨骼名称（JSON 数组格式）
 #[no_mangle]
+fn escape_json_str(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetBoneNames(
     env: JNIEnv,
     _class: JClass,
@@ -185,7 +201,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetBoneNam
             let mut names = Vec::with_capacity(bone_count);
             for i in 0..bone_count {
                 if let Some(bone) = m.bone_manager.get_bone(i) {
-                    names.push(format!("\"{}\"", bone.name.replace('"', "\\\"")));
+                    names.push(format!("\"{}\"", escape_json_str(&bone.name)));
                 }
             }
             Ok(format!("[{}]", names.join(",")))

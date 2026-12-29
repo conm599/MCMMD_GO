@@ -191,7 +191,12 @@ impl IkSolver {
                 continue;
             }
 
-            let angle = angle.clamp(-self.config.limit_angle, self.config.limit_angle);
+            let safe_limit_angle = if self.config.limit_angle.is_finite() {
+                self.config.limit_angle.abs()
+            } else {
+                0.0
+            };
+            let angle = angle.clamp(-safe_limit_angle, safe_limit_angle);
             let axis = target_vec.cross(ik_vec).normalize_or_zero();
 
             if axis.length_squared() < 1e-8 {
@@ -213,16 +218,22 @@ impl IkSolver {
                 let rot_mat = Mat3::from_quat(chain_rot);
                 let euler = Self::decompose_rotation(rot_mat, chain_states[chain_idx].prev_angle);
 
-                // 限制到角度范围
+                // 限制到角度范围（防御 PMX 反序/非有限限制导致 f32::clamp panic）
+                let safe_axis = |v: f32, a: f32, b: f32| {
+                    if !v.is_finite() || !a.is_finite() || !b.is_finite() {
+                        return 0.0;
+                    }
+                    v.clamp(a.min(b), a.max(b))
+                };
                 let mut clamped = Vec3::new(
-                    euler.x.clamp(link.limit_min.x, link.limit_max.x),
-                    euler.y.clamp(link.limit_min.y, link.limit_max.y),
-                    euler.z.clamp(link.limit_min.z, link.limit_max.z),
+                    safe_axis(euler.x, link.limit_min.x, link.limit_max.x),
+                    safe_axis(euler.y, link.limit_min.y, link.limit_max.y),
+                    safe_axis(euler.z, link.limit_min.z, link.limit_max.z),
                 );
 
                 // 增量限制
                 let delta = clamped - chain_states[chain_idx].prev_angle;
-                let limit = Vec3::splat(self.config.limit_angle);
+                let limit = Vec3::splat(safe_limit_angle);
                 clamped = delta.clamp(-limit, limit) + chain_states[chain_idx].prev_angle;
 
                 chain_states[chain_idx].prev_angle = clamped;
@@ -284,10 +295,15 @@ impl IkSolver {
             return;
         }
 
+        let safe_limit_angle = if self.config.limit_angle.is_finite() {
+            self.config.limit_angle.abs()
+        } else {
+            0.0
+        };
         let dot = target_vec.dot(ik_vec).clamp(-1.0, 1.0);
         let angle = dot
             .acos()
-            .clamp(-self.config.limit_angle, self.config.limit_angle);
+            .clamp(-safe_limit_angle, safe_limit_angle);
 
         // 测试两个方向
         let rot_pos = Quat::from_axis_angle(rotate_axis, angle);
@@ -323,13 +339,17 @@ impl IkSolver {
             }
         }
 
-        // 限制角度
-        let (limit_min, limit_max) = match axis_index {
+        // 限制角度（防御 PMX 反序/非有限限制）
+        let (raw_min, raw_max) = match axis_index {
             0 => (link.limit_min.x, link.limit_max.x),
             1 => (link.limit_min.y, link.limit_max.y),
             _ => (link.limit_min.z, link.limit_max.z),
         };
-        new_angle = new_angle.clamp(limit_min, limit_max);
+        if raw_min.is_finite() && raw_max.is_finite() && new_angle.is_finite() {
+            new_angle = new_angle.clamp(raw_min.min(raw_max), raw_min.max(raw_max));
+        } else {
+            new_angle = 0.0;
+        }
         chain_states[chain_idx].plane_mode_angle = new_angle;
 
         let p = bones[link_idx].parent_rest_rotation;
