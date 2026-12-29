@@ -64,9 +64,6 @@ dependencies {
 	// Fabric API
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-	// Cloth Config API - 配置界面
-	implementation "me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}"
-
 	// JLayer - MP3 解码器（舞台模式音频播放），运行时由本平台包私有化
 	implementation "javazoom:jlayer:1.0.1"
 	include "javazoom:jlayer:1.0.1"

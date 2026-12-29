@@ -316,7 +316,7 @@ public final class ConfigManager {
     }
 
     public static float getRagdollJointStrength() {
-        return provider != null ? provider.getRagdollJointStrength() : 1.40f;
+        return provider != null ? provider.getRagdollJointStrength() : 1.20f;
     }
 
     public static boolean isHideDeathPoof() {

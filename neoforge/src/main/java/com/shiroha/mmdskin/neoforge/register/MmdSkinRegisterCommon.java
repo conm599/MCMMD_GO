@@ -50,7 +50,7 @@ public class MmdSkinRegisterCommon {
     }
 
     public static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MmdSkin.MOD_ID);
+        PayloadRegistrar registrar = event.registrar(MmdSkin.MOD_ID).optional();
         registrar.playBidirectional(
             MmdSkinPayload.TYPE,
             MmdSkinPayload.CODEC,
@@ -95,11 +95,16 @@ public class MmdSkinRegisterCommon {
                     if (player.hasDisconnected()) {
                         return;
                     }
-                    applyPlayerViewpointSync(player, spec);
-                    String ackPayload = spec.reset()
+                    MinecraftServer server = player.level().getServer();
+                    boolean allowReachScaling = (server != null && server.isSingleplayer()) || player.canUseGameMasterBlocks();
+                    ViewpointSyncState.SyncSpec appliedSpec = allowReachScaling || spec.reset()
+                            ? spec
+                            : new ViewpointSyncState.SyncSpec(false, spec.viewpointHeight(), 1.0F);
+                    applyPlayerViewpointSync(player, appliedSpec);
+                    String ackPayload = appliedSpec.reset()
                             ? ViewpointSyncState.RESET_PAYLOAD
                             : ViewpointSyncState.encodeSyncPayload(
-                                    spec.viewpointHeight(), spec.reachMultiplier());
+                                    appliedSpec.viewpointHeight(), appliedSpec.reachMultiplier());
                     PacketDistributor.sendToPlayer(player,
                             MmdSkinPayload.createString(NetworkOpCode.VIEWPOINT_SYNC, realUUID, ackPayload));
                 });

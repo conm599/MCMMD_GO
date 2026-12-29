@@ -25,12 +25,5 @@ versionRange = "${minecraft_version_range}"
 ordering = "NONE"
 side = "BOTH"
 
-[[dependencies.mmdskin]]
-modId = "cloth_config"
-type = "required"
-versionRange = "*"
-ordering = "NONE"
-side = "CLIENT"
-
 [[mixins]]
 config = "mmdskin-neoforge.mixins.json"

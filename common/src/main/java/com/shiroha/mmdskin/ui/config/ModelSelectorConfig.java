@@ -36,37 +36,40 @@ public class ModelSelectorConfig {
     private void load() {
         File configFile = PathConstants.getModelSelectorConfigFile();
 
-        if (configFile.exists()) {
-            int retryCount = 0;
-            int maxRetries = 3;
-
-            while (retryCount < maxRetries) {
-                try (Reader reader = new InputStreamReader(new FileInputStream(configFile), java.nio.charset.StandardCharsets.UTF_8)) {
-                    data = gson.fromJson(reader, ConfigData.class);
-
-                    if (data == null || data.playerModels == null) {
-                        throw new IOException("配置数据无效");
-                    }
-
-                    if (data.quickModelSlots == null) {
-                        data.quickModelSlots = new ConcurrentHashMap<>();
-                    }
-
-                    return;
-                } catch (Exception e) {
-                    retryCount++;
-                    logger.warn("加载模型选择配置失败 (尝试 {}/{}): {}", retryCount, maxRetries, e.getMessage());
-
-                    if (retryCount >= maxRetries) {
-                        logger.error("配置加载失败，使用默认配置", e);
-                        data = new ConfigData();
-                        saveInternal(true);
-                    }
-                }
-            }
-        } else {
+        if (!configFile.exists()) {
             data = new ConfigData();
             saveInternal(true);
+            return;
+        }
+
+        try (Reader reader = new InputStreamReader(new FileInputStream(configFile), java.nio.charset.StandardCharsets.UTF_8)) {
+            ConfigData loaded = gson.fromJson(reader, ConfigData.class);
+            if (loaded == null || loaded.playerModels == null) {
+                throw new com.google.gson.JsonSyntaxException("配置数据无效");
+            }
+            if (loaded.quickModelSlots == null) {
+                loaded.quickModelSlots = new ConcurrentHashMap<>();
+            }
+            data = loaded;
+        } catch (com.google.gson.JsonParseException e) {
+            backupCorruptConfig(configFile, e);
+            logger.error("模型选择配置 JSON 损坏，已备份原文件并使用内存默认值（不覆盖原文件）", e);
+            data = new ConfigData();
+        } catch (Exception e) {
+            logger.error("加载模型选择配置失败，使用内存默认值（不覆盖原文件）: {}", e.getMessage());
+            data = new ConfigData();
+        }
+    }
+
+    private void backupCorruptConfig(File configFile, Exception cause) {
+        try {
+            java.nio.file.Path source = configFile.toPath();
+            java.nio.file.Path backup = source.resolveSibling(
+                    configFile.getName() + ".corrupt." + System.currentTimeMillis() + ".bak");
+            java.nio.file.Files.copy(source, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            logger.warn("已备份损坏的模型选择配置至: {} (原因: {})", backup, cause.getMessage());
+        } catch (IOException backupError) {
+            logger.warn("备份损坏的模型选择配置失败: {}", backupError.getMessage());
         }
     }
 

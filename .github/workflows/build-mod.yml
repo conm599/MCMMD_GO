@@ -76,7 +76,7 @@ jobs:
             fi
 
             local art_id
-            art_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${cached}&per_page=10"               --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+            art_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${cached}&per_page=100"               --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
             if [ -z "${art_id}" ]; then
               echo "MISS  ${name} (${cached})"
               return 1
@@ -856,7 +856,20 @@ jobs:
   # ==================== Java 模组构建（通用版：包含所有平台） ====================
   build-java-universal:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64]
-    if: ${{ !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: >-
+      ${{
+        !cancelled()
+        && needs.prepare-natives.result == 'success'
+        && (needs.prepare-natives.outputs.has_windows_x64 == 'true' || needs.build-rust-windows-x64.result == 'success')
+        && (needs.prepare-natives.outputs.has_windows_arm64 == 'true' || needs.build-rust-windows-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_x64 == 'true' || needs.build-rust-linux-x64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_arm64 == 'true' || needs.build-rust-linux-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_loongarch64 == 'true' || needs.build-rust-linux-loongarch64.result == 'success')
+        && (needs.prepare-natives.outputs.has_linux_riscv64 == 'true' || needs.build-rust-linux-riscv64.result == 'success')
+        && (needs.prepare-natives.outputs.has_macos == 'true' || needs.build-rust-macos-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_android_arm64 == 'true' || needs.build-rust-android-arm64.result == 'success')
+        && (needs.prepare-natives.outputs.has_android_amd64 == 'true' || needs.build-rust-android-amd64.result == 'success')
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -879,6 +892,35 @@ jobs:
 
       - name: Copy ALL natives to resources
         run: |
+          set -euo pipefail
+          required_files=(
+            "native-libs/native-windows-x64/mmd_engine.dll"
+            "native-libs/native-windows-arm64/mmd_engine.dll"
+            "native-libs/native-linux-x64/libmmd_engine.so"
+            "native-libs/native-linux-arm64/libmmd_engine.so"
+            "native-libs/native-linux-loongarch64/libmmd_engine.so"
+            "native-libs/native-linux-riscv64/libmmd_engine.so"
+            "native-libs/native-macos-x64/libmmd_engine.dylib"
+            "native-libs/native-macos-arm64/libmmd_engine.dylib"
+          )
+          missing=0
+          for req in "${required_files[@]}"; do
+            if [ ! -s "${req}" ]; then
+              echo "::error::Missing native artifact file: ${req}"
+              missing=1
+            fi
+          done
+          for req_dir in "native-libs/native-android-arm64" "native-libs/native-android-amd64"; do
+            if ! ls "${req_dir}"/*.so >/dev/null 2>&1; then
+              echo "::error::Missing Android native .so files in: ${req_dir}"
+              missing=1
+            fi
+          done
+          if [ "${missing}" -ne 0 ]; then
+            echo "Available downloaded native artifacts:"
+            find native-libs -maxdepth 3 -type f | sort || true
+            exit 1
+          fi
           mkdir -p common/src/main/resources/natives/windows-x64
           mkdir -p common/src/main/resources/natives/windows-arm64
           mkdir -p common/src/main/resources/natives/linux-x64

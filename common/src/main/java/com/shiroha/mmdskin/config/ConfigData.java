@@ -201,6 +201,13 @@ public class ConfigData {
             }
             return config;
         } catch (Exception e) {
+            try {
+                Path backup = configFile.resolveSibling("config.json.corrupt." + System.currentTimeMillis() + ".bak");
+                Files.copy(configFile, backup, StandardCopyOption.REPLACE_EXISTING);
+                LOGGER.warn("已备份损坏的配置文件至: {}", backup);
+            } catch (IOException backupError) {
+                LOGGER.warn("备份损坏的配置文件失败: {}", backupError.getMessage());
+            }
             LOGGER.error("配置加载失败，使用默认配置: {}", e.getMessage());
             return new ConfigData();
         }
@@ -233,6 +240,10 @@ public class ConfigData {
     }
 
     public void copyTo(ConfigData other) {
+        if (other == null) {
+            return;
+        }
+        this.normalize();
         ConfigData copy = GSON.fromJson(GSON.toJson(this), ConfigData.class);
         try {
             for (var field : ConfigData.class.getDeclaredFields()) {
@@ -284,6 +295,14 @@ public class ConfigData {
         toonOutlineG = Float.isFinite(toonOutlineG) ? clamp(toonOutlineG, 0.0f, 1.0f) : 0.08f;
         toonOutlineB = Float.isFinite(toonOutlineB) ? clamp(toonOutlineB, 0.0f, 1.0f) : 0.12f;
         maxPhysicsModelsPerFrame = Math.max(1, Math.min(64, maxPhysicsModelsPerFrame));
+        physicsGravityY = Float.isFinite(physicsGravityY) ? clamp(physicsGravityY, -200.0f, 0.0f) : -98.0f;
+        physicsFps = Float.isFinite(physicsFps) ? clamp(physicsFps, 30.0f, 120.0f) : 60.0f;
+        physicsInertiaStrength = Float.isFinite(physicsInertiaStrength) ? clamp(physicsInertiaStrength, 0.0f, 2.0f) : 0.5f;
+        physicsMaxLinearVelocity = Float.isFinite(physicsMaxLinearVelocity) ? clamp(physicsMaxLinearVelocity, 1.0f, 100.0f) : 20.0f;
+        physicsMaxAngularVelocity = Float.isFinite(physicsMaxAngularVelocity) ? clamp(physicsMaxAngularVelocity, 1.0f, 100.0f) : 20.0f;
+        physicsArmAvoidanceDistance = Float.isFinite(physicsArmAvoidanceDistance) ? clamp(physicsArmAvoidanceDistance, -0.35f, 0.80f) : 0.6f;
+        firstPersonCameraForwardOffset = Float.isFinite(firstPersonCameraForwardOffset) ? clamp(firstPersonCameraForwardOffset, -2.0f, 2.0f) : 0.0f;
+        firstPersonCameraVerticalOffset = Float.isFinite(firstPersonCameraVerticalOffset) ? clamp(firstPersonCameraVerticalOffset, -2.0f, 2.0f) : 0.0f;
         physicsMaxSubstepCount = Math.max(1, Math.min(15, physicsMaxSubstepCount));
         physicsLodMaxDistance = Float.isFinite(physicsLodMaxDistance)
                 ? clamp(physicsLodMaxDistance, 0.0f, 256.0f)
@@ -303,7 +322,7 @@ public class ConfigData {
         corpseKeepRadius = Double.isFinite(corpseKeepRadius)
                 ? clamp((float) corpseKeepRadius, 8.0f, 256.0f)
                 : 48.0;
-        corpseKeepSeconds = Math.max(5L, corpseKeepSeconds);
+        corpseKeepSeconds = Math.max(5L, Math.min(3600L, corpseKeepSeconds));
         maxCorpses = Math.max(1, Math.min(64, maxCorpses));
         ragdollJointStrength = Float.isFinite(ragdollJointStrength)
                 ? clamp(ragdollJointStrength, 0.3f, 4.0f)
