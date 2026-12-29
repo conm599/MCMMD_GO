@@ -258,6 +258,24 @@ public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseabl
         long nowMillis = clock.millis();
         long frameSnapshot = currentFrame;
         long protectedTick = tickId - 1L;
+        // 顺带清理长期加载失败、无 pending 任务且已过退避窗口的空 Entry，避免无界 Map 泄漏
+        entries.entrySet().removeIf(candidate -> {
+            Entry entry = candidate.getValue();
+            if (entry.instance != null || entry.pending != null || entry.leases.get() != 0) {
+                return false;
+            }
+            if (nowMillis <= entry.retryAfterMillis || nowMillis - entry.lastAccessMillis < EVICT_GRACE_MILLIS) {
+                return false;
+            }
+            synchronized (entry) {
+                if (entry.instance == null && entry.pending == null && entry.leases.get() == 0
+                        && nowMillis > entry.retryAfterMillis) {
+                    entry.retired = true;
+                    return true;
+                }
+                return false;
+            }
+        });
         candidates.removeIf(candidate -> {
             Entry entry = candidate.getValue();
             return entry.instance == null

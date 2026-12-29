@@ -173,20 +173,26 @@ public final class MmdRenderPipelines {
         return validateAndActivate(device, (ShaderSource) null);
     }
 
+    private static final Object RELOAD_LOCK = new Object();
+
     public static boolean validateAndActivate(GpuDevice device, ShaderSource shaderSource) {
-        Map<RenderPipeline, CompiledRenderPipeline> compiled = new HashMap<>();
-        boolean valid = shaderSource != null
-                && compile(device, shaderSource, CPU_PIPELINES.values(), compiled);
-        boolean validGpu = shaderSource != null
-                && compile(device, shaderSource, GPU_PIPELINES.values(), compiled);
-        // 先原子发布新快照，再让渲染线程看到：反过来的话渲染线程可能拿到半更新状态。
-        compiledPipelines = Map.copyOf(compiled);
-        ready = valid;
-        gpuReady = validGpu;
-        if (!valid) {
-            LOGGER.error("MMD 管线编译失败，本次回退原版渲染（检查 mmdskin 着色器是否与 MC 26.2 的 UBO 规范匹配）");
+        synchronized (RELOAD_LOCK) {
+            Map<RenderPipeline, CompiledRenderPipeline> compiled = new HashMap<>();
+            boolean valid = shaderSource != null
+                    && compile(device, shaderSource, CPU_PIPELINES.values(), compiled);
+            boolean validGpu = shaderSource != null
+                    && compile(device, shaderSource, GPU_PIPELINES.values(), compiled);
+            // 先原子发布新快照，再让渲染线程看到：反过来的话渲染线程可能拿到半更新状态。
+            compiledPipelines = Map.copyOf(compiled);
+            ready = valid;
+            gpuReady = validGpu;
+            if (valid) {
+                loggedMissingPipelines.clear();
+            } else {
+                LOGGER.error("MMD 管线编译失败，本次回退原版渲染（检查 mmdskin 着色器是否与 MC 26.2 的 UBO 规范匹配）");
+            }
+            return valid;
         }
-        return valid;
     }
 
     /**

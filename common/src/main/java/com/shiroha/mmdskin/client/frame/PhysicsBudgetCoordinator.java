@@ -15,10 +15,10 @@ import java.util.Set;
 public final class PhysicsBudgetCoordinator {
     public static final double VISIBLE_HYSTERESIS_FACTOR = 0.80D;
 
-    /** 物理配额排序：本地玩家优先，其余活体与未休眠尸体按带迟滞距离竞争。 */
+    /** 物理配额排序：本地玩家优先，其余活体与未休眠尸体按真实距离竞争（不受可见迟滞影响）。 */
     private static final Comparator<Candidate> BUDGET_ORDER = Comparator
             .comparing((Candidate c) -> !c.priority())
-            .thenComparingDouble(Candidate::sortDistanceSquared)
+            .thenComparingDouble(Candidate::distanceSquared)
             .thenComparingLong(Candidate::modelInstanceId);
 
     /** 可见名额排序：与 FrameRenderQueue.TRUNCATE_ORDER 对齐，本地玩家/活体永远优先于尸体。 */
@@ -28,6 +28,7 @@ public final class PhysicsBudgetCoordinator {
             .thenComparingDouble(Candidate::sortDistanceSquared)
             .thenComparingLong(Candidate::modelInstanceId);
 
+    private final java.util.Map<Long, Candidate> candidatesById = new java.util.LinkedHashMap<>();
     private final List<Candidate> candidates = new ArrayList<>();
     private final Set<Long> allowedIds = new HashSet<>();
     private final Set<Long> visibleAllowedIds = new HashSet<>();
@@ -44,6 +45,7 @@ public final class PhysicsBudgetCoordinator {
     public void beginFrame(int maxPhysicsModelsPerFrame, int maxVisibleModelsPerFrame) {
         currentLimit = maxPhysicsModelsPerFrame;
         visibleLimit = maxVisibleModelsPerFrame;
+        candidatesById.clear();
         candidates.clear();
     }
 
@@ -61,7 +63,17 @@ public final class PhysicsBudgetCoordinator {
         double sortDist = wasVisible && safeDist < Double.MAX_VALUE
                 ? safeDist * VISIBLE_HYSTERESIS_FACTOR
                 : safeDist;
-        candidates.add(new Candidate(modelInstanceId, safeDist, sortDist, priority, corpse));
+        Candidate existing = candidatesById.get(modelInstanceId);
+        if (existing != null) {
+            candidatesById.put(modelInstanceId, new Candidate(
+                    modelInstanceId,
+                    Math.min(existing.distanceSquared(), safeDist),
+                    Math.min(existing.sortDistanceSquared(), sortDist),
+                    existing.priority() || priority,
+                    existing.corpse() && corpse));
+        } else {
+            candidatesById.put(modelInstanceId, new Candidate(modelInstanceId, safeDist, sortDist, priority, corpse));
+        }
     }
 
     public boolean isAllowed(long modelInstanceId) {
@@ -93,6 +105,8 @@ public final class PhysicsBudgetCoordinator {
     }
 
     public void finishFrame() {
+        candidates.clear();
+        candidates.addAll(candidatesById.values());
         allowedIds.clear();
         visibleAllowedIds.clear();
         ranks.clear();
@@ -125,6 +139,7 @@ public final class PhysicsBudgetCoordinator {
     }
 
     public void reset() {
+        candidatesById.clear();
         candidates.clear();
         allowedIds.clear();
         visibleAllowedIds.clear();

@@ -171,7 +171,6 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetSeatBon
 }
 
 // 获取所有骨骼名称（JSON 数组格式）
-#[no_mangle]
 fn escape_json_str(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -188,6 +187,7 @@ fn escape_json_str(raw: &str) -> String {
     out
 }
 
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_GetBoneNames(
     env: JNIEnv,
     _class: JClass,

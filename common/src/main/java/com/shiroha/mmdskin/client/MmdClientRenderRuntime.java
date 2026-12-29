@@ -211,6 +211,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
         frameUpdater.clearPendingPostPhysics();
         frameQueue.clear();
         firstPerson.reset();
+        physicsBudget.reset();
         scenes.releaseLease();
         RagdollRenderEntrypoint.onModelsReloaded();
         models.invalidateAll();
@@ -272,7 +273,7 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
     public void flushWorldFrame(double cameraX, double cameraY, double cameraZ, int packedLight) {
         flushPendingPostPhysicsBatch();
         textures.setBudgetBytes(Math.multiplyExact(
-                (long) ConfigManager.getTextureCacheBudgetMB(), 1024L * 1024L));
+                (long) Math.max(0, ConfigManager.getTextureCacheBudgetMB()), 1024L * 1024L));
         textures.tick();
         scenes.contribute(cameraX, cameraY, cameraZ, packedLight, frameId, frameDeltaSeconds);
         // 死亡布娃娃尸体：和其它 MMD 模型同一条链（Frame Queue → MmdGpuDrawDevice）

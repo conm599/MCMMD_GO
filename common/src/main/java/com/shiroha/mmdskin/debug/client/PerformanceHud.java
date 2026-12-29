@@ -34,7 +34,7 @@ public final class PerformanceHud {
     }
 
     public static void render(GuiGraphicsExtractor graphics) {
-        if (!ConfigManager.isDebugHudEnabled()) {
+        if (!ConfigManager.isDebugHudEnabled() || reportedFailure) {
             return;
         }
         try {

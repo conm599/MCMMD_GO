@@ -515,13 +515,23 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             }
         }
         if (state == null || state.lastOverlay != overlayView) {
-            pass.bindTexture("Sampler1", overlayView, sampler);
+            pass.bindTexture("Sampler1", overlayView,
+                    RenderSystem.getSamplerCache().getSampler(
+                            com.mojang.blaze3d.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.blaze3d.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.blaze3d.textures.FilterMode.LINEAR,
+                            com.mojang.blaze3d.textures.FilterMode.LINEAR, false));
             if (state != null) {
                 state.lastOverlay = overlayView;
             }
         }
         if (state == null || state.lastLightmap != lightmapView) {
-            pass.bindTexture("Sampler2", lightmapView, sampler);
+            pass.bindTexture("Sampler2", lightmapView,
+                    RenderSystem.getSamplerCache().getSampler(
+                            com.mojang.blaze3d.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.blaze3d.textures.AddressMode.CLAMP_TO_EDGE,
+                            com.mojang.blaze3d.textures.FilterMode.LINEAR,
+                            com.mojang.blaze3d.textures.FilterMode.LINEAR, false));
             if (state != null) {
                 state.lastLightmap = lightmapView;
             }

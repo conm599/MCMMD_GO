@@ -198,13 +198,26 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
                 Arrays.fill(starts, -1);
                 float[] matColor = new float[4];
                 HashMap<Long, ArrayList<Integer>> activeGroups = new HashMap<>();
+                ArrayList<MmdDrawUniformPacker.PreparedDraw> ineligibleDraws = new ArrayList<>();
+                ArrayList<MmdDrawUniformPacker.PreparedDraw> eligibleIris = new ArrayList<>(activeIris.size());
                 for (int index = 0; index < activeIris.size(); index++) {
                     MmdDrawUniformPacker.PreparedDraw draw = activeIris.get(index);
                     if (draw.guiContext() || draw.outline() || draw.mesh().gpuSkinning) {
+                        ineligibleDraws.add(draw);
                         continue;
                     }
+                    int eligibleIndex = eligibleIris.size();
+                    eligibleIris.add(draw);
                     long modelId = draw.request().model().modelInstanceId();
-                    activeGroups.computeIfAbsent(modelId, ignored -> new ArrayList<>()).add(index);
+                    activeGroups.computeIfAbsent(modelId, ignored -> new ArrayList<>()).add(eligibleIndex);
+                }
+                if (!ineligibleDraws.isEmpty()) {
+                    activeIris = eligibleIris;
+                    ArrayList<MmdDrawUniformPacker.PreparedDraw> mergedBypass =
+                            new ArrayList<>(bypassDraws.size() + ineligibleDraws.size());
+                    mergedBypass.addAll(bypassDraws);
+                    mergedBypass.addAll(ineligibleDraws);
+                    bypassDraws = mergedBypass;
                 }
                 for (ArrayList<Integer> group : activeGroups.values()) {
                     MmdDrawUniformPacker.PreparedDraw sample = activeIris.get(group.get(0));
