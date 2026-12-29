@@ -449,6 +449,54 @@ class ConfigDataTest {
         assertFalse(loaded.lightingEnabled);
     }
 
+    @Test
+    void shouldClampPhysicsCameraAndCorpseSecondsAndHandleNonFinite() throws Exception {
+        ConfigData data = new ConfigData();
+        data.physicsGravityY = Float.NaN;
+        data.physicsFps = 0.0f;
+        data.physicsInertiaStrength = Float.POSITIVE_INFINITY;
+        data.physicsMaxLinearVelocity = -5.0f;
+        data.physicsMaxAngularVelocity = 999.0f;
+        data.physicsArmAvoidanceDistance = Float.NEGATIVE_INFINITY;
+        data.firstPersonCameraForwardOffset = 10.0f;
+        data.firstPersonCameraVerticalOffset = -10.0f;
+        data.corpseKeepSeconds = Long.MAX_VALUE;
+
+        invokeNormalize(data);
+
+        assertEquals(-98.0f, data.physicsGravityY);
+        assertEquals(30.0f, data.physicsFps);
+        assertEquals(0.5f, data.physicsInertiaStrength);
+        assertEquals(1.0f, data.physicsMaxLinearVelocity);
+        assertEquals(100.0f, data.physicsMaxAngularVelocity);
+        assertEquals(0.6f, data.physicsArmAvoidanceDistance);
+        assertEquals(2.0f, data.firstPersonCameraForwardOffset);
+        assertEquals(-2.0f, data.firstPersonCameraVerticalOffset);
+        assertEquals(3600L, data.corpseKeepSeconds);
+    }
+
+    @Test
+    void shouldBackupCorruptConfigAndAlignRagdollJointDefault(@TempDir Path tempDir) throws IOException {
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile, "{broken", StandardCharsets.UTF_8);
+
+        ConfigData.load(tempDir);
+        try (var stream = Files.list(tempDir)) {
+            assertTrue(stream.anyMatch(p -> p.getFileName().toString().startsWith("config.json.corrupt.")));
+        }
+
+        ConfigData source = new ConfigData();
+        source.physicsFps = Float.NaN;
+        source.copyTo(null);
+        ConfigData target = new ConfigData();
+        source.copyTo(target);
+        assertEquals(60.0f, target.physicsFps);
+
+        assertEquals(1.20f, new ConfigData().ragdollJointStrength);
+        assertEquals(1.20f, ConfigManager.getRagdollJointStrength());
+        assertEquals(1.20f, new IRagdollConfig() {}.getRagdollJointStrength());
+    }
+
     private static void invokeNormalize(ConfigData data) throws Exception {
         Method method = ConfigData.class.getDeclaredMethod("normalize");
         method.setAccessible(true);

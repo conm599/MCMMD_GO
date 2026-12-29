@@ -151,32 +151,33 @@ task buildRustEngine {
 	}
 }
 
+def resolveHostNativeTarget = {
+	def osName = System.getProperty('os.name').toLowerCase()
+	def osArch = System.getProperty('os.arch').toLowerCase()
+	def isArm64 = osArch.contains('aarch64') || osArch.contains('arm64')
+	if (osName.contains('windows')) {
+		return [file: 'mmd_engine.dll', dir: isArm64 ? 'natives/windows-arm64' : 'natives/windows-x64', label: isArm64 ? 'windows-arm64' : 'windows-x64']
+	} else if (osName.contains('mac')) {
+		return [file: 'libmmd_engine.dylib', dir: isArm64 ? 'natives/macos-arm64' : 'natives/macos-x64', label: isArm64 ? 'macos-arm64' : 'macos-x64']
+	} else if (osName.contains('linux')) {
+		return [file: 'libmmd_engine.so', dir: isArm64 ? 'natives/linux-arm64' : 'natives/linux-x64', label: isArm64 ? 'linux-arm64' : 'linux-x64']
+	}
+	return null
+}
+
 task copyRustNatives(type: Copy) {
 	dependsOn buildRustEngine
 	into generatedNativeResourcesDir
 
-	def osName = System.getProperty('os.name').toLowerCase()
-
-	if (osName.contains('windows')) {
+	def target = resolveHostNativeTarget()
+	if (target != null) {
 		from(rustReleaseDir) {
-			include 'mmd_engine.dll'
-			into 'natives/windows-x64'
+			include target.file
+			into target.dir
 		}
-		logger.lifecycle('[Rust] 目标平台: windows-x64')
-	} else if (osName.contains('mac')) {
-		from(rustReleaseDir) {
-			include 'libmmd_engine.dylib'
-			into 'natives/macos-x64'
-		}
-		logger.lifecycle('[Rust] 目标平台: macos-x64')
-	} else if (osName.contains('linux')) {
-		from(rustReleaseDir) {
-			include 'libmmd_engine.so'
-			into 'natives/linux-x64'
-		}
-		logger.lifecycle('[Rust] 目标平台: linux-x64')
+		logger.lifecycle('[Rust] 目标平台: ' + target.label)
 	} else {
-		logger.warn('[Rust] 未知平台，跳过原生库复制: ' + osName)
+		logger.warn('[Rust] 未知平台，跳过原生库复制: ' + System.getProperty('os.name'))
 	}
 }
 
@@ -186,22 +187,11 @@ task copyRustNativesNeoForge(type: Copy) {
 	dependsOn buildRustEngine
 	into generatedNeoForgeNativeResourcesDir
 
-	def osName = System.getProperty('os.name').toLowerCase()
-
-	if (osName.contains('windows')) {
+	def target = resolveHostNativeTarget()
+	if (target != null) {
 		from(rustReleaseDir) {
-			include 'mmd_engine.dll'
-			into 'natives/windows-x64'
-		}
-	} else if (osName.contains('mac')) {
-		from(rustReleaseDir) {
-			include 'libmmd_engine.dylib'
-			into 'natives/macos-x64'
-		}
-	} else if (osName.contains('linux')) {
-		from(rustReleaseDir) {
-			include 'libmmd_engine.so'
-			into 'natives/linux-x64'
+			include target.file
+			into target.dir
 		}
 	}
 }

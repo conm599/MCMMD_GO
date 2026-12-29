@@ -53,15 +53,6 @@ neoForge {
 }
 
 dependencies {
-	// Cloth Config API - 配置界面（运行时由 JiJ 内嵌）
-	implementation "me.shedaniel.cloth:cloth-config-neoforge:${project.cloth_config_version}"
-	jarJar(implementation("me.shedaniel.cloth:cloth-config-neoforge:${project.cloth_config_version}")) {
-		version {
-			strictly '[26.4,26.5)'
-			prefer "${project.cloth_config_version}"
-		}
-	}
-
 	// JLayer - MP3 解码器（舞台模式音频播放）
 	implementation "javazoom:jlayer:1.0.1"
 	jarJar(implementation("javazoom:jlayer:1.0.1")) {

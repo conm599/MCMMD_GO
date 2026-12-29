@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.targets.RenderTargets", remap = false)
 public abstract class IrisRenderTargetsMixin {
-    @Inject(method = "copyPreTranslucentDepth", at = @At("HEAD"), remap = false)
+    @Inject(method = "copyPreTranslucentDepth", at = @At("HEAD"), remap = false, require = 0)
     private void mmdskin$snapshotPreTranslucentDepth(CallbackInfo ci) {
         if (!IrisCompatibility.isShaderPackActive() || IrisCompatibility.isShadowPass()) {
             return;

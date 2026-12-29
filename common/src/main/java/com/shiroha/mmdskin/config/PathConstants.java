@@ -147,28 +147,97 @@ public final class PathConstants {
         return new File(modelDirPath, MODEL_ANIM_CONFIG);
     }
 
+    /**
+     * 校验单个目录/文件条目名是否安全：禁止空串、控制字符、路径分隔符、盘符/冒号及 "." / ".."。
+     */
+    public static boolean isSafeEntryName(String name) {
+        if (name == null || name.isBlank()) {
+            return false;
+        }
+        String trimmed = name.trim();
+        if (".".equals(trimmed) || "..".equals(trimmed)) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == '/' || c == '\\' || c == ':') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 校验网络/配置传入的模型名是否安全（阻止路径穿越、反斜杠、盘符与控制字符）。
+     */
+    public static boolean isSafeModelPath(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
+            return false;
+        }
+        if (modelName.startsWith("/") || modelName.endsWith("/")) {
+            return false;
+        }
+        for (int i = 0; i < modelName.length(); i++) {
+            char c = modelName.charAt(i);
+            if (c < 0x20 || c == '\\' || c == ':') {
+                return false;
+            }
+        }
+        String[] segments = modelName.split("/", -1);
+        for (String segment : segments) {
+            if (segment.isBlank() || ".".equals(segment) || "..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 在 baseDir 下安全解析单个子项；非法名称或规范化后逃逸出 baseDir 时返回 null。
+     */
+    public static File resolveChildSafe(File baseDir, String rawName) {
+        if (baseDir == null || !isSafeEntryName(rawName)) {
+            return null;
+        }
+        java.nio.file.Path base = baseDir.toPath().toAbsolutePath().normalize();
+        java.nio.file.Path candidate = base.resolve(rawName).normalize();
+        if (!candidate.startsWith(base) || candidate.equals(base)) {
+            return null;
+        }
+        return candidate.toFile();
+    }
+
     public static String getModelAssetPath(String modelName, String fileName) {
         return new File(getModelDir(modelName), fileName).getAbsolutePath();
     }
 
     public static String getDefaultAnimPath(String animName) {
-        return new File(getDefaultAnimDir(), animName + VMD_EXTENSION).getAbsolutePath();
+        File safe = resolveChildSafe(getDefaultAnimDir(), animName + VMD_EXTENSION);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     public static String getCustomAnimPath(String animName) {
-        return new File(getCustomAnimDir(), animName + VMD_EXTENSION).getAbsolutePath();
+        File safe = resolveChildSafe(getCustomAnimDir(), animName + VMD_EXTENSION);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     public static String getDefaultMorphPath(String morphName) {
-        return new File(getDefaultMorphDir(), morphName + VPD_EXTENSION).getAbsolutePath();
+        File safe = resolveChildSafe(getDefaultMorphDir(), morphName + VPD_EXTENSION);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     public static String getCustomMorphPath(String morphName) {
-        return new File(getCustomMorphDir(), morphName + VPD_EXTENSION).getAbsolutePath();
+        File safe = resolveChildSafe(getCustomMorphDir(), morphName + VPD_EXTENSION);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     public static String getModelMorphPath(String modelName, String morphName) {
-        return new File(getModelDir(modelName), morphName + VPD_EXTENSION).getAbsolutePath();
+        File modelDir = resolveChildSafe(getEntityPlayerDir(), modelName);
+        if (modelDir == null) {
+            return null;
+        }
+        File safe = resolveChildSafe(modelDir, morphName + VPD_EXTENSION);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     public static boolean ensureDirectoryExists(File dir) {
