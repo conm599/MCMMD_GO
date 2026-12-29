@@ -64,6 +64,7 @@ void main() {
     } else {
         outlineRgb = MmdOutlineColor * mix(1.0, luminance, 0.4);
     }
+    outlineRgb *= mix(max(MmdLightFactor, 0.18), 1.0, MmdEmission);
     vec4 color = vec4(outlineRgb, texel.a * MmdAlpha * outlineFade);
 #else
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * MmdColorModulator;

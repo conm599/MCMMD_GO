@@ -83,7 +83,8 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
     private volatile int lastFrameIrisRustDraws;
     private volatile int lastFrameIrisJavaDraws;
     private boolean closed;
-    private PendingBatch pendingWorldBatch;
+    private volatile PendingBatch pendingWorldBatch;
+    private boolean warnedInvalidBoneSlot;
 
     public MmdGpuDrawDevice(NativeRenderDataPort nativeData, TextureRepository textures) {
         this.nativeData = java.util.Objects.requireNonNull(nativeData, "nativeData");
@@ -210,7 +211,7 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         }
     }
 
-    public void clearPendingWorldBatch() {
+    public synchronized void clearPendingWorldBatch() {
         PendingBatch stale = pendingWorldBatch;
         pendingWorldBatch = null;
         if (stale != null) {
@@ -344,71 +345,82 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
             return null;
         }
 
-        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-        GpuTexture fallback = whiteTexture(encoder);
-        GpuTextureView fallbackView = textureView(fallback);
-        GpuSampler boundSampler = sampler();
-        MmdDrawUniformPacker.FrameUniforms uniforms = MmdDrawUniformPacker.FrameUniforms.capture();
-        purgeTextureViews();
-        boolean irisMode = !isTargetOverride
-                && IrisCompatibility.isShaderPackActive()
-                && ConfigManager.isIrisShaderEntityCompatEnabled();
-        List<MmdDrawUniformPacker.PreparedDraw> draws = prepare(
-                orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
-        if (draws.isEmpty()) {
-            encoder.submit();
-            return null;
-        }
-        draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
-
-        Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
-        int gpuDraws = 0;
-        int cpuDraws = 0;
-        for (int i = 0; i < draws.size(); i++) {
-            if (draws.get(i).mesh().gpuSkinning) {
-                gpuDraws++;
-            } else {
-                cpuDraws++;
-            }
-        }
-        lastFrameGpuSkinningDraws = gpuDraws;
-        lastFrameCpuSkinningDraws = cpuDraws;
-        List<MmdDrawUniformPacker.PreparedDraw> irisDraws = draws;
+        List<MmdDrawUniformPacker.PreparedDraw> draws = List.of();
         List<MmdDrawUniformPacker.PreparedDraw> bypassDraws = List.of();
-        if (irisMode) {
-            IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
-                    nativeData, encoder, draws, uniforms, viewMatrix);
-            irisDraws = result.irisDraws();
-            bypassDraws = result.bypassDraws();
-            irisMode = result.irisMode();
-            if (!bypassDraws.isEmpty()) {
-                for (int i = 0; i < bypassDraws.size(); i++) {
-                    GpuMesh bypassMesh = bypassDraws.get(i).mesh();
-                    if (!bypassMesh.gpuSkinning) {
-                        bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
-                    }
-                }
-                uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+        try {
+            GpuTexture fallback = whiteTexture(encoder);
+            GpuTextureView fallbackView = textureView(fallback);
+            GpuSampler boundSampler = sampler();
+            MmdDrawUniformPacker.FrameUniforms uniforms = MmdDrawUniformPacker.FrameUniforms.capture();
+            purgeTextureViews();
+            boolean irisMode = !isTargetOverride
+                    && IrisCompatibility.isShaderPackActive()
+                    && ConfigManager.isIrisShaderEntityCompatEnabled();
+            draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
+            if (draws.isEmpty()) {
+                encoder.submit();
+                return null;
             }
-            if (!irisMode) {
+            draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
+
+            Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
+            int gpuDraws = 0;
+            int cpuDraws = 0;
+            for (int i = 0; i < draws.size(); i++) {
+                if (draws.get(i).mesh().gpuSkinning) {
+                    gpuDraws++;
+                } else {
+                    cpuDraws++;
+                }
+            }
+            lastFrameGpuSkinningDraws = gpuDraws;
+            lastFrameCpuSkinningDraws = cpuDraws;
+            List<MmdDrawUniformPacker.PreparedDraw> irisDraws = draws;
+            if (irisMode) {
+                IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
+                        nativeData, encoder, draws, uniforms, viewMatrix);
+                irisDraws = result.irisDraws();
+                bypassDraws = result.bypassDraws();
+                irisMode = result.irisMode();
+                if (!bypassDraws.isEmpty()) {
+                    for (int i = 0; i < bypassDraws.size(); i++) {
+                        GpuMesh bypassMesh = bypassDraws.get(i).mesh();
+                        if (!bypassMesh.gpuSkinning) {
+                            bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
+                        }
+                    }
+                    uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+                }
+                if (!irisMode) {
+                    irisCoordinator.resetActiveCounters();
+                    lastFrameIrisRustDraws = 0;
+                    lastFrameIrisJavaDraws = 0;
+                } else {
+                    lastFrameIrisRustDraws = result.totalIrisRustDraws();
+                    lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
+                }
+            } else {
+                if (!isTargetOverride) {
+                    irisCoordinator.clearStaticIrisCorpses();
+                }
+                uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
                 irisCoordinator.resetActiveCounters();
                 lastFrameIrisRustDraws = 0;
                 lastFrameIrisJavaDraws = 0;
-            } else {
-                lastFrameIrisRustDraws = result.totalIrisRustDraws();
-                lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
             }
-        } else {
-            if (!isTargetOverride) {
-                irisCoordinator.clearStaticIrisCorpses();
+            encoder.submit();
+            return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
+        } catch (RuntimeException exception) {
+            closeTextureLeases(draws);
+            closeTextureLeases(bypassDraws);
+            try {
+                encoder.submit();
+            } catch (RuntimeException submitFailure) {
+                exception.addSuppressed(submitFailure);
             }
-            uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
-            irisCoordinator.resetActiveCounters();
-            lastFrameIrisRustDraws = 0;
-            lastFrameIrisJavaDraws = 0;
+            throw exception;
         }
-        encoder.submit();
-        return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
     }
 
     private void renderBatchInOwnPass(List<MmdDrawUniformPacker.PreparedDraw> draws,
@@ -617,8 +629,16 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         pass.setUniform(MmdRenderPipelines.MMD_UNIFORMS_BLOCK, uniformPacker.uniformSlice(slot));
         if (mesh.gpuSkinning && mesh.boneBuffer != null) {
             int boneSlot = draw.commandIndex() < mesh.commandBoneSlots.length
-                    ? mesh.commandBoneSlots[draw.commandIndex()] : draw.commandIndex();
-            if (boneSlot >= 0 && (submitState.lastBoneBuffer != mesh.boneBuffer || submitState.lastBoneSlot != boneSlot)) {
+                    ? mesh.commandBoneSlots[draw.commandIndex()] : -1;
+            if (boneSlot < 0) {
+                if (!warnedInvalidBoneSlot) {
+                    warnedInvalidBoneSlot = true;
+                    LOGGER.warn("跳过骨骼调色板槽位无效的 GPU 蒙皮绘制命令: commandIndex={}, slots={}",
+                            draw.commandIndex(), mesh.commandBoneSlots.length);
+                }
+                return;
+            }
+            if (submitState.lastBoneBuffer != mesh.boneBuffer || submitState.lastBoneSlot != boneSlot) {
                 pass.setUniform(MmdRenderPipelines.MMD_BONES_BLOCK,
                         mesh.boneBuffer.slice((long) boneSlot * GpuMesh.BONE_SLOT_BYTES, GpuMesh.BONE_SLOT_BYTES));
                 submitState.lastBoneBuffer = mesh.boneBuffer;

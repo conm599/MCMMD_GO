@@ -179,28 +179,35 @@ public final class MmdRenderPipelines {
         return validateAndActivate(device, (ShaderSource) null);
     }
 
+    private static final Object RELOAD_LOCK = new Object();
+    private static final java.util.List<CompiledRenderPipeline> DEFERRED_CLOSE = new java.util.ArrayList<>();
+
     public static boolean validateAndActivate(GpuDevice device, ShaderSource shaderSource) {
-        Map<RenderPipeline, CompiledRenderPipeline> compiled = new HashMap<>();
-        boolean valid = shaderSource != null
-                && compile(device, shaderSource, CPU_PIPELINES.values(), compiled);
-        boolean validGpu = shaderSource != null
-                && compile(device, shaderSource, GPU_PIPELINES.values(), compiled);
-        Map<RenderPipeline, CompiledRenderPipeline> previousOwned = Map.copyOf(ownedPipelines);
-        // 先原子发布新快照，再关旧管线：
-        // 反过来的话，close 与 swap 之间渲染线程可能拿到已释放的管线（use-after-close）。
-        compiledPipelines = Map.copyOf(compiled);
-        ownedPipelines.clear();
-        ownedPipelines.putAll(compiled);
-        // 上一轮 MMD 自编译的管线要显式关掉，否则每次资源重载泄漏一份已编译管线。
-        for (CompiledRenderPipeline previous : previousOwned.values()) {
-            closeQuietly(previous);
+        synchronized (RELOAD_LOCK) {
+            Map<RenderPipeline, CompiledRenderPipeline> compiled = new HashMap<>();
+            boolean valid = shaderSource != null
+                    && compile(device, shaderSource, CPU_PIPELINES.values(), compiled);
+            boolean validGpu = shaderSource != null
+                    && compile(device, shaderSource, GPU_PIPELINES.values(), compiled);
+            Map<RenderPipeline, CompiledRenderPipeline> previousOwned = Map.copyOf(ownedPipelines);
+            // 先原子发布新快照，再把旧管线延后一轮重载再释放，规避渲染线程在 swap 瞬间拿到已关闭句柄。
+            compiledPipelines = Map.copyOf(compiled);
+            ownedPipelines.clear();
+            ownedPipelines.putAll(compiled);
+            for (CompiledRenderPipeline stale : DEFERRED_CLOSE) {
+                closeQuietly(stale);
+            }
+            DEFERRED_CLOSE.clear();
+            DEFERRED_CLOSE.addAll(previousOwned.values());
+            ready = valid;
+            gpuReady = validGpu;
+            if (valid) {
+                loggedMissingPipelines.clear();
+            } else {
+                LOGGER.error("MMD 管线编译失败，本次回退原版渲染（检查 mmdskin 着色器是否与 MC 26.3 的 UBO 规范匹配）");
+            }
+            return valid;
         }
-        ready = valid;
-        gpuReady = validGpu;
-        if (!valid) {
-            LOGGER.error("MMD 管线编译失败，本次回退原版渲染（检查 mmdskin 着色器是否与 MC 26.3 的 UBO 规范匹配）");
-        }
-        return valid;
     }
 
     private static void closeQuietly(CompiledRenderPipeline pipeline) {

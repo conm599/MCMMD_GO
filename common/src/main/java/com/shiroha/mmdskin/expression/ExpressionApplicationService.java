@@ -68,7 +68,14 @@ public final class ExpressionApplicationService {
         };
     }
 
+    public static void invalidate(long modelHandle) {
+        PRESET_STATE.remove(modelHandle);
+    }
+
     private static boolean applyPreset(long modelHandle, String presetId, String playerName) {
+        if (modelHandle == 0L) {
+            return false;
+        }
         BuiltinExpressionPreset preset = BuiltinExpressionRegistry.find(presetId);
         if (preset == null) {
             LOGGER.warn("[BuiltinExpression] Unknown preset: {}", presetId);
@@ -77,29 +84,34 @@ public final class ExpressionApplicationService {
 
         ModelMorphCatalog catalog = ModelMorphCatalog.getOrCreate(modelHandle);
         BuiltinExpressionPreset.ResolvedPreset resolvedPreset = preset.resolve(catalog);
-        clearPresetMorphs(modelHandle);
         if (!resolvedPreset.available()) {
             LOGGER.warn("[BuiltinExpression] Model for {} is missing required morphs for preset {}", playerName, presetId);
             return false;
         }
+        clearPresetMorphs(modelHandle);
 
         NativeMorphPort nativeBridge = morphPort;
         for (var entry : resolvedPreset.weights().entrySet()) {
             nativeBridge.setMorphWeight(modelHandle, entry.getKey(), entry.getValue());
         }
-        PRESET_STATE.put(modelHandle, ConcurrentHashMap.newKeySet(resolvedPreset.weights().size()));
-        PRESET_STATE.get(modelHandle).addAll(resolvedPreset.weights().keySet());
+        Set<Integer> active = ConcurrentHashMap.newKeySet(resolvedPreset.weights().size());
+        active.addAll(resolvedPreset.weights().keySet());
+        PRESET_STATE.put(modelHandle, active);
         return true;
     }
 
     private static boolean applyVpd(long modelHandle, String filePath, String playerName) {
+        if (modelHandle == 0L) {
+            return false;
+        }
         clearPresetMorphs(modelHandle);
         if (filePath == null || filePath.isEmpty() || !new File(filePath).exists()) {
             LOGGER.warn("[Expression] VPD file does not exist for {}: {}", playerName, filePath);
             return false;
         }
 
-        int result = morphPort.applyVpdMorph(modelHandle, filePath);
+        NativeMorphPort nativeBridge = morphPort;
+        int result = nativeBridge.applyVpdMorph(modelHandle, filePath);
         if (result < 0) {
             LOGGER.warn("[Expression] Failed to apply VPD for {}: {} ({})", playerName, filePath, result);
             return false;

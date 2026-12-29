@@ -257,8 +257,20 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
         long now = clock.millis();
         for (Map.Entry<TextureKey, Entry> candidate : entries.entrySet()) {
             Entry entry = candidate.getValue();
-            if (entry.resource == null || entry.loadedTick >= tickId
-                    || now - entry.lastAccessMillis < timeToLiveMillis) {
+            if (entry.resource == null) {
+                if (entry.pending == null && entry.leases.get() == 0
+                        && now > entry.retryAfterMillis
+                        && now - entry.lastAccessMillis >= timeToLiveMillis) {
+                    synchronized (entry) {
+                        if (entry.resource == null && entry.pending == null && entry.leases.get() == 0
+                                && now > entry.retryAfterMillis) {
+                            entries.remove(candidate.getKey(), entry);
+                        }
+                    }
+                }
+                continue;
+            }
+            if (entry.loadedTick >= tickId || now - entry.lastAccessMillis < timeToLiveMillis) {
                 continue;
             }
             evictIfUnused(candidate.getKey(), entry);
