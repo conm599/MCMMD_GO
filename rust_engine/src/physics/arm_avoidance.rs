@@ -260,13 +260,14 @@ impl ArmAvoidanceState {
         let hand_tip = wrist_pos + (wrist_pos - forearm_mid) * 0.55;
         let base_samples = [elbow_pos, forearm_mid, wrist_pos, hand_tip];
 
-        // 1. 测量未偏转原始姿态下需要的外展角（提高基础贴身安全裕量 + 玩家微调，覆盖指尖边缘）
+        // 1. 测量未偏转原始姿态下需要的外展角（仅在这里把玩家微调叠加到安全裕量距离，不再重复硬加到最终角度）
+        let safety_margin = compute_safety_margin(user_distance_offset);
         let raw_required = self.measure_required_abduction(
             arm,
             shoulder_pos,
             arm_len,
             &base_samples,
-            0.26 + user_distance_offset.max(0.0) * 0.45,
+            safety_margin,
             inv_cache,
         );
 
@@ -291,9 +292,8 @@ impl ArmAvoidanceState {
             smooth_alpha,
         );
 
-        // 4. 最终外展角 = 稳态自动避让角 + 玩家额外微调偏移（正值更远，负值贴近些）
-        let final_angle = (self.filters[slot].settled_angle + user_distance_offset * 0.45)
-            .clamp(0.0, MAX_ABDUCTION_RAD);
+        // 4. 最终外展角仅取稳态自动避让角，避免同一偏移量被既当距离又当弧度重复叠加导致空手常驻外八
+        let final_angle = compute_final_abduction_angle(self.filters[slot].settled_angle);
         if final_angle <= 1e-4 {
             return false;
         }
@@ -367,6 +367,29 @@ impl ArmAvoidanceState {
             }
         }
         false
+    }
+}
+
+const BASE_SAFETY_MARGIN: f32 = 0.26;
+const MIN_SAFETY_MARGIN: f32 = 0.04;
+const OFFSET_TO_MARGIN_SCALE: f32 = 0.45;
+
+/// 将玩家滑条偏移（-0.35 ~ +0.80）映射为单次安全裕量距离，正值增大避让间隙、负值贴近身体。
+fn compute_safety_margin(user_distance_offset: f32) -> f32 {
+    let safe_offset = if user_distance_offset.is_finite() {
+        user_distance_offset.clamp(-0.35, 0.80)
+    } else {
+        0.0
+    };
+    (BASE_SAFETY_MARGIN + safe_offset * OFFSET_TO_MARGIN_SCALE).max(MIN_SAFETY_MARGIN)
+}
+
+/// 最终外展角直接使用稳态避让角，不重复叠加偏移弧度。
+fn compute_final_abduction_angle(settled_angle: f32) -> f32 {
+    if settled_angle.is_finite() {
+        settled_angle.clamp(0.0, MAX_ABDUCTION_RAD)
+    } else {
+        0.0
     }
 }
 
@@ -567,7 +590,26 @@ mod tests {
     fn default_physics_config_keeps_collision_features_disabled() {
         let cfg = super::super::config::PhysicsConfig::default();
         assert!(!cfg.arm_avoidance_enabled);
+        assert!((cfg.arm_avoidance_distance - 0.05).abs() < 1e-6);
         assert!(!cfg.cloth_leg_collision_enabled);
+    }
+
+    #[test]
+    fn safety_margin_scales_offset_monotonically_without_double_counting_angle() {
+        let neg = compute_safety_margin(-0.35);
+        let zero = compute_safety_margin(0.0);
+        let small = compute_safety_margin(0.05);
+        let high = compute_safety_margin(0.60);
+        assert!(neg >= MIN_SAFETY_MARGIN && neg < zero);
+        assert!((zero - BASE_SAFETY_MARGIN).abs() < 1e-6);
+        assert!((small - (BASE_SAFETY_MARGIN + 0.05 * 0.45)).abs() < 1e-6);
+        assert!((high - (BASE_SAFETY_MARGIN + 0.60 * 0.45)).abs() < 1e-6);
+        assert!((compute_safety_margin(f32::NAN) - BASE_SAFETY_MARGIN).abs() < 1e-6);
+        // 即使滑条拉到 0.60，没有碰撞接触（settled_angle == 0）时最终角度也必须为 0，不能强行常驻外八
+        assert_eq!(compute_final_abduction_angle(0.0), 0.0);
+        assert_eq!(compute_final_abduction_angle(f32::NAN), 0.0);
+        assert!((compute_final_abduction_angle(0.25) - 0.25).abs() < 1e-6);
+        assert!((compute_final_abduction_angle(2.0) - MAX_ABDUCTION_RAD).abs() < 1e-6);
     }
 
     #[test]
