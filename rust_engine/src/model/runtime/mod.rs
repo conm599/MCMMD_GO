@@ -707,6 +707,8 @@ impl MmdModel {
                     self.pending_post_physics_dt = None;
                     return false;
                 }
+            } else {
+                self.ragdoll_frozen = false;
             }
         }
         self.with_vrm_runtime_state(|model, runtime_state| {

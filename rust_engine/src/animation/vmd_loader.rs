@@ -95,38 +95,58 @@ impl VmdFile {
         }
 
         // 尝试读取相机、光照、阴影和 IK 数据
-        // 这些数据可能不存在（较老的 VMD 文件）
+        // 这些数据可能不存在（较老的 VMD 文件），遇 EOF 立即停止防止畸形计数空转
         if let Ok(camera_count) = reader.read_u32::<LittleEndian>() {
+            let mut truncated = false;
             // 解析相机关键帧 (每个 61 字节)
             for _ in 0..camera_count {
-                if let Ok(keyframe) = read_camera_keyframe(reader) {
-                    motion.insert_camera_keyframe(keyframe);
+                match read_camera_keyframe(reader) {
+                    Ok(keyframe) => motion.insert_camera_keyframe(keyframe),
+                    Err(_) => {
+                        truncated = true;
+                        break;
+                    }
                 }
             }
 
             // 尝试读取光照数据
-            if let Ok(light_count) = reader.read_u32::<LittleEndian>() {
-                // 跳过光照数据 (每个 28 字节)
-                for _ in 0..light_count {
-                    let mut buf = [0u8; 28];
-                    let _ = reader.read_exact(&mut buf);
-                }
-
-                // 尝试读取阴影数据（可能不存在）
-                if let Ok(shadow_count) = reader.read_u32::<LittleEndian>() {
-                    // 跳过阴影数据 (每个 9 字节)
-                    for _ in 0..shadow_count {
-                        let mut buf = [0u8; 9];
-                        let _ = reader.read_exact(&mut buf);
+            if !truncated {
+                if let Ok(light_count) = reader.read_u32::<LittleEndian>() {
+                    // 跳过光照数据 (每个 28 字节)
+                    for _ in 0..light_count {
+                        let mut buf = [0u8; 28];
+                        if reader.read_exact(&mut buf).is_err() {
+                            truncated = true;
+                            break;
+                        }
                     }
 
-                    // 尝试读取 IK 数据
-                    if let Ok(ik_count) = reader.read_u32::<LittleEndian>() {
-                        for _ in 0..ik_count {
-                            if let Ok(ik_keyframes) = read_ik_keyframe(reader) {
-                                for keyframe in ik_keyframes {
-                                    let ik_name = keyframe.ik_name.clone();
-                                    motion.insert_ik_keyframe(&ik_name, keyframe);
+                    // 尝试读取阴影数据（可能不存在）
+                    if !truncated {
+                        if let Ok(shadow_count) = reader.read_u32::<LittleEndian>() {
+                            // 跳过阴影数据 (每个 9 字节)
+                            for _ in 0..shadow_count {
+                                let mut buf = [0u8; 9];
+                                if reader.read_exact(&mut buf).is_err() {
+                                    truncated = true;
+                                    break;
+                                }
+                            }
+
+                            // 尝试读取 IK 数据
+                            if !truncated {
+                                if let Ok(ik_count) = reader.read_u32::<LittleEndian>() {
+                                    for _ in 0..ik_count {
+                                        match read_ik_keyframe(reader) {
+                                            Ok(ik_keyframes) => {
+                                                for keyframe in ik_keyframes {
+                                                    let ik_name = keyframe.ik_name.clone();
+                                                    motion.insert_ik_keyframe(&ik_name, keyframe);
+                                                }
+                                            }
+                                            Err(_) => break,
+                                        }
+                                    }
                                 }
                             }
                         }

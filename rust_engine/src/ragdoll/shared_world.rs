@@ -156,7 +156,7 @@ impl SharedRagdollWorldInner {
         self.scratch_desired_keys.clear();
         self.scratch_desired_coords.clear();
         self.scratch_removed_keys.clear();
-        self.next_slot = 1;
+        // 注意：保留 next_slot 单调递增，避免清场时仍有存活尸体导致新旧尸体槽位冲突相互穿透
     }
 
     #[inline]
@@ -293,13 +293,26 @@ impl SharedRagdollWorldInner {
 
     /// 同步附近活体实体的运动学胶囊（每实体 8 float: [cx, cy, cz, radius, halfHeight, vx, vy, vz]）。
     pub fn sync_entities(&mut self, entities_flat: &[f32]) {
-        let count = entities_flat.len() / 8;
+        let raw_count = entities_flat.len() / 8;
         let mask = GROUP_RAGDOLL_CORE | GROUP_RAGDOLL_MINOR;
-
         let safe_dim = |v: f32| if v.is_finite() { v.clamp(0.15, 2.5) } else { 0.3 };
+
+        // 先过滤掉非有限坐标实体，防止单个 NaN 实体导致每帧 len 不匹配全量重建
+        let mut valid_indices: Vec<usize> = Vec::with_capacity(raw_count);
+        for i in 0..raw_count {
+            let base = i * 8;
+            if entities_flat[base].is_finite()
+                && entities_flat[base + 1].is_finite()
+                && entities_flat[base + 2].is_finite()
+            {
+                valid_indices.push(i);
+            }
+        }
+        let count = valid_indices.len();
         let mut same_shapes = self.entity_bodies.len() == count;
         if same_shapes {
-            for (i, eb) in self.entity_bodies.iter().enumerate() {
+            for (slot, &i) in valid_indices.iter().enumerate() {
+                let eb = &self.entity_bodies[slot];
                 let r = safe_dim(entities_flat[i * 8 + 3]);
                 let hh = safe_dim(entities_flat[i * 8 + 4]);
                 if (eb.radius - r).abs() > 0.04 || (eb.half_height - hh).abs() > 0.04 {
@@ -313,7 +326,7 @@ impl SharedRagdollWorldInner {
             for eb in self.entity_bodies.drain(..) {
                 self.world.remove_rigid_body(&eb.body);
             }
-            for i in 0..count {
+            for &i in &valid_indices {
                 let base = i * 8;
                 let (cx, cy, cz) = (entities_flat[base], entities_flat[base + 1], -entities_flat[base + 2]);
                 let r = safe_dim(entities_flat[base + 3]);
@@ -323,9 +336,6 @@ impl SharedRagdollWorldInner {
                     entities_flat[base + 6],
                     -entities_flat[base + 7],
                 );
-                if !cx.is_finite() || !cy.is_finite() || !cz.is_finite() {
-                    continue;
-                }
                 let Some(shape) = BulletShape::capsule(r, (hh * 2.0).max(0.05)) else {
                     continue;
                 };
@@ -659,9 +669,9 @@ mod tests {
             );
         }
 
-        // clear_environment 应重置 slot 计数
-        let _ = inner.alloc_corpse_slot();
+        // clear_environment 必须保持 slot 单调递增，避免清场时存活旧尸体与新尸体撞槽穿透
+        let before = inner.alloc_corpse_slot();
         inner.clear_environment();
-        assert_eq!(inner.alloc_corpse_slot(), 1);
+        assert_eq!(inner.alloc_corpse_slot(), before + 1);
     }
 }

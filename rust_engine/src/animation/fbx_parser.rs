@@ -118,8 +118,23 @@ pub fn parse_fbx<R: Read + Seek>(reader: &mut R) -> Result<Vec<FbxNode>> {
     Ok(nodes)
 }
 
+const MAX_FBX_DEPTH: usize = 128;
+const MAX_FBX_PROPERTIES: u32 = 65_536;
+const MAX_FBX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+
 /// 解析单个 FBX 节点（递归）
 fn parse_node<R: Read + Seek>(reader: &mut R, use_64bit: bool) -> Result<Option<FbxNode>> {
+    parse_node_inner(reader, use_64bit, 0)
+}
+
+fn parse_node_inner<R: Read + Seek>(
+    reader: &mut R,
+    use_64bit: bool,
+    depth: usize,
+) -> Result<Option<FbxNode>> {
+    if depth > MAX_FBX_DEPTH {
+        return Err(MmdError::FbxParse("FBX 节点嵌套过深".to_string()));
+    }
     let (end_offset, num_properties, property_list_len, name_len) = if use_64bit {
         let end = reader
             .read_u64::<LittleEndian>()
@@ -155,6 +170,22 @@ fn parse_node<R: Read + Seek>(reader: &mut R, use_64bit: bool) -> Result<Option<
         return Ok(None);
     }
 
+    let node_start = reader
+        .stream_position()
+        .map_err(|e| MmdError::FbxParse(format!("获取位置失败: {}", e)))?;
+    if end_offset <= node_start {
+        return Err(MmdError::FbxParse(format!(
+            "FBX 节点 end_offset 非法: {} <= {}",
+            end_offset, node_start
+        )));
+    }
+    if num_properties > MAX_FBX_PROPERTIES {
+        return Err(MmdError::FbxParse(format!(
+            "FBX 节点属性数量超限: {}",
+            num_properties
+        )));
+    }
+
     let mut name_buf = vec![0u8; name_len as usize];
     reader
         .read_exact(&mut name_buf)
@@ -165,12 +196,17 @@ fn parse_node<R: Read + Seek>(reader: &mut R, use_64bit: bool) -> Result<Option<
     let prop_start = reader
         .stream_position()
         .map_err(|e| MmdError::FbxParse(format!("获取位置失败: {}", e)))?;
-    let mut properties = Vec::with_capacity(num_properties as usize);
+    let prop_end = prop_start
+        .checked_add(property_list_len)
+        .ok_or_else(|| MmdError::FbxParse("FBX 属性偏移溢出".to_string()))?;
+    if prop_end > end_offset {
+        return Err(MmdError::FbxParse("FBX 属性列表超出节点边界".to_string()));
+    }
+    let mut properties = Vec::with_capacity((num_properties as usize).min(1024));
     for _ in 0..num_properties {
         properties.push(parse_property(reader)?);
     }
     // 跳过可能的属性填充
-    let prop_end = prop_start + property_list_len;
     reader
         .seek(SeekFrom::Start(prop_end))
         .map_err(|e| MmdError::FbxParse(format!("跳转失败: {}", e)))?;
@@ -188,8 +224,16 @@ fn parse_node<R: Read + Seek>(reader: &mut R, use_64bit: bool) -> Result<Option<
             if pos >= end_offset {
                 break;
             }
-            match parse_node(reader, use_64bit)? {
-                Some(child) => children.push(child),
+            match parse_node_inner(reader, use_64bit, depth + 1)? {
+                Some(child) => {
+                    let next_pos = reader
+                        .stream_position()
+                        .map_err(|e| MmdError::FbxParse(format!("获取位置失败: {}", e)))?;
+                    if next_pos <= pos {
+                        return Err(MmdError::FbxParse("FBX 节点解析未前进".to_string()));
+                    }
+                    children.push(child);
+                }
                 None => break,
             }
         }
@@ -255,6 +299,9 @@ fn parse_property<R: Read>(reader: &mut R) -> Result<FbxProperty> {
                 .read_u32::<LittleEndian>()
                 .map_err(|e| MmdError::FbxParse(format!("读取字符串长度失败: {}", e)))?
                 as usize;
+            if len > MAX_FBX_BLOB_BYTES {
+                return Err(MmdError::FbxParse(format!("FBX 字符串长度超限: {}", len)));
+            }
             let mut buf = vec![0u8; len];
             reader
                 .read_exact(&mut buf)
@@ -268,6 +315,9 @@ fn parse_property<R: Read>(reader: &mut R) -> Result<FbxProperty> {
                 .read_u32::<LittleEndian>()
                 .map_err(|e| MmdError::FbxParse(format!("读取二进制长度失败: {}", e)))?
                 as usize;
+            if len > MAX_FBX_BLOB_BYTES {
+                return Err(MmdError::FbxParse(format!("FBX 二进制长度超限: {}", len)));
+            }
             let mut buf = vec![0u8; len];
             reader
                 .read_exact(&mut buf)
@@ -300,7 +350,21 @@ fn read_array_data<R: Read>(reader: &mut R, element_size: usize) -> Result<Vec<u
         .map_err(|e| MmdError::FbxParse(format!("读取压缩长度失败: {}", e)))?
         as usize;
 
-    let expected_size = array_len * element_size;
+    let expected_size = array_len
+        .checked_mul(element_size)
+        .ok_or_else(|| MmdError::FbxParse("FBX 数组字节数溢出".to_string()))?;
+    if expected_size > MAX_FBX_BLOB_BYTES {
+        return Err(MmdError::FbxParse(format!(
+            "FBX 数组字节数超限: {}",
+            expected_size
+        )));
+    }
+    if compressed_len > MAX_FBX_BLOB_BYTES {
+        return Err(MmdError::FbxParse(format!(
+            "FBX 压缩数据长度超限: {}",
+            compressed_len
+        )));
+    }
 
     if encoding == 0 {
         let mut buf = vec![0u8; expected_size];
@@ -313,9 +377,10 @@ fn read_array_data<R: Read>(reader: &mut R, element_size: usize) -> Result<Vec<u
         reader
             .read_exact(&mut compressed)
             .map_err(|e| MmdError::FbxParse(format!("读取压缩数据失败: {}", e)))?;
-        let mut decoder = ZlibDecoder::new(&compressed[..]);
+        let decoder = ZlibDecoder::new(&compressed[..]);
+        let mut limited = decoder.take(expected_size as u64);
         let mut decompressed = vec![0u8; expected_size];
-        decoder
+        limited
             .read_exact(&mut decompressed)
             .map_err(|e| MmdError::FbxParse(format!("zlib 解压失败: {}", e)))?;
         Ok(decompressed)

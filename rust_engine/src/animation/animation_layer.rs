@@ -274,8 +274,8 @@ impl AnimationLayer {
 
     /// 更新层状态
     pub fn update(&mut self, delta_time: f32) -> bool {
-        if !self.enabled || self.animation.is_none() {
-            return false;
+        if !self.enabled || self.animation.is_none() || !delta_time.is_finite() || delta_time < 0.0 {
+            return self.enabled && self.animation.is_some();
         }
 
         let dt = delta_time * self.config.speed;
@@ -286,12 +286,12 @@ impl AnimationLayer {
                 true
             }
             AnimationLayerState::FadingIn => {
-                self.update_fade_in(dt);
+                self.update_fade_in(delta_time); // 使用原始 delta_time，避免 speed=0 定格时淡入卡死
                 self.update_frame(dt);
                 true
             }
             AnimationLayerState::FadingOut => {
-                self.update_fade_out(dt);
+                self.update_fade_out(delta_time); // 使用原始 delta_time，避免 speed=0 定格时淡出卡死
                 self.update_frame(dt);
                 true
             }
@@ -321,6 +321,9 @@ impl AnimationLayer {
                         self.state = AnimationLayerState::Stopped;
                     }
                 }
+            } else if !self.config.loop_playback {
+                self.current_frame = 0.0;
+                self.state = AnimationLayerState::Stopped;
             }
         }
     }

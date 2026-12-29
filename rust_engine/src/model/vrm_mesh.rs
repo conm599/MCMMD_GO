@@ -78,7 +78,7 @@ pub(crate) fn merge_meshes(
                 reader.read_weights(0).map(|w| w.into_f32().collect());
 
             match (joints, weight_values) {
-                (Some(j), Some(w)) => {
+                (Some(j), Some(w)) if j.len() >= vertex_count && w.len() >= vertex_count => {
                     for i in 0..vertex_count {
                         let offset = VIRTUAL_BONE_COUNT as i32;
                         weights.push(VertexWeight::Bdef4 {
@@ -102,15 +102,16 @@ pub(crate) fn merge_meshes(
             let index_count = match reader.read_indices() {
                 Some(idx) => {
                     let raw: Vec<u32> = idx.into_u32().collect();
-                    let count = raw.len() as u32;
+                    let mut written = 0u32;
                     for tri in raw.chunks(3) {
                         if tri.len() == 3 {
                             indices.push(tri[0] + vertex_offset);
                             indices.push(tri[1] + vertex_offset);
                             indices.push(tri[2] + vertex_offset);
+                            written += 3;
                         }
                     }
-                    count
+                    written
                 }
                 None => 0,
             };
@@ -170,10 +171,14 @@ fn merge_morph_targets(
             for (vertex_offset, targets) in &primitive_morphs {
                 if let Some(target) = targets.get(target_idx) {
                     for (i, &pos) in target.position_offsets.iter().enumerate() {
-                        position_offsets[vertex_offset + i] = pos;
+                        if let Some(slot) = position_offsets.get_mut(vertex_offset + i) {
+                            *slot = pos;
+                        }
                     }
                     for (i, &norm) in target.normal_offsets.iter().enumerate() {
-                        normal_offsets[vertex_offset + i] = norm;
+                        if let Some(slot) = normal_offsets.get_mut(vertex_offset + i) {
+                            *slot = norm;
+                        }
                     }
                 }
             }

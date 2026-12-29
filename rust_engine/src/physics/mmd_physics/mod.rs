@@ -1133,16 +1133,6 @@ impl Drop for MMDPhysics {
             }
         }
         // 之后 Rust 自动 drop 各字段（约束/刚体/代理/世界），此时世界已为空，安全释放
-
-        // 泄漏检测日志（仅在当前实例释放后检查全局计数）
-        let stats = bullet_ffi::get_alloc_stats();
-        if !stats.is_clean() {
-            log::warn!(
-                "[Bullet3] C++ 侧仍有存活对象: worlds={}, shapes={}, bodies={}, constraints={}, motionStates={}",
-                stats.worlds, stats.shapes, stats.rigid_bodies,
-                stats.constraints, stats.motion_states
-            );
-        }
     }
 }
 

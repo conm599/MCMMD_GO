@@ -125,10 +125,16 @@ impl MmdModel {
         self.ragdoll.as_ref().is_some_and(|r| r.is_settled())
     }
 
-    /// 设置布娃娃地面高度（模型局部单位）
+    /// 设置布娃娃地面高度（模型局部单位）；若地板明显降低则自动唤醒冻结尸体
     pub fn ragdoll_set_ground_y(&mut self, ground_local_y: f32) {
         if let Some(ref mut ragdoll) = self.ragdoll {
+            let lowered = ground_local_y.is_finite() && ground_local_y < ragdoll.ground_y() - 0.15;
             ragdoll.set_ground_y(ground_local_y);
+            if lowered && self.ragdoll_frozen {
+                self.ragdoll_frozen = false;
+                ragdoll.set_frozen(false);
+                ragdoll.set_shared_frozen(false);
+            }
         }
     }
 
@@ -159,6 +165,11 @@ impl MmdModel {
             0.09
         };
         let delta = Vec3::new(lx / scale, vy / scale, -lz / scale);
+        if self.ragdoll_frozen && delta.length_squared() > 1e-4 {
+            self.ragdoll_frozen = false;
+            ragdoll.set_frozen(false);
+            ragdoll.set_shared_frozen(false);
+        }
         ragdoll.apply_velocity_delta(delta, upper_body_only);
     }
 
@@ -184,6 +195,11 @@ impl MmdModel {
 
     pub fn ragdoll_apply_world_body_impulses(&mut self, impulses_flat: &[f32]) {
         if let Some(ref mut ragdoll) = self.ragdoll {
+            if !impulses_flat.is_empty() && self.ragdoll_frozen {
+                self.ragdoll_frozen = false;
+                ragdoll.set_frozen(false);
+                ragdoll.set_shared_frozen(false);
+            }
             ragdoll.apply_world_body_impulses(impulses_flat);
         }
     }
@@ -197,6 +213,11 @@ impl MmdModel {
         tier: i32,
     ) {
         if let Some(ref mut ragdoll) = self.ragdoll {
+            if self.ragdoll_frozen {
+                self.ragdoll_frozen = false;
+                ragdoll.set_frozen(false);
+                ragdoll.set_shared_frozen(false);
+            }
             ragdoll.apply_world_explosion(cx, cy, cz, radius, tier);
         }
     }
