@@ -32,7 +32,7 @@ public final class MmdSkinRendererPlayerHelper {
     private MmdSkinRendererPlayerHelper() {
     }
 
-    public static void ResetPhysics(Player player) {
+    public static void resetPhysics(Player player) {
         try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player)) {
             if (resolved != null) {
                 resetModelAnimationState(player, resolved.model());
@@ -40,7 +40,7 @@ public final class MmdSkinRendererPlayerHelper {
         }
     }
 
-    public static void CustomAnim(Player player, String id) {
+    public static void customAnim(Player player, String id) {
         try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player)) {
             if (resolved == null) return;
 

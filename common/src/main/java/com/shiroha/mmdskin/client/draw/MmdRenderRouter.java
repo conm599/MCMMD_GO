@@ -185,13 +185,13 @@ public final class MmdRenderRouter {
                     try {
                         poseStack.translate(0.0F, seatOffsetY, 0.0F);
                         MmdHeldItemRenderer.render(playerState, model, poseStack, buffers,
-                                packedLight, snapshot.pose().bodyYaw());
+                                packedLight, snapshot.pose().bodyYaw(), isInventory);
                     } finally {
                         poseStack.popPose();
                     }
                 } else {
                     MmdHeldItemRenderer.render(playerState, model, poseStack, buffers,
-                            packedLight, snapshot.pose().bodyYaw());
+                            packedLight, snapshot.pose().bodyYaw(), isInventory);
                 }
             }
             return Result.QUEUED;

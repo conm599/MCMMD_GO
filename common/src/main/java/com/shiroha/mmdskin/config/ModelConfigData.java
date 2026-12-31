@@ -17,6 +17,8 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 public class ModelConfigData {
@@ -39,6 +41,8 @@ public class ModelConfigData {
 
     @SerializedName(value = "heldItemScale", alternate = {"firstPersonHeldBlockScale"})
     public float heldItemScale = DEFAULT_HELD_ITEM_SCALE;
+
+    public Map<String, HeldItemTweak.Transform> heldItemTweaks = new LinkedHashMap<>();
 
     public Set<Integer> hiddenMaterials = new HashSet<>();
 
@@ -65,6 +69,7 @@ public class ModelConfigData {
         copy.eyeMaxAngle = eyeMaxAngle;
         copy.modelScale = modelScale;
         copy.heldItemScale = heldItemScale;
+        copy.heldItemTweaks = HeldItemTweak.copyMap(heldItemTweaks);
         copy.hiddenMaterials = hiddenMaterials == null ? new HashSet<>() : new HashSet<>(hiddenMaterials);
         return copy;
     }
@@ -77,8 +82,38 @@ public class ModelConfigData {
         eyeMaxAngle = clampOrDefault(eyeMaxAngle, MIN_EYE_MAX_ANGLE, MAX_EYE_MAX_ANGLE, DEFAULT_EYE_MAX_ANGLE);
         modelScale = clampOrDefault(modelScale, MIN_MODEL_SCALE, MAX_MODEL_SCALE, DEFAULT_MODEL_SCALE);
         heldItemScale = clampOrDefault(heldItemScale, MIN_HELD_ITEM_SCALE, MAX_HELD_ITEM_SCALE, DEFAULT_HELD_ITEM_SCALE);
+        heldItemTweaks = HeldItemTweak.normalizeMap(heldItemTweaks);
         hiddenMaterials = normalizeHiddenMaterials(hiddenMaterials);
         return this;
+    }
+
+    public HeldItemTweak.Transform getHeldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category) {
+        if (hand == null || category == null || heldItemTweaks == null) {
+            return HeldItemTweak.Transform.IDENTITY;
+        }
+        HeldItemTweak.Transform found = heldItemTweaks.get(HeldItemTweak.key(hand, category));
+        return found != null ? found : HeldItemTweak.Transform.IDENTITY;
+    }
+
+    public void setHeldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category,
+                                 HeldItemTweak.Transform transform) {
+        if (hand == null || category == null) {
+            return;
+        }
+        if (heldItemTweaks == null) {
+            heldItemTweaks = new LinkedHashMap<>();
+        }
+        String key = HeldItemTweak.key(hand, category);
+        if (transform == null) {
+            heldItemTweaks.remove(key);
+            return;
+        }
+        HeldItemTweak.Transform normalized = transform.normalizedCopy();
+        if (normalized.isIdentity()) {
+            heldItemTweaks.remove(key);
+        } else {
+            heldItemTweaks.put(key, normalized);
+        }
     }
 
     public void save(File configFile) {

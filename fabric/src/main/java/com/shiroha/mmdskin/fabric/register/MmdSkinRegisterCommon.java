@@ -33,7 +33,7 @@ public class MmdSkinRegisterCommon {
     private static final Identifier ENTITY_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_entity_reach");
 
-    public static void Register() {
+    public static void register() {
         // 26.3 的 PayloadTypeRegistry 改成了"方向 + 阶段"命名：playC2S/playS2C →
         // serverboundPlay/clientboundPlay。
         PayloadTypeRegistry.serverboundPlay().register(MmdSkinPayload.TYPE, MmdSkinPayload.CODEC);

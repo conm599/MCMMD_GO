@@ -4,12 +4,16 @@ package com.shiroha.mmdskin.client.draw;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelMatrixPort;
 import com.shiroha.mmdskin.client.model.MmdModelInstance;
+import com.shiroha.mmdskin.config.HeldItemTweak;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
 import org.apache.logging.log4j.LogManager;
@@ -23,11 +27,35 @@ public final class MmdHeldItemRenderer {
             .rotateX((float) Math.toRadians(90.0D))
             .rotateY((float) Math.toRadians(180.0D));
 
+    private static volatile PreviewOverride previewOverride;
+
+    public record PreviewOverride(
+            String modelName,
+            HeldItemTweak.Hand hand,
+            HeldItemTweak.Category category,
+            ItemStack previewStack,
+            HeldItemTweak.Transform transform) {
+    }
+
+    public static void setPreviewOverride(PreviewOverride override) {
+        previewOverride = override;
+    }
+
+    public static void clearPreviewOverride() {
+        previewOverride = null;
+    }
+
     private MmdHeldItemRenderer() {
     }
 
     public static void render(AvatarRenderState state, MmdModelInstance model, PoseStack poseStack,
                               SubmitNodeCollector buffers, int packedLight, float bodyYawDegrees) {
+        render(state, model, poseStack, buffers, packedLight, bodyYawDegrees, false);
+    }
+
+    public static void render(AvatarRenderState state, MmdModelInstance model, PoseStack poseStack,
+                              SubmitNodeCollector buffers, int packedLight, float bodyYawDegrees,
+                              boolean inventoryPreview) {
         poseStack.pushPose();
         try {
             float yawRadians = (float) Math.toRadians(-bodyYawDegrees);
@@ -36,23 +64,80 @@ public final class MmdHeldItemRenderer {
             float renderScale = model.renderScale();
             poseStack.scale(renderScale, renderScale, renderScale);
 
+            PreviewOverride activePreview = resolveActivePreview(model, inventoryPreview);
+            if (activePreview != null) {
+                renderPreview(state, model, activePreview, poseStack, buffers, packedLight);
+                return;
+            }
+
+            HeldItemTweak.Transform rightTweak = resolveTweak(model, HeldItemTweak.Hand.RIGHT, state.rightHandItemStack);
+            HeldItemTweak.Transform leftTweak = resolveTweak(model, HeldItemTweak.Hand.LEFT, state.leftHandItemStack);
+
             boolean swapRightBowToLeft = shouldSwapRightBowToLeft(state);
             if (swapRightBowToLeft) {
-                // 主手弓临时改挂左手手心位置，朝向对齐模型前向与俯仰角，避免被手腕骨骼扭歪
+                // 主手弓临时改挂左手手心位置，朝向对齐模型前向与俯仰角，仍读取右手-弓微调保持一致
                 renderHandAnchoredToAim(state.rightHandItemState, model, NativeModelMatrixPort.Hand.LEFT,
-                        poseStack, buffers, packedLight, buildBowAimOrientation(state.xRot));
+                        poseStack, buffers, packedLight, buildBowAimOrientation(state.xRot), rightTweak);
                 renderHand(state.leftHandItemState, model, NativeModelMatrixPort.Hand.RIGHT,
-                        poseStack, buffers, packedLight, ITEM_ORIENTATION);
+                        poseStack, buffers, packedLight, ITEM_ORIENTATION, leftTweak);
             } else {
                 // 26.3 起手持物在实体状态里改名为 rightHandItemState / leftHandItemState
                 renderHand(state.rightHandItemState, model, NativeModelMatrixPort.Hand.RIGHT,
-                        poseStack, buffers, packedLight, ITEM_ORIENTATION);
+                        poseStack, buffers, packedLight, ITEM_ORIENTATION, rightTweak);
                 renderHand(state.leftHandItemState, model, NativeModelMatrixPort.Hand.LEFT,
-                        poseStack, buffers, packedLight, ITEM_ORIENTATION);
+                        poseStack, buffers, packedLight, ITEM_ORIENTATION, leftTweak);
             }
         } finally {
             poseStack.popPose();
         }
+    }
+
+    private static PreviewOverride resolveActivePreview(MmdModelInstance model, boolean inventoryPreview) {
+        if (!inventoryPreview || model == null) {
+            return null;
+        }
+        PreviewOverride current = previewOverride;
+        if (current == null || current.previewStack() == null || current.previewStack().isEmpty()) {
+            return null;
+        }
+        return current.modelName() != null && current.modelName().equals(model.modelName()) ? current : null;
+    }
+
+    private static void renderPreview(AvatarRenderState state, MmdModelInstance model,
+                                      PreviewOverride preview, PoseStack poseStack,
+                                      SubmitNodeCollector buffers, int packedLight) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null) {
+            return;
+        }
+        ItemStackRenderState previewState = new ItemStackRenderState();
+        ItemDisplayContext displayContext = preview.hand() == HeldItemTweak.Hand.LEFT
+                ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+        mc.getItemModelResolver().updateForLiving(previewState, preview.previewStack(), displayContext, mc.player);
+        NativeModelMatrixPort.Hand targetHand = preview.hand() == HeldItemTweak.Hand.LEFT
+                ? NativeModelMatrixPort.Hand.LEFT
+                : NativeModelMatrixPort.Hand.RIGHT;
+        HeldItemTweak.Transform tweak = preview.transform() != null
+                ? preview.transform()
+                : HeldItemTweak.Transform.IDENTITY;
+        renderHand(previewState, model, targetHand, poseStack, buffers, packedLight, ITEM_ORIENTATION, tweak);
+    }
+
+    private static HeldItemTweak.Transform resolveTweak(MmdModelInstance model, HeldItemTweak.Hand hand, ItemStack stack) {
+        HeldItemTweak.Category category = classifyItem(stack);
+        return category == null ? HeldItemTweak.Transform.IDENTITY : model.heldItemTweak(hand, category);
+    }
+
+    static HeldItemTweak.Category classifyItem(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        ItemUseAnimation anim = stack.getUseAnimation();
+        boolean isBowOrCrossbow = anim == ItemUseAnimation.BOW || anim == ItemUseAnimation.CROSSBOW;
+        boolean isBlockShield = anim == ItemUseAnimation.BLOCK;
+        boolean isMeleeWeapon = stack.is(ItemTags.SWORDS) || stack.is(ItemTags.AXES) || anim == ItemUseAnimation.SPEAR;
+        return HeldItemTweak.classify(isBowOrCrossbow, isBlockShield, isMeleeWeapon);
     }
 
     static boolean shouldSwapRightBowToLeft(AvatarRenderState state) {
@@ -92,7 +177,7 @@ public final class MmdHeldItemRenderer {
     private static void renderHandAnchoredToAim(ItemStackRenderState item, MmdModelInstance model,
                                                 NativeModelMatrixPort.Hand hand, PoseStack poseStack,
                                                 SubmitNodeCollector buffers, int packedLight,
-                                                Quaternionf orientation) {
+                                                Quaternionf orientation, HeldItemTweak.Transform tweak) {
         if (item.isEmpty()) {
             return;
         }
@@ -104,10 +189,7 @@ public final class MmdHeldItemRenderer {
             }
             Vector3f handPos = handTransform.getTranslation(new Vector3f());
             poseStack.translate(handPos.x, handPos.y, handPos.z);
-            poseStack.rotate(orientation);
-            float itemScale = 10.0F * model.heldItemScale();
-            poseStack.scale(itemScale, itemScale, itemScale);
-            item.submit(poseStack, buffers, packedLight, OverlayTexture.NO_OVERLAY, 0);
+            applyTweakAndSubmit(item, model, poseStack, buffers, packedLight, orientation, tweak);
         } catch (RuntimeException exception) {
             LOGGER.warn("MMD 拉弓手持物矩阵提交失败: {} {}", model.modelName(), hand, exception);
         } finally {
@@ -118,7 +200,7 @@ public final class MmdHeldItemRenderer {
     private static void renderHand(ItemStackRenderState item, MmdModelInstance model,
                                    NativeModelMatrixPort.Hand hand, PoseStack poseStack,
                                    SubmitNodeCollector buffers, int packedLight,
-                                   Quaternionf orientation) {
+                                   Quaternionf orientation, HeldItemTweak.Transform tweak) {
         if (item.isEmpty()) {
             return;
         }
@@ -129,16 +211,33 @@ public final class MmdHeldItemRenderer {
                 return;
             }
             poseStack.mulPose(handTransform);
-            // 26.3 的 PoseStack 用 rotate(Quaternionfc) 代替旧的 mulPose(Quaternionf)
-            poseStack.rotate(orientation);
-            float itemScale = 10.0F * model.heldItemScale();
-            poseStack.scale(itemScale, itemScale, itemScale);
-            // 26.3：ItemStackRenderState.render(...) -> submit(pose, collector, light, overlay, outlineColor)
-            item.submit(poseStack, buffers, packedLight, OverlayTexture.NO_OVERLAY, 0);
+            applyTweakAndSubmit(item, model, poseStack, buffers, packedLight, orientation, tweak);
         } catch (RuntimeException exception) {
             LOGGER.warn("MMD 手持物矩阵提交失败: {} {}", model.modelName(), hand, exception);
         } finally {
             poseStack.popPose();
         }
+    }
+
+    private static void applyTweakAndSubmit(ItemStackRenderState item, MmdModelInstance model,
+                                            PoseStack poseStack, SubmitNodeCollector buffers,
+                                            int packedLight, Quaternionf orientation,
+                                            HeldItemTweak.Transform tweak) {
+        HeldItemTweak.Transform active = tweak != null ? tweak : HeldItemTweak.Transform.IDENTITY;
+        if (!active.isIdentity()) {
+            poseStack.translate(active.offsetX, active.offsetY, active.offsetZ);
+        }
+        // 26.3 的 PoseStack 用 rotate(Quaternionfc) 代替旧的 mulPose(Quaternionf)
+        poseStack.rotate(orientation);
+        if (active.rotX != 0.0F || active.rotY != 0.0F || active.rotZ != 0.0F) {
+            poseStack.rotate(new Quaternionf().rotateXYZ(
+                    (float) Math.toRadians(active.rotX),
+                    (float) Math.toRadians(active.rotY),
+                    (float) Math.toRadians(active.rotZ)));
+        }
+        float itemScale = 10.0F * model.heldItemScale() * active.scale;
+        poseStack.scale(itemScale, itemScale, itemScale);
+        // 26.3：ItemStackRenderState.render(...) -> submit(pose, collector, light, overlay, outlineColor)
+        item.submit(poseStack, buffers, packedLight, OverlayTexture.NO_OVERLAY, 0);
     }
 }
