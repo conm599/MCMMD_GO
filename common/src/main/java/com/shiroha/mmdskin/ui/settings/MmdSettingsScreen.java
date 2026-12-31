@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.asset.catalog.ModelInfo;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
+import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import com.shiroha.mmdskin.ui.selector.MobReplacementPickerScreen;
 import com.shiroha.mmdskin.ui.settings.SettingsPresets.QualityPreset;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.SettingGroup;
@@ -417,6 +418,18 @@ public final class MmdSettingsScreen extends Screen {
             g.text(font, rigorousOpt, pillX + sw1 + 5, modeY + 6, !simple ? COL_TEXT : COL_FAINT, false);
             addClick(pillX, modeY, sw1, 20, () -> setSimpleTextMode(true));
             addClick(pillX + sw1, modeY, sw2, 20, () -> setSimpleTextMode(false));
+
+            String guideLabel = ui("guide_button", "? 说明");
+            int guideW = font.width(guideLabel) + 12;
+            int guideX = pillX - guideW - 6;
+            if (guideX > mx + 95) {
+                boolean guideHover = inRect(mouseX, mouseY, guideX, modeY, guideW, 20);
+                g.fill(guideX, modeY, guideX + guideW, modeY + 20, guideHover ? COL_RAISE_HOVER : COL_RAISE);
+                drawOutline(g, guideX, modeY, guideW, 20, guideHover ? COL_ACCENT_BORDER : COL_LINE_2);
+                g.text(font, guideLabel, guideX + 6, modeY + 6, guideHover ? COL_TEXT : COL_ACCENT, false);
+                addClick(guideX, modeY, guideW, 20,
+                        () -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, null)));
+            }
         }
 
         g.fill(shellX, shellY + TOP_H - 1, shellX + shellW, shellY + TOP_H, COL_LINE);

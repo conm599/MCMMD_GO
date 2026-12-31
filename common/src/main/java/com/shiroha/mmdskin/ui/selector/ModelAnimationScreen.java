@@ -9,6 +9,8 @@ import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
+import com.shiroha.mmdskin.ui.guide.GuideDirectoryOpener;
+import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -33,6 +35,7 @@ public class ModelAnimationScreen extends Screen {
     private static final int PANEL_MARGIN = 4;
     private static final int HEADER_HEIGHT = 28;
     private static final int FOOTER_HEIGHT = 36;
+    private static final int EMPTY_NOTICE_HEIGHT = 34;
     private static final int ITEM_HEIGHT = 16;
     private static final int ITEM_SPACING = 1;
 
@@ -122,10 +125,14 @@ public class ModelAnimationScreen extends Screen {
         panelX = this.width - PANEL_WIDTH - PANEL_MARGIN;
         panelY = PANEL_MARGIN;
         panelH = this.height - PANEL_MARGIN * 2;
-        listTop = panelY + HEADER_HEIGHT;
-        listBottom = panelY + panelH - FOOTER_HEIGHT;
+        updateListBounds();
 
         updateMaxScroll();
+
+        this.addRenderableWidget(Button.builder(
+                        Component.literal("?"),
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "animations")))
+                .bounds(panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14).build());
 
         int btnY = listBottom + 4;
         int btnW = (PANEL_WIDTH - 16) / 3;
@@ -135,6 +142,12 @@ public class ModelAnimationScreen extends Screen {
                 .bounds(panelX + 8 + btnW, btnY, btnW, 14).build());
         this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.refresh"), btn -> refresh())
                 .bounds(panelX + 12 + btnW * 2, btnY, btnW, 14).build());
+    }
+
+    private void updateListBounds() {
+        int extraNotice = availableVmds.isEmpty() ? EMPTY_NOTICE_HEIGHT : 0;
+        listTop = panelY + HEADER_HEIGHT + extraNotice;
+        listBottom = panelY + panelH - FOOTER_HEIGHT;
     }
 
     private void updateMaxScroll() {
@@ -184,6 +197,7 @@ public class ModelAnimationScreen extends Screen {
     private void refresh() {
         scanAvailableVmds();
         expandedSlot = -1;
+        updateListBounds();
         updateMaxScroll();
     }
 
@@ -210,6 +224,22 @@ public class ModelAnimationScreen extends Screen {
         int centerX = panelX + PANEL_WIDTH / 2;
         guiGraphics.centeredText(this.font, this.title, centerX, panelY + 4, TranslucentTrayChrome.TITLE_TEXT);
         guiGraphics.centeredText(this.font, truncate(modelName, 22), centerX, panelY + 16, COLOR_TEXT_DIM);
+        if (availableVmds.isEmpty()) {
+            int nx = panelX + 6;
+            int ny = panelY + HEADER_HEIGHT;
+            int nw = PANEL_WIDTH - 12;
+            guiGraphics.fill(nx, ny, nx + nw, ny + EMPTY_NOTICE_HEIGHT - 4, 0xCC1B2836);
+            guiGraphics.fill(nx, ny, nx + 2, ny + EMPTY_NOTICE_HEIGHT - 4, 0xFF7BB8E6);
+            guiGraphics.text(this.font, Component.translatable("gui.mmdskin.model_anim.empty_notice"),
+                    nx + 6, ny + 4, COLOR_TEXT_DIM, false);
+            int halfW = (nw - 10) / 2;
+            guiGraphics.fill(nx + 6, ny + 15, nx + 6 + halfW, ny + 27, 0x443B6488);
+            guiGraphics.centeredText(this.font, Component.translatable("gui.mmdskin.model_anim.open_dir"),
+                    nx + 6 + halfW / 2, ny + 17, 0xFF9ED0F5);
+            guiGraphics.fill(nx + 8 + halfW, ny + 15, nx + nw - 2, ny + 27, 0x333B6488);
+            guiGraphics.centeredText(this.font, Component.translatable("gui.mmdskin.model_anim.open_guide"),
+                    nx + 8 + halfW + (nw - 10 - halfW) / 2, ny + 17, 0xFF9ED0F5);
+        }
         TranslucentTrayChrome.drawSeparator(guiGraphics, panelX + 8, listTop - 2, PANEL_WIDTH - 16);
     }
 
@@ -300,6 +330,22 @@ public class ModelAnimationScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && availableVmds.isEmpty()) {
+            int nx = panelX + 6;
+            int ny = panelY + HEADER_HEIGHT;
+            int nw = PANEL_WIDTH - 12;
+            int halfW = (nw - 10) / 2;
+            if (mouseY >= ny + 15 && mouseY < ny + 27) {
+                if (mouseX >= nx + 6 && mouseX < nx + 6 + halfW) {
+                    GuideDirectoryOpener.openModelAnimsDir(modelDir);
+                    return true;
+                }
+                if (mouseX >= nx + 8 + halfW && mouseX < nx + nw - 2) {
+                    Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "animations"));
+                    return true;
+                }
+            }
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && mouseX >= panelX && mouseX <= panelX + PANEL_WIDTH
                 && mouseY >= listTop && mouseY <= listBottom) {
             return handleListClick(mouseX, mouseY);
