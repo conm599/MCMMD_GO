@@ -96,7 +96,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadAnimat
         };
 
         let result = if is_fbx {
-            // 按路径 + 文件大小/修改时间复用 FBX 缓存，使用 Weak 避免原生堆内存无限增长
+            // 按路径 + 文件大小/修改时间复用强引用 LRU FBX 缓存（上限 8 项），避免重复解析大文件
             let meta = std::fs::metadata(file_path).ok();
             let cached = meta
                 .as_ref()

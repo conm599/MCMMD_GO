@@ -44,7 +44,7 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     private volatile boolean propertiesLoaded;
     private volatile float renderScale = BASE_RENDER_SCALE;
     private volatile float heldItemScale = ModelConfigData.DEFAULT_HELD_ITEM_SCALE;
-    private volatile Map<String, HeldItemTweak.Transform> heldItemTweaks = Map.of();
+    private volatile Map<String, HeldItemTweak.Snapshot> heldItemTweaks = Map.of();
     private volatile boolean gpuSkinningRequested;
     private volatile boolean gpuSkinningEnabled;
     private Boolean physicsEnabledCache;
@@ -121,12 +121,12 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         return heldItemScale;
     }
 
-    public HeldItemTweak.Transform heldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category) {
+    public HeldItemTweak.Snapshot heldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category) {
         if (hand == null || category == null) {
-            return HeldItemTweak.Transform.IDENTITY;
+            return HeldItemTweak.Snapshot.IDENTITY;
         }
-        HeldItemTweak.Transform found = heldItemTweaks.get(HeldItemTweak.key(hand, category));
-        return found != null ? found : HeldItemTweak.Transform.IDENTITY;
+        HeldItemTweak.Snapshot found = heldItemTweaks.get(HeldItemTweak.key(hand, category));
+        return found != null ? found : HeldItemTweak.Snapshot.IDENTITY;
     }
 
     public EntityAnimState animationState() {
@@ -151,9 +151,18 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         properties.setProperty("size", Float.toString(normalized.modelScale));
         renderScale = BASE_RENDER_SCALE * normalized.modelScale;
         heldItemScale = normalized.heldItemScale;
-        heldItemTweaks = normalized.heldItemTweaks == null || normalized.heldItemTweaks.isEmpty()
-                ? Map.of()
-                : Map.copyOf(normalized.heldItemTweaks);
+        if (normalized.heldItemTweaks == null || normalized.heldItemTweaks.isEmpty()) {
+            heldItemTweaks = Map.of();
+        } else {
+            Map<String, HeldItemTweak.Snapshot> snapshots = new java.util.HashMap<>();
+            normalized.heldItemTweaks.forEach((k, v) -> {
+                HeldItemTweak.Snapshot snap = HeldItemTweak.Snapshot.from(v);
+                if (!snap.identity()) {
+                    snapshots.put(k, snap);
+                }
+            });
+            heldItemTweaks = snapshots.isEmpty() ? Map.of() : Map.copyOf(snapshots);
+        }
 
         long currentHandle = handle;
         if (!closed.get() && currentHandle != 0L) {

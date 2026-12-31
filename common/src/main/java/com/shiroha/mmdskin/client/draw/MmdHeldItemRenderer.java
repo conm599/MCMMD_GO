@@ -26,6 +26,8 @@ public final class MmdHeldItemRenderer {
     private static final Quaternionf ITEM_ORIENTATION = new Quaternionf()
             .rotateX((float) Math.toRadians(90.0D))
             .rotateY((float) Math.toRadians(180.0D));
+    private static final ItemStackRenderState PREVIEW_ITEM_STATE = new ItemStackRenderState();
+    private static final Quaternionf SCRATCH_TWEAK_ROTATION = new Quaternionf();
 
     private static volatile PreviewOverride previewOverride;
 
@@ -34,7 +36,7 @@ public final class MmdHeldItemRenderer {
             HeldItemTweak.Hand hand,
             HeldItemTweak.Category category,
             ItemStack previewStack,
-            HeldItemTweak.Transform transform) {
+            HeldItemTweak.Snapshot transform) {
     }
 
     public static void setPreviewOverride(PreviewOverride override) {
@@ -70,8 +72,8 @@ public final class MmdHeldItemRenderer {
                 return;
             }
 
-            HeldItemTweak.Transform rightTweak = resolveTweak(model, HeldItemTweak.Hand.RIGHT, state.rightHandItemStack);
-            HeldItemTweak.Transform leftTweak = resolveTweak(model, HeldItemTweak.Hand.LEFT, state.leftHandItemStack);
+            HeldItemTweak.Snapshot rightTweak = resolveTweak(model, HeldItemTweak.Hand.RIGHT, state.rightHandItemStack);
+            HeldItemTweak.Snapshot leftTweak = resolveTweak(model, HeldItemTweak.Hand.LEFT, state.leftHandItemStack);
 
             boolean swapRightBowToLeft = shouldSwapRightBowToLeft(state);
             if (swapRightBowToLeft) {
@@ -110,23 +112,23 @@ public final class MmdHeldItemRenderer {
         if (mc == null || mc.player == null) {
             return;
         }
-        ItemStackRenderState previewState = new ItemStackRenderState();
+        PREVIEW_ITEM_STATE.clear();
         ItemDisplayContext displayContext = preview.hand() == HeldItemTweak.Hand.LEFT
                 ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                 : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
-        mc.getItemModelResolver().updateForLiving(previewState, preview.previewStack(), displayContext, mc.player);
+        mc.getItemModelResolver().updateForLiving(PREVIEW_ITEM_STATE, preview.previewStack(), displayContext, mc.player);
         NativeModelMatrixPort.Hand targetHand = preview.hand() == HeldItemTweak.Hand.LEFT
                 ? NativeModelMatrixPort.Hand.LEFT
                 : NativeModelMatrixPort.Hand.RIGHT;
-        HeldItemTweak.Transform tweak = preview.transform() != null
+        HeldItemTweak.Snapshot tweak = preview.transform() != null
                 ? preview.transform()
-                : HeldItemTweak.Transform.IDENTITY;
-        renderHand(previewState, model, targetHand, poseStack, buffers, packedLight, ITEM_ORIENTATION, tweak);
+                : HeldItemTweak.Snapshot.IDENTITY;
+        renderHand(PREVIEW_ITEM_STATE, model, targetHand, poseStack, buffers, packedLight, ITEM_ORIENTATION, tweak);
     }
 
-    private static HeldItemTweak.Transform resolveTweak(MmdModelInstance model, HeldItemTweak.Hand hand, ItemStack stack) {
+    private static HeldItemTweak.Snapshot resolveTweak(MmdModelInstance model, HeldItemTweak.Hand hand, ItemStack stack) {
         HeldItemTweak.Category category = classifyItem(stack);
-        return category == null ? HeldItemTweak.Transform.IDENTITY : model.heldItemTweak(hand, category);
+        return category == null ? HeldItemTweak.Snapshot.IDENTITY : model.heldItemTweak(hand, category);
     }
 
     static HeldItemTweak.Category classifyItem(ItemStack stack) {
@@ -177,7 +179,7 @@ public final class MmdHeldItemRenderer {
     private static void renderHandAnchoredToAim(ItemStackRenderState item, MmdModelInstance model,
                                                 NativeModelMatrixPort.Hand hand, PoseStack poseStack,
                                                 SubmitNodeCollector buffers, int packedLight,
-                                                Quaternionf orientation, HeldItemTweak.Transform tweak) {
+                                                Quaternionf orientation, HeldItemTweak.Snapshot tweak) {
         if (item.isEmpty()) {
             return;
         }
@@ -200,7 +202,7 @@ public final class MmdHeldItemRenderer {
     private static void renderHand(ItemStackRenderState item, MmdModelInstance model,
                                    NativeModelMatrixPort.Hand hand, PoseStack poseStack,
                                    SubmitNodeCollector buffers, int packedLight,
-                                   Quaternionf orientation, HeldItemTweak.Transform tweak) {
+                                   Quaternionf orientation, HeldItemTweak.Snapshot tweak) {
         if (item.isEmpty()) {
             return;
         }
@@ -222,20 +224,21 @@ public final class MmdHeldItemRenderer {
     private static void applyTweakAndSubmit(ItemStackRenderState item, MmdModelInstance model,
                                             PoseStack poseStack, SubmitNodeCollector buffers,
                                             int packedLight, Quaternionf orientation,
-                                            HeldItemTweak.Transform tweak) {
-        HeldItemTweak.Transform active = tweak != null ? tweak : HeldItemTweak.Transform.IDENTITY;
-        if (!active.isIdentity()) {
-            poseStack.translate(active.offsetX, active.offsetY, active.offsetZ);
+                                            HeldItemTweak.Snapshot tweak) {
+        HeldItemTweak.Snapshot active = tweak != null ? tweak : HeldItemTweak.Snapshot.IDENTITY;
+        if (!active.identity()) {
+            poseStack.translate(active.offsetX(), active.offsetY(), active.offsetZ());
         }
         // 26.3 的 PoseStack 用 rotate(Quaternionfc) 代替旧的 mulPose(Quaternionf)
         poseStack.rotate(orientation);
-        if (active.rotX != 0.0F || active.rotY != 0.0F || active.rotZ != 0.0F) {
-            poseStack.rotate(new Quaternionf().rotateXYZ(
-                    (float) Math.toRadians(active.rotX),
-                    (float) Math.toRadians(active.rotY),
-                    (float) Math.toRadians(active.rotZ)));
+        if (active.hasRotation()) {
+            SCRATCH_TWEAK_ROTATION.identity().rotateXYZ(
+                    (float) Math.toRadians(active.rotX()),
+                    (float) Math.toRadians(active.rotY()),
+                    (float) Math.toRadians(active.rotZ()));
+            poseStack.rotate(SCRATCH_TWEAK_ROTATION);
         }
-        float itemScale = 10.0F * model.heldItemScale() * active.scale;
+        float itemScale = 10.0F * model.heldItemScale() * active.scale();
         poseStack.scale(itemScale, itemScale, itemScale);
         // 26.3：ItemStackRenderState.render(...) -> submit(pose, collector, light, overlay, outlineColor)
         item.submit(poseStack, buffers, packedLight, OverlayTexture.NO_OVERLAY, 0);
