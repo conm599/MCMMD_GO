@@ -16,6 +16,6 @@ public class MmdSkinFabric implements ModInitializer {
         // 专用服务器上 Minecraft.getInstance() 是 null，不能用客户端那套取法。
         GameDirectoryProvider.setProvider(
                 () -> net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().toFile());
-        MmdSkinRegisterCommon.Register();
+        MmdSkinRegisterCommon.register();
     }
 }

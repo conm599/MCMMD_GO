@@ -45,7 +45,7 @@ public class MmdSkinRegisterCommon {
     private static final Identifier ENTITY_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_entity_reach");
 
-    public static void Register() {
+    public static void register() {
         // 玩家退出：清理模型登记表与舞台会话
         NeoForge.EVENT_BUS.addListener(MmdSkinRegisterCommon::onPlayerLoggedOut);
     }

@@ -24,7 +24,7 @@ import java.util.function.Function;
 
 public final class ModelRepository implements ModelLoadMetricsPort, AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final int ANIMATION_LAYERS = 3;
+    private static final int ANIMATION_LAYERS = 4;
 
     private final NativeModelLoadPort loader;
     private final NativeAnimationPort animations;
