@@ -120,8 +120,11 @@ public final class FirstPersonCamera {
         Minecraft minecraft = Minecraft.getInstance();
         return session.desktopActive()
                 && session.eyeBoneValid()
-                && minecraft.player != null
-                && minecraft.player.getUUID().equals(entity.getUUID())
+                && entity != null
+                && entity.level() != null
+                && entity.level().isClientSide()
+                && minecraft != null
+                && minecraft.player == entity
                 && minecraft.options.getCameraType() == CameraType.FIRST_PERSON;
     }
 
@@ -175,9 +178,11 @@ public final class FirstPersonCamera {
     }
 
     private static boolean isLocalCameraEntity(Entity entity) {
+        if (entity == null || entity.level() == null || !entity.level().isClientSide()) {
+            return false;
+        }
         Minecraft minecraft = Minecraft.getInstance();
-        return entity != null && minecraft.player != null
-                && minecraft.player.getUUID().equals(entity.getUUID());
+        return minecraft != null && minecraft.player == entity;
     }
 
     static Vec3 interpolatedOrigin(Entity entity, float partialTick) {

@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.neoforge.register;
 
 import com.shiroha.mmdskin.MmdSkin;
+import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.neoforge.network.MmdSkinPayload;
 import com.shiroha.mmdskin.neoforge.stage.NeoForgeStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ViewpointSyncState;
@@ -76,7 +77,17 @@ public class MmdSkinRegisterCommon {
         int opCode = payload.opCode();
 
         if (opCode == NetworkOpCode.MODEL_SELECT) {
-            ServerModelRegistry.updateModel(realUUID, payload.stringArg());
+            String modelName = payload.stringArg();
+            if (modelName != null && !modelName.isEmpty()
+                    && (modelName.length() > 256 || !PathConstants.isSafeModelPath(modelName))) {
+                logger.warn("拒绝非法模型路径同步: player={}, model={}", realUUID, modelName);
+                return;
+            }
+            context.enqueueWork(() -> {
+                if (!player.hasDisconnected()) {
+                    ServerModelRegistry.updateModel(realUUID, modelName);
+                }
+            });
         }
 
         if (opCode == NetworkOpCode.REQUEST_ALL_MODELS) {
@@ -143,8 +154,9 @@ public class MmdSkinRegisterCommon {
             return;
         }
 
+        // 当前所有中继操作码均不使用 binaryData，广播时强制清空以防止流量放大。
         MmdSkinPayload corrected = new MmdSkinPayload(
-                opCode, realUUID, payload.intArg(), payload.entityId(), payload.stringArg(), payload.binaryData());
+                opCode, realUUID, payload.intArg(), payload.entityId(), payload.stringArg(), new byte[0]);
 
         context.enqueueWork(() -> {
             MinecraftServer server = player.level().getServer();
@@ -152,7 +164,7 @@ public class MmdSkinRegisterCommon {
                 return;
             }
             for (ServerPlayer serverPlayer : server.getPlayerList().getPlayers()) {
-                if (!serverPlayer.equals(player)) {
+                if (!serverPlayer.equals(player) && !serverPlayer.hasDisconnected()) {
                     PacketDistributor.sendToPlayer(serverPlayer, corrected);
                 }
             }

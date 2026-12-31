@@ -90,10 +90,13 @@ final class FabricClientRuntimeHooks {
      * </ul>
      */
     private static void registerWorldRendering() {
-        LevelExtractionEvents.END_EXTRACTION.register(context -> MmdClientRenderRuntime.current().beginFrame(
-                context.deltaTracker().getGameTimeDeltaTicks()));
+        LevelExtractionEvents.END_EXTRACTION.register(context -> MmdClientRenderRuntime.currentIfInstalled()
+                .ifPresent(runtime -> runtime.beginFrame(context.deltaTracker().getGameTimeDeltaTicks())));
         LevelRenderEvents.COLLECT_SUBMITS.register(context -> {
-            MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
+            MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
+            if (runtime == null) {
+                return;
+            }
             LocalPlayer player = Minecraft.getInstance().player;
             // 26.3 的 LevelRenderState.worldPartialTicks 就是 1.21.5 的
             // tickCounter().getGameTimeDeltaPartialTick(false)。
@@ -105,8 +108,12 @@ final class FabricClientRuntimeHooks {
                     context.poseStack(), context.submitNodeCollector());
         });
         LevelRenderEvents.END_MAIN.register(context -> {
+            MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
+            if (runtime == null) {
+                return;
+            }
             if (IrisCompatibility.isShadowPass()) {
-                MmdClientRenderRuntime.current().frameQueue().clear();
+                runtime.frameQueue().clear();
                 return;
             }
             if (IrisCompatibility.isShaderPackActive()) {
@@ -114,7 +121,6 @@ final class FabricClientRuntimeHooks {
                 // 避免 END_MAIN 抢跑把绕过 Iris 的已冻结布娃娃尸体提交进 WorldRenderPass 被拦截跳过。
                 return;
             }
-            MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
             Vec3 camera = context.gameRenderer().mainCamera().position();
             runtime.finishWorldFrame(
                     camera.x, camera.y, camera.z, FULL_BRIGHT_PACKED_LIGHT);
@@ -149,7 +155,7 @@ final class FabricClientRuntimeHooks {
             return;
         }
 
-        MmdClientRenderRuntime.current().tick();
+        MmdClientRenderRuntime.currentIfInstalled().ifPresent(MmdClientRenderRuntime::tick);
         StageAnimSyncHelper.tickPending();
         PlayerViewpointSyncService.tickClient(
                 minecraft,
@@ -215,7 +221,7 @@ final class FabricClientRuntimeHooks {
     private void onDisconnect() {
         RapidDeathTestController.getInstance().stop();
         MMDCameraController.getInstance().exitStageMode();
-        MmdClientRenderRuntime.current().firstPerson().reset();
+        MmdClientRenderRuntime.currentIfInstalled().ifPresent(rt -> rt.firstPerson().reset());
         RagdollManager.getInstance().clearAll();
         PlayerViewpointSyncService.onDisconnect();
         PlayerModelSyncManager.onDisconnect();

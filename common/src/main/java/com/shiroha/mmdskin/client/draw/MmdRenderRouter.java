@@ -51,7 +51,10 @@ public final class MmdRenderRouter {
             return Result.SUPPRESSED;
         }
 
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
+        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
+        if (runtime == null) {
+            return Result.FALLTHROUGH;
+        }
         boolean isInventory = runtime.inventory().active()
                 || extractedSnapshot.context() == MmdRenderSnapshot.Context.INVENTORY;
         // 物品栏预览直接复用 ENTITY 实例，避免额外加载一套 native 模型、Bullet3 物理世界与 GPU 缓冲，

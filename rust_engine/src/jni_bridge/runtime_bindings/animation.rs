@@ -96,13 +96,25 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_LoadAnimat
         };
 
         let result = if is_fbx {
-            // 使用 FBX 缓存避免重复解析大文件
-            let cache = match NATIVE_RUNTIME.fbx(file_path)? {
+            // 按路径 + 文件大小/修改时间复用 FBX 缓存，使用 Weak 避免原生堆内存无限增长
+            let meta = std::fs::metadata(file_path).ok();
+            let cached = meta
+                .as_ref()
+                .and_then(|m| NATIVE_RUNTIME.fbx(file_path, m.len(), m.modified().ok()).ok())
+                .flatten();
+            let cache = match cached {
                 Some(c) => c,
                 None => match fbx_loader::FbxCache::load(file_path) {
                     Ok(c) => {
                         let arc = Arc::new(c);
-                        NATIVE_RUNTIME.cache_fbx(file_path.to_string(), arc.clone())?;
+                        if let Some(m) = meta.as_ref() {
+                            let _ = NATIVE_RUNTIME.cache_fbx(
+                                file_path.to_string(),
+                                m.len(),
+                                m.modified().ok(),
+                                arc.clone(),
+                            );
+                        }
                         arc
                     }
                     Err(e) => {

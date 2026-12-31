@@ -79,17 +79,19 @@ public abstract class MouseHandlerMixin {
         }
         if (action == 1 && button.button() == InputConstants.MOUSE_BUTTON_LEFT && hijackedDeath) {
             // 死亡屏劫持：右下角两个按钮（灵魂出窍 / 复活），点哪个做哪个。
-            net.minecraft.client.gui.screens.Screen screen = minecraft.gui.screen();
-            int index = DeathScreenButtons.indexAt(
-                    getScaledXPos(minecraft.getWindow()), getScaledYPos(minecraft.getWindow()),
-                    screen.width, screen.height);
-            if (index >= 0) {
-                if (DeathScreenButtons.actionOf(index) == DeathScreenButtons.Action.FREE_LOOK) {
-                    ragdoll.toggleDeathCamObserve();
-                    mmd$syncDeathCamCursorGrab();
-                } else {
-                    minecraft.player.respawn();
-                    minecraft.gui.setScreen(null);
+            net.minecraft.client.gui.screens.Screen screen = minecraft.gui != null ? minecraft.gui.screen() : null;
+            if (screen != null) {
+                int index = DeathScreenButtons.indexAt(
+                        getScaledXPos(minecraft.getWindow()), getScaledYPos(minecraft.getWindow()),
+                        screen.width, screen.height);
+                if (index >= 0) {
+                    if (DeathScreenButtons.actionOf(index) == DeathScreenButtons.Action.FREE_LOOK) {
+                        ragdoll.toggleDeathCamObserve();
+                        mmd$syncDeathCamCursorGrab();
+                    } else if (minecraft.player != null) {
+                        minecraft.player.respawn();
+                        minecraft.gui.setScreen(null);
+                    }
                 }
             }
             ci.cancel();
