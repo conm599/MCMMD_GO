@@ -80,4 +80,26 @@ class HeldItemTweakTest {
         assertEquals(1.15f, restored.scale, 1e-4f);
         assertTrue(loaded.getHeldItemTweak(HeldItemTweak.Hand.LEFT, HeldItemTweak.Category.SHIELD).isIdentity());
     }
+
+    @Test
+    void returnsDefensiveCopyAndImmutableSnapshot() {
+        ModelConfigData config = new ModelConfigData();
+        HeldItemTweak.Transform missing = config.getHeldItemTweak(HeldItemTweak.Hand.RIGHT, HeldItemTweak.Category.SWORD);
+        missing.offsetX = 3.0f;
+        missing.scale = 1.9f;
+
+        HeldItemTweak.Transform fresh = config.getHeldItemTweak(HeldItemTweak.Hand.RIGHT, HeldItemTweak.Category.SWORD);
+        assertTrue(fresh.isIdentity());
+
+        HeldItemTweak.Transform editable = new HeldItemTweak.Transform();
+        editable.offsetY = 0.5f;
+        editable.rotX = 25.0f;
+        HeldItemTweak.Snapshot snap = editable.snapshot();
+        editable.offsetY = -1.0f;
+        editable.rotX = 0.0f;
+        assertEquals(0.5f, snap.offsetY(), 1e-4f);
+        assertEquals(25.0f, snap.rotX(), 1e-4f);
+        assertTrue(snap.hasRotation());
+        assertFalse(snap.identity());
+    }
 }

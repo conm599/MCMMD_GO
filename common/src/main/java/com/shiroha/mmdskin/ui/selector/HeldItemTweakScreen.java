@@ -5,7 +5,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.client.draw.MmdHeldItemRenderer;
 import com.shiroha.mmdskin.config.HeldItemTweak;
 import com.shiroha.mmdskin.config.ModelConfigData;
+import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
 import com.shiroha.mmdskin.ui.selector.application.ModelSettingsApplicationService;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -135,7 +137,7 @@ public class HeldItemTweakScreen extends Screen {
                 selectedHand,
                 selectedCategory,
                 previewStackFor(selectedCategory),
-                currentEditableTransform().normalizedCopy()));
+                currentEditableTransform().snapshot()));
     }
 
     private void resetCurrent() {
@@ -145,17 +147,28 @@ public class HeldItemTweakScreen extends Screen {
 
     private void saveAndClose() {
         workingConfig.normalizeInPlace();
+        Map<String, HeldItemTweak.Transform> savedTweaks = HeldItemTweak.copyMap(workingConfig.heldItemTweaks);
         if (parentConfig != null) {
-            parentConfig.heldItemTweaks = HeldItemTweak.copyMap(workingConfig.heldItemTweaks);
+            parentConfig.heldItemTweaks = HeldItemTweak.copyMap(savedTweaks);
         }
-        SERVICE.save(modelName, workingConfig);
+        // 仅合并并保存手持物微调，避免把父界面尚未点击保存的其他草稿一并落盘。
+        ModelConfigData persisted = SERVICE.loadEditableConfig(modelName);
+        persisted.heldItemTweaks = savedTweaks;
+        SERVICE.save(modelName, persisted);
         onClose();
+    }
+
+    private boolean isEditingEquippedModel(Minecraft mc) {
+        if (mc == null || mc.player == null || modelName == null) {
+            return false;
+        }
+        String equipped = PlayerModelSyncManager.getPlayerModel(
+                mc.player.getUUID(), mc.player.getName().getString(), true);
+        return modelName.equals(equipped);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
-        syncPreviewOverride();
-
         guiGraphics.fill(0, 0, this.width, this.height, COLOR_BG);
 
         // 左侧实时 3D 预览区
@@ -163,10 +176,9 @@ public class HeldItemTweakScreen extends Screen {
         drawOutline(guiGraphics, previewX, previewY, previewW, previewH, COLOR_BORDER);
         guiGraphics.text(this.font, Component.translatable("gui.mmdskin.held_item_tweak.preview"),
                 previewX + 8, previewY + 7, COLOR_ACCENT, false);
-        guiGraphics.text(this.font, Component.translatable("gui.mmdskin.held_item_tweak.preview_hint"),
-                previewX + 8, previewY + previewH - 14, COLOR_TEXT_DIM, false);
 
         Minecraft mc = Minecraft.getInstance();
+        boolean equipped = isEditingEquippedModel(mc);
         LivingEntity player = mc.player;
         if (player != null && previewW > 40 && previewH > 80) {
             int entityScale = Math.max(24, Math.min(previewW, previewH) / 3);
@@ -182,6 +194,13 @@ public class HeldItemTweakScreen extends Screen {
                     mouseY,
                     player);
         }
+        if (!equipped) {
+            Component warning = Component.translatable("gui.mmdskin.held_item_tweak.preview_not_equipped");
+            guiGraphics.fill(previewX + 8, previewY + 22, previewX + previewW - 8, previewY + 38, 0xCC3A2810);
+            guiGraphics.centeredText(this.font, warning, previewX + previewW / 2, previewY + 26, 0xFFFFCC66);
+        }
+        guiGraphics.text(this.font, Component.translatable("gui.mmdskin.held_item_tweak.preview_hint"),
+                previewX + 8, previewY + previewH - 14, COLOR_TEXT_DIM, false);
 
         // 右侧控制面板
         int actualPanelW = this.width - panelX - MARGIN;

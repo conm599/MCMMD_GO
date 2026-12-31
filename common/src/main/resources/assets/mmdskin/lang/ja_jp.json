@@ -181,6 +181,7 @@
   "gui.mmdskin.held_item_tweak.title": "手持ち微調整",
   "gui.mmdskin.held_item_tweak.preview": "ライブプレビュー",
   "gui.mmdskin.held_item_tweak.preview_hint": "マウス移動で回転 · 選択中の武器を自動表示",
+  "gui.mmdskin.held_item_tweak.preview_not_equipped": "プレビューにはこのモデルを装備してください",
   "gui.mmdskin.held_item_tweak.hand_right": "右手",
   "gui.mmdskin.held_item_tweak.hand_left": "左手",
   "gui.mmdskin.held_item_tweak.cat_sword": "剣",

@@ -117,9 +117,40 @@ public final class HeldItemTweak {
         return out;
     }
 
-    public static final class Transform {
-        public static final Transform IDENTITY = new Transform();
+    public record Snapshot(
+            float offsetX,
+            float offsetY,
+            float offsetZ,
+            float rotX,
+            float rotY,
+            float rotZ,
+            float scale,
+            boolean identity) {
+        public static final Snapshot IDENTITY = new Snapshot(
+                DEFAULT_OFFSET, DEFAULT_OFFSET, DEFAULT_OFFSET,
+                DEFAULT_ROT, DEFAULT_ROT, DEFAULT_ROT,
+                DEFAULT_SCALE, true);
 
+        public static Snapshot from(Transform transform) {
+            if (transform == null) {
+                return IDENTITY;
+            }
+            Transform normalized = transform.normalizedCopy();
+            if (normalized.isIdentity()) {
+                return IDENTITY;
+            }
+            return new Snapshot(
+                    normalized.offsetX, normalized.offsetY, normalized.offsetZ,
+                    normalized.rotX, normalized.rotY, normalized.rotZ,
+                    normalized.scale, false);
+        }
+
+        public boolean hasRotation() {
+            return rotX != 0.0f || rotY != 0.0f || rotZ != 0.0f;
+        }
+    }
+
+    public static final class Transform {
         public float offsetX = DEFAULT_OFFSET;
         public float offsetY = DEFAULT_OFFSET;
         public float offsetZ = DEFAULT_OFFSET;
@@ -141,6 +172,10 @@ public final class HeldItemTweak {
             copy.rotZ = rotZ;
             copy.scale = scale;
             return copy;
+        }
+
+        public Snapshot snapshot() {
+            return Snapshot.from(this);
         }
 
         public Transform normalizedCopy() {

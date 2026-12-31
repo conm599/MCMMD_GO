@@ -181,6 +181,7 @@
   "gui.mmdskin.held_item_tweak.title": "Held Item Tweak",
   "gui.mmdskin.held_item_tweak.preview": "Live Preview",
   "gui.mmdskin.held_item_tweak.preview_hint": "Move mouse to rotate · Auto-shows selected item",
+  "gui.mmdskin.held_item_tweak.preview_not_equipped": "Equip this model first to preview changes",
   "gui.mmdskin.held_item_tweak.hand_right": "Right",
   "gui.mmdskin.held_item_tweak.hand_left": "Left",
   "gui.mmdskin.held_item_tweak.cat_sword": "Sword",
