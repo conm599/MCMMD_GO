@@ -42,8 +42,11 @@ public final class NeoForgeRenderAdapter {
      */
     @SubscribeEvent
     public void onCollectSubmits(SubmitCustomGeometryEvent event) {
+        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
+        if (runtime == null) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
         LocalPlayer player = minecraft.player;
         // 26.3 的 LevelRenderState.worldPartialTicks 就是 1.21.5 的
         // tickCounter().getGameTimeDeltaPartialTick(false)。
@@ -60,11 +63,14 @@ public final class NeoForgeRenderAdapter {
      */
     @SubscribeEvent
     public void onAfterLevel(RenderLevelStageEvent.AfterLevel event) {
-        if (IrisCompatibility.isShadowPass()) {
-            MmdClientRenderRuntime.current().frameQueue().clear();
+        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
+        if (runtime == null) {
             return;
         }
-        MmdClientRenderRuntime runtime = MmdClientRenderRuntime.current();
+        if (IrisCompatibility.isShadowPass()) {
+            runtime.frameQueue().clear();
+            return;
+        }
         var camera = Minecraft.getInstance().gameRenderer.mainCamera().position();
         // 26.3 的世界视图矩阵（相机旋转）是在 LevelRenderer.render 期间压进
         // RenderSystem.getModelViewStack() 的，LevelRenderer 返回时弹栈。

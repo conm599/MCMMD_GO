@@ -72,50 +72,52 @@ public class StageAudioPlayer {
             return false;
         }
         
-        if (pcm == null || pcm.data == null || pcm.data.limit() == 0) {
+        if (pcm == null || pcm.data == null) {
             logger.warn("[StageAudio] 解码结果为空: {}", filePath);
             return false;
         }
-        
-        if (pcm.sampleRate <= 0 || pcm.channels <= 0 || pcm.bitsPerSample <= 0) {
-            logger.error("[StageAudio] 非法 PCM 参数: rate={}, ch={}, bits={}", pcm.sampleRate, pcm.channels, pcm.bitsPerSample);
-            MemoryUtil.memFree(pcm.data);
-            return false;
-        }
-        int alFormat = getAlFormat(pcm.channels, pcm.bitsPerSample);
-        if (alFormat == 0) {
-            logger.error("[StageAudio] 不支持的 PCM 格式: ch={}, bits={}", pcm.channels, pcm.bitsPerSample);
-            MemoryUtil.memFree(pcm.data);
-            return false;
-        }
-        
-        alBuffer = AL10.alGenBuffers();
-        AL10.alBufferData(alBuffer, alFormat, pcm.data, pcm.sampleRate);
-        
-        int err = AL10.alGetError();
-        if (err != AL10.AL_NO_ERROR) {
-            logger.error("[StageAudio] alBufferData 错误: 0x{}", Integer.toHexString(err));
-            AL10.alDeleteBuffers(alBuffer);
-            alBuffer = 0;
-            MemoryUtil.memFree(pcm.data);
-            return false;
-        }
-        
-        alSource = AL10.alGenSources();
-        AL10.alSourcei(alSource, AL10.AL_BUFFER, alBuffer);
-        AL10.alSourcef(alSource, AL10.AL_GAIN, volume);
-        AL10.alSourcei(alSource, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
-        AL10.alSource3f(alSource, AL10.AL_POSITION, 0, 0, 0);
+        try {
+            if (pcm.data.limit() == 0) {
+                logger.warn("[StageAudio] 解码结果为空: {}", filePath);
+                return false;
+            }
+            if (pcm.sampleRate <= 0 || pcm.channels <= 0 || pcm.bitsPerSample <= 0) {
+                logger.error("[StageAudio] 非法 PCM 参数: rate={}, ch={}, bits={}", pcm.sampleRate, pcm.channels, pcm.bitsPerSample);
+                return false;
+            }
+            int alFormat = getAlFormat(pcm.channels, pcm.bitsPerSample);
+            if (alFormat == 0) {
+                logger.error("[StageAudio] 不支持的 PCM 格式: ch={}, bits={}", pcm.channels, pcm.bitsPerSample);
+                return false;
+            }
 
-        int totalSamples = pcm.data.remaining() / (pcm.channels * (pcm.bitsPerSample / 8));
-        durationSeconds = (float) totalSamples / pcm.sampleRate;
+            // 清空上游 OpenAL 残留错误，避免把旧错误误判成本次 alBufferData 失败
+            AL10.alGetError();
+            alBuffer = AL10.alGenBuffers();
+            AL10.alBufferData(alBuffer, alFormat, pcm.data, pcm.sampleRate);
 
-        MemoryUtil.memFree(pcm.data);
-        
-        this.audioPath = filePath;
-        this.initialized = true;
-        
-        return true;
+            int err = AL10.alGetError();
+            if (err != AL10.AL_NO_ERROR) {
+                logger.error("[StageAudio] alBufferData 错误: 0x{}", Integer.toHexString(err));
+                cleanup();
+                return false;
+            }
+
+            alSource = AL10.alGenSources();
+            AL10.alSourcei(alSource, AL10.AL_BUFFER, alBuffer);
+            AL10.alSourcef(alSource, AL10.AL_GAIN, volume);
+            AL10.alSourcei(alSource, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+            AL10.alSource3f(alSource, AL10.AL_POSITION, 0, 0, 0);
+
+            int totalSamples = pcm.data.remaining() / (pcm.channels * (pcm.bitsPerSample / 8));
+            durationSeconds = (float) totalSamples / pcm.sampleRate;
+
+            this.audioPath = filePath;
+            this.initialized = true;
+            return true;
+        } finally {
+            MemoryUtil.memFree(pcm.data);
+        }
     }
     
     public void play() {
@@ -218,28 +220,33 @@ public class StageAudioPlayer {
         
         try (FileInputStream fis = new FileInputStream(file)) {
             Bitstream bitstream = new Bitstream(fis);
-            Decoder decoder = new Decoder();
-            
-            Header header;
-            while ((header = bitstream.readFrame()) != null) {
-                if (sampleRate == 0) {
-                    sampleRate = header.frequency();
-                    channels = header.mode() == Header.SINGLE_CHANNEL ? 1 : 2;
-                }
-                
-                SampleBuffer output = (SampleBuffer) decoder.decodeFrame(header, bitstream);
-                short[] samples = output.getBuffer();
-                int len = output.getBufferLength();
+            try {
+                Decoder decoder = new Decoder();
 
-                for (int i = 0; i < len; i++) {
-                    pcmOut.write(samples[i] & 0xFF);
-                    pcmOut.write((samples[i] >> 8) & 0xFF);
+                Header header;
+                while ((header = bitstream.readFrame()) != null) {
+                    if (sampleRate == 0) {
+                        sampleRate = header.frequency();
+                        channels = header.mode() == Header.SINGLE_CHANNEL ? 1 : 2;
+                    }
+
+                    SampleBuffer output = (SampleBuffer) decoder.decodeFrame(header, bitstream);
+                    short[] samples = output.getBuffer();
+                    int len = output.getBufferLength();
+
+                    for (int i = 0; i < len; i++) {
+                        pcmOut.write(samples[i] & 0xFF);
+                        pcmOut.write((samples[i] >> 8) & 0xFF);
+                    }
+
+                    bitstream.closeFrame();
                 }
-                
-                bitstream.closeFrame();
+            } finally {
+                try {
+                    bitstream.close();
+                } catch (BitstreamException ignored) {
+                }
             }
-            
-            bitstream.close();
         }
         
         byte[] pcmBytes = pcmOut.toByteArray();

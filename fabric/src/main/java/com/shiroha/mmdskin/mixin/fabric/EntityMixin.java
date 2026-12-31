@@ -15,7 +15,13 @@ public abstract class EntityMixin {
     @Inject(method = "getEyePosition(F)Lnet/minecraft/world/phys/Vec3;", at = @At("HEAD"), cancellable = true)
     private void onGetEyePosition(float partialTick, CallbackInfoReturnable<Vec3> callback) {
         Entity entity = (Entity) (Object) this;
+        if (entity.level() == null || !entity.level().isClientSide()) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.player != entity || minecraft.gameRenderer == null) {
+            return;
+        }
         var runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
         if (runtime == null) {
             return;
@@ -28,7 +34,13 @@ public abstract class EntityMixin {
     @Inject(method = "getViewVector(F)Lnet/minecraft/world/phys/Vec3;", at = @At("HEAD"), cancellable = true)
     private void onGetViewVector(float partialTick, CallbackInfoReturnable<Vec3> callback) {
         Entity entity = (Entity) (Object) this;
+        if (entity.level() == null || !entity.level().isClientSide()) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.player != entity || minecraft.gameRenderer == null) {
+            return;
+        }
         var runtime = MmdClientRenderRuntime.currentIfInstalled().orElse(null);
         if (runtime == null) {
             return;

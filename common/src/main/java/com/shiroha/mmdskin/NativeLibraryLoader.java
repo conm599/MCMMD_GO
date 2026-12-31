@@ -4,6 +4,7 @@ package com.shiroha.mmdskin;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -187,6 +188,7 @@ public final class NativeLibraryLoader {
                 }
 
                 Path directory = Files.createTempDirectory(root, TEMP_DIR_PREFIX);
+                scheduleStaleTempDirCleanup(root, directory);
                 markForDeletionOnExit(directory);
                 registerShutdownCleanup(directory);
                 logger.info("原生库临时目录: " + directory.toAbsolutePath());
@@ -223,6 +225,24 @@ public final class NativeLibraryLoader {
             candidates.add(Path.of(rawPath).toAbsolutePath().normalize());
         } catch (Exception ignored) {
         }
+    }
+
+    private static void scheduleStaleTempDirCleanup(Path root, Path currentDirectory) {
+        Thread cleanupThread = new Thread(() -> {
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(root, "mmdskin-native-*")) {
+                for (Path entry : stream) {
+                    if (entry.equals(currentDirectory) || !Files.isDirectory(entry)) {
+                        continue;
+                    }
+                    // 并发客户端正在锁定的 DLL 会删除失败并自动跳过，已退出进程残留的旧目录会被清理
+                    deleteRecursively(entry);
+                }
+            } catch (IOException exception) {
+                logger.debug("扫描历史原生库临时目录失败: " + root, exception);
+            }
+        }, "mmdskin-native-stale-cleanup");
+        cleanupThread.setDaemon(true);
+        cleanupThread.start();
     }
 
     private static void registerShutdownCleanup(Path directory) {

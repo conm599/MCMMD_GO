@@ -62,16 +62,18 @@ public abstract class MouseHandlerMixin {
             // 26.3 的输入层会在把事件派发到 Screen 之前消费掉整个点击序列，
             // 所以判定必须留在原始输入层，Screen 里的按钮拿不到点击。
             Minecraft minecraft = Minecraft.getInstance();
-            net.minecraft.client.gui.screens.Screen screen = minecraft.gui.screen();
-            int index = DeathScreenButtons.indexAt(
-                    getScaledXPos(minecraft.getWindow()), getScaledYPos(minecraft.getWindow()),
-                    screen.width, screen.height);
-            if (index >= 0) {
-                if (DeathScreenButtons.actionOf(index) == DeathScreenButtons.Action.FREE_LOOK) {
-                    RagdollManager.getInstance().toggleDeathCamObserve();
-                } else {
-                    minecraft.player.respawn();
-                    minecraft.gui.setScreen(null);
+            net.minecraft.client.gui.screens.Screen screen = minecraft.gui != null ? minecraft.gui.screen() : null;
+            if (screen != null) {
+                int index = DeathScreenButtons.indexAt(
+                        getScaledXPos(minecraft.getWindow()), getScaledYPos(minecraft.getWindow()),
+                        screen.width, screen.height);
+                if (index >= 0) {
+                    if (DeathScreenButtons.actionOf(index) == DeathScreenButtons.Action.FREE_LOOK) {
+                        RagdollManager.getInstance().toggleDeathCamObserve();
+                    } else if (minecraft.player != null) {
+                        minecraft.player.respawn();
+                        minecraft.gui.setScreen(null);
+                    }
                 }
             }
             ci.cancel();
