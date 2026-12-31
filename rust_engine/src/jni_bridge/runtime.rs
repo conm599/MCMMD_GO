@@ -19,7 +19,15 @@ pub static NATIVE_RUNTIME: Lazy<NativeRuntime> = Lazy::new(NativeRuntime::new);
 pub(crate) struct CachedVmd {
     len: u64,
     modified: Option<SystemTime>,
-    animation: Arc<VmdAnimation>,
+    /// 使用 Weak：所有动画句柄释放后自动回收，避免长时间游玩后常驻原生堆内存。
+    animation: Weak<VmdAnimation>,
+}
+
+pub(crate) struct CachedFbx {
+    len: u64,
+    modified: Option<SystemTime>,
+    /// 使用 Weak：所有 FBX 动画引用释放后自动回收，避免缓存无限增长。
+    cache: Weak<FbxCache>,
 }
 
 pub(crate) struct CachedPmxAsset {
@@ -34,7 +42,7 @@ pub(crate) struct NativeRuntime {
     models: RwLock<HashMap<ModelHandle, Arc<Mutex<MmdModel>>>>,
     animations: RwLock<HashMap<AnimationHandle, Arc<VmdAnimation>>>,
     textures: RwLock<HashMap<TextureHandle, Arc<Texture>>>,
-    fbx_cache: RwLock<HashMap<String, Arc<FbxCache>>>,
+    fbx_cache: RwLock<HashMap<String, CachedFbx>>,
     vmd_cache: RwLock<HashMap<String, CachedVmd>>,
     pmx_cache: RwLock<HashMap<String, CachedPmxAsset>>,
 }
@@ -132,12 +140,39 @@ impl NativeRuntime {
         Ok(self.textures.write()?.remove(&handle).is_some())
     }
 
-    pub(crate) fn fbx(&self, path: &str) -> BridgeResult<Option<Arc<FbxCache>>> {
-        Ok(self.fbx_cache.read()?.get(path).cloned())
+    pub(crate) fn fbx(
+        &self,
+        path: &str,
+        len: u64,
+        modified: Option<SystemTime>,
+    ) -> BridgeResult<Option<Arc<FbxCache>>> {
+        let guard = self.fbx_cache.read()?;
+        Ok(guard.get(path).and_then(|cached| {
+            if cached.len == len && cached.modified == modified {
+                cached.cache.upgrade()
+            } else {
+                None
+            }
+        }))
     }
 
-    pub(crate) fn cache_fbx(&self, path: String, cache: Arc<FbxCache>) -> BridgeResult<()> {
-        self.fbx_cache.write()?.insert(path, cache);
+    pub(crate) fn cache_fbx(
+        &self,
+        path: String,
+        len: u64,
+        modified: Option<SystemTime>,
+        cache: Arc<FbxCache>,
+    ) -> BridgeResult<()> {
+        let mut guard = self.fbx_cache.write()?;
+        guard.retain(|_, cached| cached.cache.strong_count() > 0);
+        guard.insert(
+            path,
+            CachedFbx {
+                len,
+                modified,
+                cache: Arc::downgrade(&cache),
+            },
+        );
         Ok(())
     }
 
@@ -149,7 +184,11 @@ impl NativeRuntime {
     ) -> BridgeResult<Option<Arc<VmdAnimation>>> {
         let guard = self.vmd_cache.read()?;
         Ok(guard.get(path).and_then(|cached| {
-            (cached.len == len && cached.modified == modified).then(|| cached.animation.clone())
+            if cached.len == len && cached.modified == modified {
+                cached.animation.upgrade()
+            } else {
+                None
+            }
         }))
     }
 
@@ -160,12 +199,14 @@ impl NativeRuntime {
         modified: Option<SystemTime>,
         animation: Arc<VmdAnimation>,
     ) -> BridgeResult<()> {
-        self.vmd_cache.write()?.insert(
+        let mut guard = self.vmd_cache.write()?;
+        guard.retain(|_, cached| cached.animation.strong_count() > 0);
+        guard.insert(
             path,
             CachedVmd {
                 len,
                 modified,
-                animation,
+                animation: Arc::downgrade(&animation),
             },
         );
         Ok(())
@@ -302,6 +343,12 @@ mod tests {
         // 文件大小或修改时间变更后必须失效
         assert!(runtime.vmd("walk.vmd", 256, t1).expect("lookup").is_none());
         assert!(runtime.vmd("walk.vmd", 128, t2).expect("lookup").is_none());
+
+        // 释放全部强引用后 Weak 缓存应自动回收
+        runtime.remove_animation(h2).expect("remove h2");
+        drop(hit);
+        drop(anim);
+        assert!(runtime.vmd("walk.vmd", 128, t1).expect("lookup").is_none());
     }
 
     #[test]

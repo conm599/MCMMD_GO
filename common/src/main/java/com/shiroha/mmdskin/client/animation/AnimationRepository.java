@@ -21,6 +21,7 @@ public final class AnimationRepository implements AutoCloseable {
 
     private final NativeAnimationPort nativeAnimations;
     private final Map<MmdModelInstance, Map<String, Long>> handles = new IdentityHashMap<>();
+    private final Map<File, File[]> fbxFilesCache = new ConcurrentHashMap<>();
     private final Set<String> warnedMissing = ConcurrentHashMap.newKeySet();
     private final AnimationAssetCatalog catalog;
     private final AnimationResolver resolver;
@@ -54,6 +55,7 @@ public final class AnimationRepository implements AutoCloseable {
             }
         });
         handles.clear();
+        fbxFilesCache.clear();
         warnedMissing.clear();
     }
 
@@ -135,10 +137,10 @@ public final class AnimationRepository implements AutoCloseable {
             }
         }
 
-        File[] fbxFiles = directory.listFiles((ignored, name) -> name.toLowerCase().endsWith(".fbx"));
-        if (fbxFiles == null) {
-            return 0L;
-        }
+        File[] fbxFiles = fbxFilesCache.computeIfAbsent(directory, dir -> {
+            File[] listed = dir.listFiles((ignored, name) -> name.toLowerCase().endsWith(".fbx"));
+            return listed != null ? listed : new File[0];
+        });
         for (File fbx : fbxFiles) {
             long handle = nativeAnimations.loadAnimation(model.handle(), fbx.getAbsolutePath() + "#" + animationName);
             if (handle != 0L) {
@@ -154,6 +156,7 @@ public final class AnimationRepository implements AutoCloseable {
                 .filter(handle -> handle != 0L)
                 .forEach(nativeAnimations::deleteAnimation));
         handles.clear();
+        fbxFilesCache.clear();
         warnedMissing.clear();
     }
 }

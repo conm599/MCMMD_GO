@@ -38,8 +38,8 @@ public record MmdSkinPayload(int opCode, UUID playerUUID, int intArg, int entity
         UUID playerUUID = buf.readUUID();
         int intArg = buf.readInt();
         int entityId = buf.readInt();
-        String stringArg = buf.readUtf();
-        byte[] binaryData = buf.readByteArray();
+        String stringArg = buf.readUtf(4096);
+        byte[] binaryData = buf.readByteArray(256);
         return new MmdSkinPayload(opCode, playerUUID, intArg, entityId, stringArg, binaryData);
     }
 

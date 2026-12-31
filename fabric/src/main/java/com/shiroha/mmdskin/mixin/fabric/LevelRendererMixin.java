@@ -11,6 +11,7 @@ import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -19,8 +20,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LevelRendererMixin {
     private static final int FULL_BRIGHT_PACKED_LIGHT = 0xF000F0;
 
-    @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"))
+    @Unique
+    private boolean mmdskin$worldFramePrepared;
+
+    @Inject(method = "lambda$addMainPass$0", at = @At("HEAD"), require = 0)
     private void mmdskin$prepareWorldModelsBeforePass(CallbackInfo ci) {
+        mmdskin$prepareWorldFrameOnce();
+    }
+
+    @Unique
+    private void mmdskin$prepareWorldFrameOnce() {
+        mmdskin$worldFramePrepared = true;
         if (IrisCompatibility.isShadowPass()) {
             MmdClientRenderRuntime.currentIfInstalled().ifPresent(rt -> rt.frameQueue().clear());
             return;
@@ -42,6 +52,10 @@ public abstract class LevelRendererMixin {
             RenderPass renderPass,
             boolean hasWaterMask,
             CallbackInfo ci) {
+        if (!mmdskin$worldFramePrepared) {
+            mmdskin$prepareWorldFrameOnce();
+        }
+        mmdskin$worldFramePrepared = false;
         if (IrisCompatibility.isShadowPass()) {
             return;
         }
