@@ -87,12 +87,13 @@ public class ModelConfigData {
         return this;
     }
 
+    /** 返回防御性拷贝，避免调用方修改配置内部或共享默认值。 */
     public HeldItemTweak.Transform getHeldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category) {
         if (hand == null || category == null || heldItemTweaks == null) {
-            return HeldItemTweak.Transform.IDENTITY;
+            return new HeldItemTweak.Transform();
         }
         HeldItemTweak.Transform found = heldItemTweaks.get(HeldItemTweak.key(hand, category));
-        return found != null ? found : HeldItemTweak.Transform.IDENTITY;
+        return found != null ? found.copy() : new HeldItemTweak.Transform();
     }
 
     public void setHeldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category,

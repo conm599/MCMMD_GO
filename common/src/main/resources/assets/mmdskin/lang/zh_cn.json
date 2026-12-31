@@ -181,6 +181,7 @@
   "gui.mmdskin.held_item_tweak.title": "手持物微调",
   "gui.mmdskin.held_item_tweak.preview": "实时预览",
   "gui.mmdskin.held_item_tweak.preview_hint": "移动鼠标旋转视角 · 自动展示当前武器",
+  "gui.mmdskin.held_item_tweak.preview_not_equipped": "当前穿戴并非此模型，请先装备后再预览",
   "gui.mmdskin.held_item_tweak.hand_right": "右手",
   "gui.mmdskin.held_item_tweak.hand_left": "左手",
   "gui.mmdskin.held_item_tweak.cat_sword": "剑",

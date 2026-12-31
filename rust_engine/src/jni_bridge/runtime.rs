@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use once_cell::sync::Lazy;
 
@@ -23,11 +23,15 @@ pub(crate) struct CachedVmd {
     animation: Weak<VmdAnimation>,
 }
 
+const MAX_FBX_CACHE_ENTRIES: usize = 8;
+
 pub(crate) struct CachedFbx {
     len: u64,
     modified: Option<SystemTime>,
-    /// 使用 Weak：所有 FBX 动画引用释放后自动回收，避免缓存无限增长。
-    cache: Weak<FbxCache>,
+    last_used: Instant,
+    /// FbxCache 在引擎内无其他长期强引用持有者，若用 Weak 会导致命中率归零；
+    /// 因此保留强引用 Arc 并按 LRU 上限淘汰控制常驻内存。
+    cache: Arc<FbxCache>,
 }
 
 pub(crate) struct CachedPmxAsset {
@@ -146,14 +150,14 @@ impl NativeRuntime {
         len: u64,
         modified: Option<SystemTime>,
     ) -> BridgeResult<Option<Arc<FbxCache>>> {
-        let guard = self.fbx_cache.read()?;
-        Ok(guard.get(path).and_then(|cached| {
+        let mut guard = self.fbx_cache.write()?;
+        if let Some(cached) = guard.get_mut(path) {
             if cached.len == len && cached.modified == modified {
-                cached.cache.upgrade()
-            } else {
-                None
+                cached.last_used = Instant::now();
+                return Ok(Some(cached.cache.clone()));
             }
-        }))
+        }
+        Ok(None)
     }
 
     pub(crate) fn cache_fbx(
@@ -164,13 +168,22 @@ impl NativeRuntime {
         cache: Arc<FbxCache>,
     ) -> BridgeResult<()> {
         let mut guard = self.fbx_cache.write()?;
-        guard.retain(|_, cached| cached.cache.strong_count() > 0);
+        if !guard.contains_key(&path) && guard.len() >= MAX_FBX_CACHE_ENTRIES {
+            if let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
         guard.insert(
             path,
             CachedFbx {
                 len,
                 modified,
-                cache: Arc::downgrade(&cache),
+                last_used: Instant::now(),
+                cache,
             },
         );
         Ok(())
