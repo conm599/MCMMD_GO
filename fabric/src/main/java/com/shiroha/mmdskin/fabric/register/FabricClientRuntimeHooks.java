@@ -19,6 +19,7 @@ import com.shiroha.mmdskin.stage.application.StageSessionService;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
 import com.shiroha.mmdskin.ui.QuickModelSwitcher;
+import com.shiroha.mmdskin.ui.guide.GuideChatWelcome;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
@@ -205,6 +206,7 @@ final class FabricClientRuntimeHooks {
             return;
         }
         PlayerViewpointSyncService.onJoin();
+        GuideChatWelcome.sendWelcome(player);
         if (!MmdSkinNetworkPack.canSend()) {
             return;
         }

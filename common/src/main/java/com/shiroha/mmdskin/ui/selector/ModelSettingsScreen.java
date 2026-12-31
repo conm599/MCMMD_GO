@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.selector;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
+import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import com.shiroha.mmdskin.ui.selector.application.ModelSettingsApplicationService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -81,6 +82,11 @@ public class ModelSettingsScreen extends Screen {
         listTop = panelY + HEADER_HEIGHT;
         listBottom = panelY + panelH - FOOTER_HEIGHT;
         updateMaxScroll();
+
+        this.addRenderableWidget(Button.builder(
+                        Component.literal("?"),
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "models")))
+                .bounds(panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14).build());
 
         int tweakBtnY = listBottom + 3;
         this.addRenderableWidget(Button.builder(
