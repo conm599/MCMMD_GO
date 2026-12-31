@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.client.frame.FrameUpdateTarget;
 import com.shiroha.mmdskin.client.frame.MmdRenderSnapshot;
 import com.shiroha.mmdskin.client.draw.DrawModelRef;
+import com.shiroha.mmdskin.config.HeldItemTweak;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
@@ -16,6 +17,7 @@ import org.joml.Matrix4fc;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,6 +44,7 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
     private volatile boolean propertiesLoaded;
     private volatile float renderScale = BASE_RENDER_SCALE;
     private volatile float heldItemScale = ModelConfigData.DEFAULT_HELD_ITEM_SCALE;
+    private volatile Map<String, HeldItemTweak.Transform> heldItemTweaks = Map.of();
     private volatile boolean gpuSkinningRequested;
     private volatile boolean gpuSkinningEnabled;
     private Boolean physicsEnabledCache;
@@ -118,6 +121,14 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         return heldItemScale;
     }
 
+    public HeldItemTweak.Transform heldItemTweak(HeldItemTweak.Hand hand, HeldItemTweak.Category category) {
+        if (hand == null || category == null) {
+            return HeldItemTweak.Transform.IDENTITY;
+        }
+        HeldItemTweak.Transform found = heldItemTweaks.get(HeldItemTweak.key(hand, category));
+        return found != null ? found : HeldItemTweak.Transform.IDENTITY;
+    }
+
     public EntityAnimState animationState() {
         return animationState;
     }
@@ -140,6 +151,9 @@ public final class MmdModelInstance implements FrameUpdateTarget, DrawModelRef, 
         properties.setProperty("size", Float.toString(normalized.modelScale));
         renderScale = BASE_RENDER_SCALE * normalized.modelScale;
         heldItemScale = normalized.heldItemScale;
+        heldItemTweaks = normalized.heldItemTweaks == null || normalized.heldItemTweaks.isEmpty()
+                ? Map.of()
+                : Map.copyOf(normalized.heldItemTweaks);
 
         long currentHandle = handle;
         if (!closed.get() && currentHandle != 0L) {

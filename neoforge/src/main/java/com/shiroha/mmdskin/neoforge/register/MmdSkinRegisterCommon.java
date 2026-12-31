@@ -33,7 +33,7 @@ import org.apache.logging.log4j.Logger;
 public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
 
-    public static void Register() {
+    public static void register() {
         // 玩家退出：清理模型登记表与舞台会话
         NeoForge.EVENT_BUS.addListener(MmdSkinRegisterCommon::onPlayerLoggedOut);
     }

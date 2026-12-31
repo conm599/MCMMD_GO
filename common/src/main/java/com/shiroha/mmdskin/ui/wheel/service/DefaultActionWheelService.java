@@ -85,7 +85,7 @@ public class DefaultActionWheelService implements ActionWheelService {
             if (mc.player == null) {
                 return false;
             }
-            MmdSkinRendererPlayerHelper.CustomAnim(mc.player, animId);
+            MmdSkinRendererPlayerHelper.customAnim(mc.player, animId);
             return true;
         }
 
@@ -95,7 +95,7 @@ public class DefaultActionWheelService implements ActionWheelService {
             if (mc.player == null) {
                 return false;
             }
-            MmdSkinRendererPlayerHelper.ResetPhysics(mc.player);
+            MmdSkinRendererPlayerHelper.resetPhysics(mc.player);
             return true;
         }
     }

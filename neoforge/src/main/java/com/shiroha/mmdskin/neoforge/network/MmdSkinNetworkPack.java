@@ -69,7 +69,7 @@ public class MmdSkinNetworkPack {
         switch (opCode) {
             case NetworkOpCode.CUSTOM_ANIM -> {
                 if (target != null) {
-                    MmdSkinRendererPlayerHelper.CustomAnim(target, data);
+                    MmdSkinRendererPlayerHelper.customAnim(target, data);
                 }
             }
             case NetworkOpCode.MODEL_SELECT -> PlayerModelSyncManager.onRemotePlayerModelReceived(playerUUID, data);

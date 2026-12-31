@@ -33,6 +33,6 @@ public class MmdSkinNeoForge {
         GameDirectoryProvider.setProvider(() -> FMLPaths.GAMEDIR.get().toFile());
         modEventBus.addListener(MmdSkinRegisterCommon::onRegisterPayloadHandlers);
         MmdSkinAttachments.ATTACHMENT_TYPES.register(modEventBus);
-        MmdSkinRegisterCommon.Register();
+        MmdSkinRegisterCommon.register();
     }
 }

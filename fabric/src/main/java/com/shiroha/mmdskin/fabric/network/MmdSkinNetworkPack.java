@@ -63,7 +63,7 @@ public class MmdSkinNetworkPack {
         if (opCode == NetworkOpCode.RESET_PHYSICS) {
             Player target = mc.level.getPlayerByUUID(playerUUID);
             if (target != null) {
-                MmdSkinRendererPlayerHelper.ResetPhysics(target);
+                MmdSkinRendererPlayerHelper.resetPhysics(target);
             } else {
                 PendingAnimSignalCache.put(playerUUID, PendingAnimSignalCache.SignalType.RESET);
             }
@@ -94,7 +94,7 @@ public class MmdSkinNetworkPack {
         switch (opCode) {
             case NetworkOpCode.CUSTOM_ANIM -> {
                 if (target != null) {
-                    MmdSkinRendererPlayerHelper.CustomAnim(target, data);
+                    MmdSkinRendererPlayerHelper.customAnim(target, data);
                 }
             }
             case NetworkOpCode.MODEL_SELECT -> PlayerModelSyncManager.onRemotePlayerModelReceived(playerUUID, data);
