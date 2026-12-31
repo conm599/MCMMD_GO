@@ -45,6 +45,7 @@ public final class MmdHeldItemRenderer {
 
     public static void clearPreviewOverride() {
         previewOverride = null;
+        PREVIEW_ITEM_STATE.clear();
     }
 
     private MmdHeldItemRenderer() {
