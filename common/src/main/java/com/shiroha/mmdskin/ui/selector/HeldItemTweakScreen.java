@@ -195,6 +195,7 @@ public class HeldItemTweakScreen extends Screen {
                     0.0625F,
                     player);
         }
+        guiGraphics.nextStratum();
         if (!equipped) {
             Component warning = Component.translatable("gui.mmdskin.held_item_tweak.preview_not_equipped");
             guiGraphics.fill(previewX + 8, previewY + 22, previewX + previewW - 8, previewY + 38, 0xCC3A2810);
