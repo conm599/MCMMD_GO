@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.mixin.neoforge;
 
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
+import com.shiroha.mmdskin.ui.guide.GuideChatWelcome;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
@@ -18,6 +19,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerMixin {
+    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true)
+    private void mmdskin$interceptGuideCommand(String command, CallbackInfo ci) {
+        if (GuideChatWelcome.tryHandleClientCommand(command)) {
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "sendUnattendedCommand", at = @At("HEAD"), cancellable = true)
+    private void mmdskin$interceptGuideUnattendedCommand(String command,
+                                                         net.minecraft.client.gui.screens.Screen lastScreen,
+                                                         CallbackInfo ci) {
+        if (GuideChatWelcome.tryHandleClientCommand(command)) {
+            ci.cancel();
+        }
+    }
     @Inject(method = "handleExplosion", at = @At("TAIL"))
     private void mmdskin$onExplosion(ClientboundExplodePacket packet, CallbackInfo ci) {
         if (packet == null) {

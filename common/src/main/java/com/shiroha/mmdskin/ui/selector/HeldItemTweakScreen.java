@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.client.draw.MmdHeldItemRenderer;
 import com.shiroha.mmdskin.config.HeldItemTweak;
 import com.shiroha.mmdskin.config.ModelConfigData;
+import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
 import com.shiroha.mmdskin.ui.selector.application.ModelSettingsApplicationService;
 import java.util.Map;
@@ -109,6 +110,11 @@ public class HeldItemTweakScreen extends Screen {
                         Component.translatable("gui.mmdskin.held_item_tweak.done"),
                         btn -> onClose())
                 .bounds(panelX + 6 + (btnW + btnGap) * 2, footerY, btnW, 18).build());
+
+        this.addRenderableWidget(Button.builder(
+                        Component.literal("?"),
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "held_item")))
+                .bounds(panelX + actualPanelW - 19, panelY + 5, 14, 14).build());
 
         syncPreviewOverride();
     }
