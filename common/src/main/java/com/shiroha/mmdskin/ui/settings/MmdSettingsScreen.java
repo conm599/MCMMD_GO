@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.settings;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.asset.catalog.ModelInfo;
+import com.shiroha.mmdskin.client.entity.MobReplacementTargets;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
@@ -67,7 +68,21 @@ public final class MmdSettingsScreen extends Screen {
     private static final int BAR_H = 38;
     private static final int PREVIEW_W = 170;
 
-    public record MobTarget(String entityTypeId, Component displayName) {
+    public record MobTarget(
+            String entityTypeId,
+            Component displayName,
+            String categoryKey,
+            boolean vanilla,
+            List<String> tagIds) {
+        public MobTarget {
+            categoryKey = MobReplacementTargets.normalizeCategoryKey(categoryKey);
+            tagIds = tagIds == null ? List.of() : List.copyOf(tagIds);
+        }
+
+        public MobTarget(String entityTypeId, Component displayName) {
+            this(entityTypeId, displayName, MobReplacementTargets.CATEGORY_MISC,
+                    entityTypeId == null || entityTypeId.startsWith("minecraft:"), List.of());
+        }
     }
 
     private final Screen parent;
@@ -83,6 +98,9 @@ public final class MmdSettingsScreen extends Screen {
     private boolean advancedMode;
     private String activeTabId = "render";
     private boolean onlyModified = false;
+    private String activeMobCategory = MobReplacementTargets.CATEGORY_ALL;
+    private boolean showModdedMobs = false;
+    private List<MobTarget> cachedMobTargets = List.of();
     private boolean resetArmed = false;
     private double scrollY = 0.0;
     private double maxScrollY = 0.0;
@@ -143,6 +161,18 @@ public final class MmdSettingsScreen extends Screen {
         @Override
         public void openMobPicker(MobTarget target, String currentValue) {
             MmdSettingsScreen.this.openMobPicker(target, currentValue);
+        }
+
+        @Override
+        public void selectMobCategory(String categoryKey) {
+            activeMobCategory = categoryKey == null ? MobReplacementTargets.CATEGORY_ALL : categoryKey;
+            scrollY = 0.0;
+        }
+
+        @Override
+        public void toggleShowModdedMobs() {
+            showModdedMobs = !showModdedMobs;
+            scrollY = 0.0;
         }
     };
 
@@ -256,6 +286,7 @@ public final class MmdSettingsScreen extends Screen {
     @Override
     protected void init() {
         super.init();
+        cachedMobTargets = List.copyOf(mobTargetsSupplier.get());
         computeLayout();
         int searchW = Math.min(168, Math.max(92, shellW / 4));
         int searchX = shellX + shellW - 14 - searchW;
@@ -511,12 +542,16 @@ public final class MmdSettingsScreen extends Screen {
 
         if (!advancedMode) {
             curY = drawBasicView(g, contentX, curY, listW, mouseX, mouseY);
+        } else if ("mob".equals(activeTabId)) {
+            String note = uiMode("mob_note", "给原版生物换成 MMD 模型（支持搜名称、ID 或 #标签）。", "配置生物模型替换映射（支持搜索名称、ID、模型名或 #标签）。");
+            curY = drawToolbar(g, contentX, curY, listW, mouseX, mouseY, note);
+            curY = drawMobReplacementList(g, contentX, curY, listW, mouseX, mouseY);
         } else if (!lastQuery.isBlank() || onlyModified) {
             curY = drawFilteredView(g, contentX, curY, listW, mouseX, mouseY);
         } else {
             SettingTab tab = findTab(activeTabId);
             String note = tab.specialMobList()
-                    ? uiMode("mob_note", "给原版生物换成 MMD 模型（点「选择」挑选）。", "配置生物模型替换映射（点击选择打开选择器）。")
+                    ? uiMode("mob_note", "给原版生物换成 MMD 模型（支持搜名称、ID 或 #标签）。", "配置生物模型替换映射（支持搜索名称、ID、模型名或 #标签）。")
                     : uiMode("tab_note", "改过的选项左侧会有蓝色标记。", "未改动的项保持灰显，改动后左侧出现高亮标记。");
             curY = drawToolbar(g, contentX, curY, listW, mouseX, mouseY, note);
             if (tab.specialMobList()) {
@@ -643,11 +678,38 @@ public final class MmdSettingsScreen extends Screen {
             grouped.computeIfAbsent(item.tab.id(), k -> new ArrayList<>()).add(item);
             count++;
         }
+        int mobMatches = 0;
+        List<MobTarget> matchedMobs = List.of();
+        if (!cachedMobTargets.isEmpty()) {
+            List<MobTarget> found = new ArrayList<>();
+            for (MobTarget target : cachedMobTargets) {
+                String current = workingData.mobModelReplacements.getOrDefault(target.entityTypeId(), UIConstants.DEFAULT_MODEL_NAME);
+                boolean modified = !UIConstants.DEFAULT_MODEL_NAME.equals(current);
+                if (onlyModified && !modified) {
+                    continue;
+                }
+                if (!qLower.isEmpty() && !MobReplacementTargets.matchesSearch(
+                        qLower, target.entityTypeId(), target.displayName().getString(),
+                        modified ? current : "", target.tagIds())) {
+                    continue;
+                }
+                if (qLower.isEmpty() && !modified) {
+                    continue;
+                }
+                if (!target.vanilla() && !modified && qLower.isEmpty()) {
+                    continue;
+                }
+                found.add(target);
+            }
+            matchedMobs = found;
+            mobMatches = found.size();
+        }
+        int totalMatches = count + mobMatches;
         String note = qLower.isEmpty()
-                ? SettingsI18n.format("mmdskin.settings.ui.filter_modified_count", "共 %d 项已修改 · 跨全部页签", count)
-                : SettingsI18n.format("mmdskin.settings.ui.filter_search_count", "“%s” 匹配 %d 项", lastQuery.trim(), count);
+                ? SettingsI18n.format("mmdskin.settings.ui.filter_modified_count", "共 %d 项已修改 · 跨全部页签", totalMatches)
+                : SettingsI18n.format("mmdskin.settings.ui.filter_search_count", "“%s” 匹配 %d 项", lastQuery.trim(), totalMatches);
         y = drawToolbar(g, x, y, w, mouseX, mouseY, note);
-        if (count == 0) {
+        if (totalMatches == 0) {
             String emptyTitle = ui("filter_empty_title", "没有匹配的设置项");
             String emptyHint = ui("filter_empty_hint", "换个关键词，或取消「仅看已修改」。");
             g.text(font, emptyTitle, x + w / 2 - font.width(emptyTitle) / 2, y + 36, COL_DIM, false);
@@ -671,6 +733,16 @@ public final class MmdSettingsScreen extends Screen {
                 y = drawSettingRow(g, x, y, w, item, mouseX, mouseY);
             }
         }
+        if (!matchedMobs.isEmpty()) {
+            SettingTab mobTab = findTab("mob");
+            y = drawSectionHeader(g, x, y, w, idx, mobTab.displayName(simple), ui("go_to_tab", "前往该页签 →"), () -> {
+                activeTabId = "mob";
+                onlyModified = false;
+                scrollY = 0.0;
+            });
+            y = SettingsRowRenderer.drawMobRowsOnly(g, font, rowHost, workingData,
+                    matchedMobs, qLower, x, y, w, contentY, contentH);
+        }
         return y;
     }
 
@@ -691,7 +763,8 @@ public final class MmdSettingsScreen extends Screen {
 
     private int drawMobReplacementList(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
         return SettingsRowRenderer.drawMobReplacementList(g, font, rowHost, workingData,
-                mobTargetsSupplier.get(), x, y, w, contentY, contentH);
+                cachedMobTargets, lastQuery, onlyModified, activeMobCategory, showModdedMobs,
+                x, y, w, contentY, contentH, mouseX, mouseY);
     }
 
     private void openMobPicker(MobTarget target, String currentValue) {

@@ -1,6 +1,7 @@
 /* 文件职责：绘制设置界面内容区的工具栏、分组标题、配置项行与生物替换列表，并通过小接口回调注册交互区。 */
 package com.shiroha.mmdskin.ui.settings;
 
+import com.shiroha.mmdskin.client.entity.MobReplacementTargets;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
@@ -11,8 +12,13 @@ import com.shiroha.mmdskin.ui.settings.SettingsSchema.SettingItem;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 final class SettingsRowRenderer {
     private static final int COL_LINE = 0x1EFFFFFF;
@@ -50,6 +56,10 @@ final class SettingsRowRenderer {
         void refreshSearchBoxHint();
 
         void openMobPicker(MobTarget target, String currentValue);
+
+        void selectMobCategory(String categoryKey);
+
+        void toggleShowModdedMobs();
     }
 
     private SettingsRowRenderer() {
@@ -294,11 +304,90 @@ final class SettingsRowRenderer {
 
     static int drawMobReplacementList(GuiGraphicsExtractor g, Font font, Host host,
                                       ConfigData workingData, List<MobTarget> targets,
-                                      int x, int y, int w, int contentY, int contentH) {
+                                      String query, boolean onlyModified,
+                                      String activeCategory, boolean showModdedMobs,
+                                      int x, int y, int w, int contentY, int contentH,
+                                      int mouseX, int mouseY) {
         if (targets.isEmpty()) {
             g.text(font, ui("mob_empty", "暂无可替换生物列表（请在游戏环境打开）"), x + 10, y + 16, COL_FAINT, false);
             return y + 40;
         }
+        int moddedCount = 0;
+        Set<String> presentCategories = new LinkedHashSet<>();
+        for (MobTarget target : targets) {
+            if (!target.vanilla()) {
+                moddedCount++;
+            }
+            if (target.vanilla() || showModdedMobs || isMobModified(workingData, target)) {
+                presentCategories.add(target.categoryKey());
+            }
+        }
+        // 分类筛选胶囊栏（动态根据实际存在的分类生成，零硬编码）
+        y = drawMobFilterChips(g, font, host, presentCategories, moddedCount,
+                activeCategory, showModdedMobs, x, y, w, contentY, contentH, mouseX, mouseY);
+
+        String qLower = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<MobTarget> pinned = new ArrayList<>();
+        Map<String, List<MobTarget>> grouped = new LinkedHashMap<>();
+        for (String cat : MobReplacementTargets.CATEGORY_ORDER) {
+            grouped.put(cat, new ArrayList<>());
+        }
+        int visibleCount = 0;
+        for (MobTarget target : targets) {
+            boolean modified = isMobModified(workingData, target);
+            if (!target.vanilla() && !showModdedMobs && !modified) {
+                continue;
+            }
+            if (onlyModified && !modified) {
+                continue;
+            }
+            if (!MobReplacementTargets.CATEGORY_ALL.equals(activeCategory)
+                    && !target.categoryKey().equals(activeCategory)) {
+                continue;
+            }
+            String current = workingData.mobModelReplacements.getOrDefault(target.entityTypeId(), UIConstants.DEFAULT_MODEL_NAME);
+            if (!qLower.isEmpty() && !MobReplacementTargets.matchesSearch(
+                    qLower, target.entityTypeId(), target.displayName().getString(),
+                    modified ? current : "", target.tagIds())) {
+                continue;
+            }
+            visibleCount++;
+            if (modified) {
+                pinned.add(target);
+            } else {
+                grouped.computeIfAbsent(target.categoryKey(), k -> new ArrayList<>()).add(target);
+            }
+        }
+        if (visibleCount == 0) {
+            String emptyTitle = ui("mob_filter_empty", "没有匹配的生物");
+            String emptyHint = ui("mob_filter_empty_hint", "换个关键词、切换分类，或打开「含模组」。");
+            g.text(font, emptyTitle, x + (w - font.width(emptyTitle)) / 2, y + 28, COL_DIM, false);
+            g.text(font, emptyHint, x + (w - font.width(emptyHint)) / 2, y + 44, COL_FAINT, false);
+            return y + 72;
+        }
+        int sectionNo = 1;
+        if (!pinned.isEmpty()) {
+            String countText = SettingsI18n.format("mmdskin.settings.ui.item_count", "%d 项", pinned.size());
+            y = drawSectionHeader(g, font, host, x, y, w, sectionNo++,
+                    ui("mob_group_replaced", "已替换"), countText, null);
+            y = drawMobRowsOnly(g, font, host, workingData, pinned, qLower, x, y, w, contentY, contentH);
+        }
+        for (Map.Entry<String, List<MobTarget>> entry : grouped.entrySet()) {
+            List<MobTarget> groupTargets = entry.getValue();
+            if (groupTargets.isEmpty()) {
+                continue;
+            }
+            String countText = SettingsI18n.format("mmdskin.settings.ui.item_count", "%d 项", groupTargets.size());
+            y = drawSectionHeader(g, font, host, x, y, w, sectionNo++,
+                    mobCategoryLabel(entry.getKey()), countText, null);
+            y = drawMobRowsOnly(g, font, host, workingData, groupTargets, qLower, x, y, w, contentY, contentH);
+        }
+        return y;
+    }
+
+    static int drawMobRowsOnly(GuiGraphicsExtractor g, Font font, Host host,
+                               ConfigData workingData, List<MobTarget> targets,
+                               String queryLower, int x, int y, int w, int contentY, int contentH) {
         String chooseLabel = ui("choose", "选择");
         String resetLabel = ui("reset", "重置");
         for (MobTarget target : targets) {
@@ -310,16 +399,34 @@ final class SettingsRowRenderer {
                     g.fill(x, y + 3, x + 2, y + rowH - 3, COL_ACCENT);
                 }
                 g.fill(x, y + rowH - 1, x + w, y + rowH, COL_LINE);
-                g.text(font, target.displayName().getString(), x + 9, y + 9, COL_TEXT, false);
 
                 int resetW = Math.max(34, font.width(resetLabel) + 12);
                 int chooseW = Math.max(46, font.width(chooseLabel) + 16);
                 int rx = x + w - 4 - resetW;
                 int cx = rx - 6 - chooseW;
                 int cy = y + 4;
-                int currentRoom = Math.max(0, cx - (x + 110));
-                g.text(font, trimToWidth(font, current, Math.max(40, currentRoom)),
-                        cx - Math.min(currentRoom, font.width(current) + 8), y + 9, mod ? COL_ACCENT : COL_FAINT, false);
+
+                String nameStr = target.displayName().getString();
+                String matchedTag = MobReplacementTargets.findMatchedTag(queryLower, target.tagIds());
+                String secondary = matchedTag != null
+                        ? "#" + matchedTag
+                        : (!target.vanilla() ? target.entityTypeId() : "");
+                int currentMaxW = mod ? Math.min(110, Math.max(48, (cx - x) / 3)) : 60;
+                String shownCurrent = trimToWidth(font, current, currentMaxW);
+                int currentX = cx - font.width(shownCurrent) - 8;
+                int nameMaxW = Math.max(48, currentX - (x + 12));
+                String shownName = trimToWidth(font, nameStr, nameMaxW);
+                g.text(font, shownName, x + 9, y + 9, COL_TEXT, false);
+                if (!secondary.isEmpty()) {
+                    int secX = x + 9 + font.width(shownName) + 6;
+                    int secRoom = currentX - secX - 6;
+                    if (secRoom >= 36) {
+                        g.text(font, trimToWidth(font, secondary, secRoom), secX, y + 9,
+                                matchedTag != null ? COL_ACCENT : COL_FAINT, false);
+                    }
+                }
+                g.text(font, shownCurrent, currentX, y + 9, mod ? COL_ACCENT : COL_FAINT, false);
+
                 g.fill(cx, cy, cx + chooseW, cy + 18, COL_RAISE);
                 drawOutline(g, cx, cy, chooseW, 18, COL_LINE_2);
                 g.text(font, chooseLabel, cx + (chooseW - font.width(chooseLabel)) / 2, cy + 5, COL_TEXT, false);
@@ -330,13 +437,76 @@ final class SettingsRowRenderer {
                 if (mod) {
                     host.addContentClick(rx, cy, resetW, 18, () -> {
                         workingData.mobModelReplacements.remove(target.entityTypeId());
-                        host.showToast(SettingsI18n.format("mmdskin.settings.ui.toast_mob_reset", "已重置「%s」", target.displayName().getString()));
+                        host.showToast(SettingsI18n.format("mmdskin.settings.ui.toast_mob_reset", "已重置「%s」", nameStr));
                     });
                 }
             }
             y += rowH;
         }
         return y;
+    }
+
+    private static int drawMobFilterChips(GuiGraphicsExtractor g, Font font, Host host,
+                                          Set<String> presentCategories, int moddedCount,
+                                          String activeCategory, boolean showModdedMobs,
+                                          int x, int y, int w, int contentY, int contentH,
+                                          int mouseX, int mouseY) {
+        int chipX = x;
+        int chipY = y;
+        int rowH = 20;
+        List<String> keys = new ArrayList<>();
+        keys.add(MobReplacementTargets.CATEGORY_ALL);
+        for (String cat : MobReplacementTargets.CATEGORY_ORDER) {
+            if (presentCategories.contains(cat)) {
+                keys.add(cat);
+            }
+        }
+        for (String key : keys) {
+            String label = mobCategoryLabel(key);
+            int cw = font.width(label) + 12;
+            if (chipX > x && chipX + cw > x + w) {
+                chipX = x;
+                chipY += rowH;
+            }
+            boolean on = key.equals(activeCategory);
+            boolean hover = inRect(mouseX, mouseY, chipX, chipY, cw, 16) && mouseY >= contentY && mouseY < contentH + contentY;
+            g.fill(chipX, chipY, chipX + cw, chipY + 16, on ? COL_ACCENT : (hover ? 0x28FFFFFF : 0x12FFFFFF));
+            drawOutline(g, chipX, chipY, cw, 16, on ? COL_ACCENT_BORDER : COL_LINE);
+            g.text(font, label, chipX + 6, chipY + 4, on ? COL_ACCENT_INK : COL_DIM, false);
+            String chosen = key;
+            host.addContentClick(chipX, chipY, cw, 16, () -> host.selectMobCategory(chosen));
+            chipX += cw + 4;
+        }
+        if (moddedCount > 0) {
+            String modLabel = SettingsI18n.format("mmdskin.settings.ui.mob_toggle_modded", "含模组 (%d)", moddedCount);
+            int cw = font.width(modLabel) + 12;
+            if (chipX > x && chipX + cw > x + w) {
+                chipX = x;
+                chipY += rowH;
+            }
+            boolean hover = inRect(mouseX, mouseY, chipX, chipY, cw, 16) && mouseY >= contentY && mouseY < contentH + contentY;
+            g.fill(chipX, chipY, chipX + cw, chipY + 16, showModdedMobs ? COL_ACCENT_DIM_HOVER : (hover ? 0x28FFFFFF : 0x12FFFFFF));
+            drawOutline(g, chipX, chipY, cw, 16, showModdedMobs ? COL_ACCENT_BORDER : COL_LINE);
+            g.text(font, modLabel, chipX + 6, chipY + 4, showModdedMobs ? COL_ACCENT : COL_FAINT, false);
+            host.addContentClick(chipX, chipY, cw, 16, host::toggleShowModdedMobs);
+        }
+        return chipY + rowH + 2;
+    }
+
+    private static boolean isMobModified(ConfigData data, MobTarget target) {
+        String current = data.mobModelReplacements.getOrDefault(target.entityTypeId(), UIConstants.DEFAULT_MODEL_NAME);
+        return !UIConstants.DEFAULT_MODEL_NAME.equals(current);
+    }
+
+    private static String mobCategoryLabel(String categoryKey) {
+        return switch (MobReplacementTargets.normalizeCategoryKey(categoryKey)) {
+            case MobReplacementTargets.CATEGORY_MONSTER -> ui("mob_cat_monster", "敌对");
+            case MobReplacementTargets.CATEGORY_CREATURE -> ui("mob_cat_creature", "友好");
+            case MobReplacementTargets.CATEGORY_AQUATIC -> ui("mob_cat_aquatic", "水生");
+            case MobReplacementTargets.CATEGORY_AMBIENT -> ui("mob_cat_ambient", "环境");
+            case MobReplacementTargets.CATEGORY_MISC -> ui("mob_cat_misc", "功能/傀儡");
+            default -> ui("mob_cat_all", "全部");
+        };
     }
 
     private static String ui(String key, String fallback) {

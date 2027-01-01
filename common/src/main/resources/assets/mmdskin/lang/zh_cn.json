@@ -1232,5 +1232,15 @@
   "gui.mmdskin.action_wheel.source.model_named": "模型专属 (%s)",
   "gui.mmdskin.anim_select.prefix.new": "[新] ",
   "gui.mmdskin.anim_select.prefix.old": "[旧] ",
-  "gui.mmdskin.anim_select.prefix.custom": "[自定义] "
+  "gui.mmdskin.anim_select.prefix.custom": "[自定义] ",
+  "mmdskin.settings.ui.mob_cat_all": "全部",
+  "mmdskin.settings.ui.mob_cat_monster": "敌对",
+  "mmdskin.settings.ui.mob_cat_creature": "友好",
+  "mmdskin.settings.ui.mob_cat_aquatic": "水生",
+  "mmdskin.settings.ui.mob_cat_ambient": "环境",
+  "mmdskin.settings.ui.mob_cat_misc": "功能/傀儡",
+  "mmdskin.settings.ui.mob_group_replaced": "已替换",
+  "mmdskin.settings.ui.mob_toggle_modded": "含模组 (%d)",
+  "mmdskin.settings.ui.mob_filter_empty": "没有匹配的生物",
+  "mmdskin.settings.ui.mob_filter_empty_hint": "换个关键词、切换分类，或打开「含模组」。"
 }

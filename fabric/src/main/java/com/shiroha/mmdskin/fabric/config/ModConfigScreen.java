@@ -7,7 +7,7 @@ import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.debug.client.RapidDeathTestController;
-import com.shiroha.mmdskin.fabric.render.MobReplacementTargets;
+import com.shiroha.mmdskin.client.entity.MobReplacementTargets;
 import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -30,7 +30,8 @@ public final class ModConfigScreen {
             data,
             ModConfigScreen::saveConfig,
             () -> MobReplacementTargets.all().stream()
-                .map(t -> new MmdSettingsScreen.MobTarget(t.entityTypeId().toString(), t.displayName()))
+                .map(t -> new MmdSettingsScreen.MobTarget(
+                    t.entityTypeId().toString(), t.displayName(), t.categoryKey(), t.vanilla(), t.tagIds()))
                 .toList(),
             ModConfigScreen::createModelSelections
         );
