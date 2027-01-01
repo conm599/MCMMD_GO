@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.wheel;
 
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -171,9 +172,7 @@ public abstract class AbstractWheelScreen extends Screen {
     }
 
     protected Button createWheelIconButton(Component label, Button.OnPress onPress) {
-        return Button.builder(label, onPress)
-                .bounds(this.width - 36, this.height - 34, 28, 24)
-                .build();
+        return FlatButton.of(this.width - 36, this.height - 34, 28, 24, label, onPress);
     }
 
     protected void renderHighlight(GuiGraphicsExtractor guiGraphics) {

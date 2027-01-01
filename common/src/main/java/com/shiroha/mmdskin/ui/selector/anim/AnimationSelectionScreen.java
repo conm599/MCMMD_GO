@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.config.anim.AnimationSelectionConfig;
 import com.shiroha.mmdskin.config.anim.AnimationSlotRule;
 import com.shiroha.mmdskin.config.anim.AnimationSlotSource;
 import com.shiroha.mmdskin.config.anim.SprintVariant;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.settings.SettingsI18n;
 import net.minecraft.client.Minecraft;
@@ -109,14 +110,13 @@ public final class AnimationSelectionScreen extends Screen {
             boolean active = state.mode() == tabMode;
             Component label = Component.literal(active ? "● " : "")
                     .append(Component.translatable(tabMode.translationKey()));
-            this.addRenderableWidget(Button.builder(label, btn -> {
+            this.addRenderableWidget(FlatButton.tab(
+                    panelX + 12 + i * (tabW + tabGap), tabY, tabW, 20, label, active, btn -> {
                         state.setMode(tabMode);
                         markDirty();
                         scrollOffset = 0;
                         init();
-                    })
-                    .bounds(panelX + 12 + i * (tabW + tabGap), tabY, tabW, 20)
-                    .build());
+                    }));
         }
     }
 
@@ -127,13 +127,12 @@ public final class AnimationSelectionScreen extends Screen {
             boolean active = state.selectedCategory() == cat;
             Component label = Component.literal(active ? "▸ " : "")
                     .append(Component.translatable(cat.translationKey()));
-            this.addRenderableWidget(Button.builder(label, btn -> {
+            this.addRenderableWidget(FlatButton.navTab(
+                    panelX + 8, catY, SIDEBAR_WIDTH - 8, 22, label, active, btn -> {
                         state.selectCategory(cat);
                         scrollOffset = 0;
                         init();
-                    })
-                    .bounds(panelX + 8, catY, SIDEBAR_WIDTH - 8, 22)
-                    .build());
+                    }));
             catY += 26;
         }
     }
@@ -145,42 +144,42 @@ public final class AnimationSelectionScreen extends Screen {
         int btnW = (panelW - 24 - gap * 4) / 5;
         int x = panelX + 12;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        x, footerY, btnW, btnH,
                         Component.translatable("mmdskin.anim.btn.open_dir"),
-                        btn -> AnimationDirectoryActions.openForCategory(state.selectedCategory()))
-                .bounds(x, footerY, btnW, btnH).build());
+                        btn -> AnimationDirectoryActions.openForCategory(state.selectedCategory())));
         x += btnW + gap;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        x, footerY, btnW, btnH,
                         Component.translatable("mmdskin.anim.btn.rescan"),
                         btn -> {
                             catalog.rescan();
                             updateMaxScroll();
-                        })
-                .bounds(x, footerY, btnW, btnH).build());
+                        }));
         x += btnW + gap;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        x, footerY, btnW, btnH,
                         Component.translatable("mmdskin.anim.btn.reset"),
                         btn -> {
                             state.resetDefaults();
                             markDirty();
                             scrollOffset = 0;
                             init();
-                        })
-                .bounds(x, footerY, btnW, btnH).build());
+                        }));
         x += btnW + gap;
 
-        saveButton = this.addRenderableWidget(Button.builder(
+        saveButton = this.addRenderableWidget(FlatButton.primary(
+                        x, footerY, btnW, btnH,
                         saveButtonLabel(),
-                        btn -> saveAndReload())
-                .bounds(x, footerY, btnW, btnH).build());
+                        btn -> saveAndReload()));
         x += btnW + gap;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        x, footerY, btnW, btnH,
                         Component.translatable("gui.cancel"),
-                        btn -> onClose())
-                .bounds(x, footerY, btnW, btnH).build());
+                        btn -> onClose()));
     }
 
     private void saveAndReload() {

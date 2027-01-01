@@ -3,11 +3,11 @@ package com.shiroha.mmdskin.ui.selector;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import com.shiroha.mmdskin.ui.selector.application.ModelSettingsApplicationService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -83,36 +83,39 @@ public class ModelSettingsScreen extends Screen {
         listBottom = panelY + panelH - FOOTER_HEIGHT;
         updateMaxScroll();
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14,
                         Component.literal("?"),
-                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "models")))
-                .bounds(panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14).build());
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "models"))));
 
         int tweakBtnY = listBottom + 3;
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + 4, tweakBtnY, PANEL_WIDTH - 8, 14,
                         Component.translatable("gui.mmdskin.model_settings.held_item_tweak"),
                         btn -> Minecraft.getInstance().gui.setScreen(
-                                new HeldItemTweakScreen(modelName, config, this)))
-                .bounds(panelX + 4, tweakBtnY, PANEL_WIDTH - 8, 14).build());
+                                new HeldItemTweakScreen(modelName, config, this))));
 
         int packBtnY = listBottom + 20;
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + 4, packBtnY, PANEL_WIDTH - 8, 14,
                         Component.translatable("gui.mmdskin.model_settings.anim_pack"),
                         btn -> Minecraft.getInstance().gui.setScreen(
-                                new com.shiroha.mmdskin.ui.selector.anim.AnimationSelectionScreen(this)))
-                .bounds(panelX + 4, packBtnY, PANEL_WIDTH - 8, 14).build());
+                                new com.shiroha.mmdskin.ui.selector.anim.AnimationSelectionScreen(this))));
 
         int btnY = listBottom + 37;
         int btnW = (PANEL_WIDTH - 16) / 3;
 
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_settings.save"), btn -> saveAndClose())
-            .bounds(panelX + 4, btnY, btnW, 14).build());
+        this.addRenderableWidget(FlatButton.primary(
+                panelX + 4, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.model_settings.save"), btn -> saveAndClose()));
 
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_settings.reset"), btn -> resetDefaults())
-            .bounds(panelX + 8 + btnW, btnY, btnW, 14).build());
+        this.addRenderableWidget(FlatButton.of(
+                panelX + 8 + btnW, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.model_settings.reset"), btn -> resetDefaults()));
 
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_settings.anim_config"), btn -> openAnimConfig())
-            .bounds(panelX + 12 + btnW * 2, btnY, btnW, 14).build());
+        this.addRenderableWidget(FlatButton.of(
+                panelX + 12 + btnW * 2, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.model_settings.anim_config"), btn -> openAnimConfig()));
     }
 
     private void openAnimConfig() {
