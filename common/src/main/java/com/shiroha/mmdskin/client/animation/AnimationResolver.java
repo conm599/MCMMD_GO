@@ -31,6 +31,8 @@ public final class AnimationResolver {
             Map.entry("swingLeft", "swingLeft.vmd"),
             Map.entry("Drink", "Drink.vmd"),
             Map.entry("itemActive_minecraft.bow_Left_using", "itemActive_minecraft.bow_Left_using.vmd"),
+            Map.entry("itemActive_minecraft.crossbow_Right_using", "itemActive_minecraft.crossbow_Right_using.vmd"),
+            Map.entry("itemActive_minecraft.crossbow_Left_using", "itemActive_minecraft.crossbow_Left_using.vmd"),
             Map.entry("itemActive_minecraft.iron_sword_Right_swinging", "itemActive_minecraft.iron_sword_Right_swinging.vmd"),
             Map.entry("swim", "swim.vmd")
     );

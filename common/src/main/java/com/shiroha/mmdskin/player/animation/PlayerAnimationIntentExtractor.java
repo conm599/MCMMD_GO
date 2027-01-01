@@ -13,6 +13,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
 
@@ -125,6 +126,15 @@ public final class PlayerAnimationIntentExtractor {
             InteractionHand hand = player.getUsedItemHand();
             return actionFor(player.getItemInHand(hand), hand, true);
         }
+        // 已装填的弩平时拿在手中也保持双手平举瞄准姿态
+        ItemStack mainHand = player.getMainHandItem();
+        if (isChargedCrossbow(mainHand)) {
+            return actionFor(mainHand, InteractionHand.MAIN_HAND, true);
+        }
+        ItemStack offHand = player.getOffhandItem();
+        if (isChargedCrossbow(offHand)) {
+            return actionFor(offHand, InteractionHand.OFF_HAND, true);
+        }
         // 26.2 的挥动手就是 swingingArm 本身（26.3 才改成 SwingDescription.hand()）
         if (player.swinging) {
             var swing = player.swingingArm;
@@ -150,10 +160,24 @@ public final class PlayerAnimationIntentExtractor {
         String alternate = candidates.size() > 1 ? candidates.get(1) : null;
         String trigger = using ? resolveUseTriggerAnimationName(useAnimation) : null;
         if (trigger != null) {
-            String safeFallback = (useAnimation == ItemUseAnimation.BOW) ? null : fallback;
+            String safeFallback = suppressesSwingFallback(useAnimation) ? null : fallback;
             return MmdAnimationIntent.Action.play(trigger, itemAnimation, alternate != null ? alternate : safeFallback, false);
         }
+        if (using && suppressesSwingFallback(useAnimation)) {
+            return MmdAnimationIntent.Action.play(itemAnimation, alternate, null, false);
+        }
         return MmdAnimationIntent.Action.play(itemAnimation, alternate, fallback, !using && !swordSwing);
+    }
+
+    private static boolean suppressesSwingFallback(ItemUseAnimation useAnimation) {
+        return useAnimation == ItemUseAnimation.BOW
+                || useAnimation == ItemUseAnimation.CROSSBOW
+                || useAnimation == ItemUseAnimation.BLOCK;
+    }
+
+    private static boolean isChargedCrossbow(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.getItem() instanceof CrossbowItem
+                && CrossbowItem.isCharged(stack);
     }
 
     static java.util.List<String> resolveItemAnimationKeys(String itemName, String activeHand,
@@ -166,7 +190,7 @@ public final class PlayerAnimationIntentExtractor {
                                                            boolean isSword) {
         java.util.ArrayList<String> keys = new java.util.ArrayList<>(2);
         keys.add(buildItemAnimationKey(itemName, activeHand, handState));
-        if ("using".equals(handState) && useAnimation == ItemUseAnimation.BOW) {
+        if ("using".equals(handState) && (useAnimation == ItemUseAnimation.BOW || useAnimation == ItemUseAnimation.CROSSBOW)) {
             String alternateHand = "Right".equals(activeHand) ? "Left" : "Right";
             keys.add(buildItemAnimationKey(itemName, alternateHand, handState));
         } else if ("swinging".equals(handState) && isSword

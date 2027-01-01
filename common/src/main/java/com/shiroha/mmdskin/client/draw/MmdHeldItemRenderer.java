@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
@@ -26,8 +27,27 @@ public final class MmdHeldItemRenderer {
     private static final Quaternionf ITEM_ORIENTATION = new Quaternionf()
             .rotateX((float) Math.toRadians(90.0D))
             .rotateY((float) Math.toRadians(180.0D));
+    // 抵消原版 shield_blocking.json 的 rotationXYZ(45, ±155, 0)，让盾面垂直朝正前 (+Z)
+    private static final Quaternionf SHIELD_BLOCK_RIGHT_BASE = new Quaternionf()
+            .rotationXYZ((float) Math.toRadians(45.0D), (float) Math.toRadians(155.0D), 0.0F)
+            .invert();
+    private static final Quaternionf SHIELD_BLOCK_LEFT_BASE = new Quaternionf()
+            .rotationXYZ((float) Math.toRadians(45.0D), (float) Math.toRadians(-155.0D), 0.0F)
+            .invert();
+    // 抵消原版 crossbow.json 的 thirdperson_righthand(-90, 0, -60) / lefthand(-90, 0, -30 经 LeftHand 镜像)，
+    // 并外层 rotateY(+90°) 将实测朝向 -X 的箭尖转正至正前 (+Z)、弩身保持水平
+    private static final Quaternionf CROSSBOW_AIM_TARGET = new Quaternionf()
+            .rotateY((float) Math.toRadians(90.0D))
+            .rotateX((float) Math.toRadians(90.0D))
+            .rotateZ((float) Math.toRadians(45.0D));
+    private static final Quaternionf CROSSBOW_AIM_RIGHT_BASE = new Quaternionf(CROSSBOW_AIM_TARGET)
+            .mul(new Quaternionf().rotationXYZ((float) Math.toRadians(-90.0D), 0.0F, (float) Math.toRadians(-60.0D)).invert());
+    private static final Quaternionf CROSSBOW_AIM_LEFT_BASE = new Quaternionf(CROSSBOW_AIM_TARGET)
+            .mul(new Quaternionf().rotationXYZ((float) Math.toRadians(-90.0D), 0.0F, (float) Math.toRadians(-30.0D)).invert());
     private static final ItemStackRenderState PREVIEW_ITEM_STATE = new ItemStackRenderState();
     private static final Quaternionf SCRATCH_TWEAK_ROTATION = new Quaternionf();
+    private static final Quaternionf SCRATCH_AIM_ROTATION = new Quaternionf();
+    private static final Vector3f SCRATCH_HAND_POS = new Vector3f();
 
     private static volatile PreviewOverride previewOverride;
 
@@ -80,15 +100,17 @@ public final class MmdHeldItemRenderer {
             if (swapRightBowToLeft) {
                 // 主手弓临时改挂左手手心位置，朝向对齐模型前向与俯仰角，仍读取右手-弓微调保持一致
                 renderHandAnchoredToAim(state.rightHandItemState, model, NativeModelMatrixPort.Hand.LEFT,
-                        poseStack, buffers, packedLight, buildBowAimOrientation(state.xRot), rightTweak);
+                        poseStack, buffers, packedLight, buildBowAimOrientation(state.xRot), rightTweak, 0.0F, 0.0F, 0.0F);
                 renderHand(state.leftHandItemState, model, NativeModelMatrixPort.Hand.RIGHT,
                         poseStack, buffers, packedLight, ITEM_ORIENTATION, leftTweak);
             } else {
                 // 26.3 起手持物在实体状态里改名为 rightHandItemState / leftHandItemState
-                renderHand(state.rightHandItemState, model, NativeModelMatrixPort.Hand.RIGHT,
-                        poseStack, buffers, packedLight, ITEM_ORIENTATION, rightTweak);
-                renderHand(state.leftHandItemState, model, NativeModelMatrixPort.Hand.LEFT,
-                        poseStack, buffers, packedLight, ITEM_ORIENTATION, leftTweak);
+                renderOrientedHand(state, state.rightHandItemState, state.rightHandItemStack, model,
+                        NativeModelMatrixPort.Hand.RIGHT, HumanoidArm.RIGHT,
+                        poseStack, buffers, packedLight, rightTweak);
+                renderOrientedHand(state, state.leftHandItemState, state.leftHandItemStack, model,
+                        NativeModelMatrixPort.Hand.LEFT, HumanoidArm.LEFT,
+                        poseStack, buffers, packedLight, leftTweak);
             }
         } finally {
             poseStack.popPose();
@@ -177,10 +199,74 @@ public final class MmdHeldItemRenderer {
                 .rotateY((float) Math.toRadians(180.0D));
     }
 
+    private static void renderOrientedHand(AvatarRenderState state, ItemStackRenderState itemState, ItemStack stack,
+                                           MmdModelInstance model, NativeModelMatrixPort.Hand hand, HumanoidArm arm,
+                                           PoseStack poseStack, SubmitNodeCollector buffers, int packedLight,
+                                           HeldItemTweak.Snapshot tweak) {
+        if (itemState.isEmpty()) {
+            return;
+        }
+        boolean isLeft = arm == HumanoidArm.LEFT;
+        if (isBlockingShield(state, stack, arm)) {
+            renderHandAnchoredToAim(itemState, model, hand, poseStack, buffers, packedLight,
+                    buildShieldBlockOrientation(state.xRot, isLeft), tweak, 0.0F, 0.0F, 0.8F);
+            return;
+        }
+        if (isAimingCrossbow(state, stack, arm)) {
+            renderHandAnchoredToAim(itemState, model, hand, poseStack, buffers, packedLight,
+                    buildCrossbowAimOrientation(state.xRot, isLeft), tweak, 0.0F, 0.0F, 0.0F);
+            return;
+        }
+        renderHand(itemState, model, hand, poseStack, buffers, packedLight, ITEM_ORIENTATION, tweak);
+    }
+
+    static boolean isBlockingShield(AvatarRenderState state, ItemStack stack, HumanoidArm arm) {
+        if (state == null || !state.isUsingItem || state.useItemHand == null || stack == null || stack.isEmpty()) {
+            return false;
+        }
+        HumanoidArm activeArm = state.useItemHand == InteractionHand.MAIN_HAND
+                ? state.mainArm
+                : state.mainArm.getOpposite();
+        return activeArm == arm && stack.getUseAnimation() == ItemUseAnimation.BLOCK;
+    }
+
+    static boolean isAimingCrossbow(AvatarRenderState state, ItemStack stack, HumanoidArm arm) {
+        if (stack == null || stack.isEmpty() || !(stack.getItem() instanceof CrossbowItem)) {
+            return false;
+        }
+        if (CrossbowItem.isCharged(stack)) {
+            return true;
+        }
+        if (state == null || !state.isUsingItem || state.useItemHand == null) {
+            return false;
+        }
+        HumanoidArm activeArm = state.useItemHand == InteractionHand.MAIN_HAND
+                ? state.mainArm
+                : state.mainArm.getOpposite();
+        return activeArm == arm && stack.getUseAnimation() == ItemUseAnimation.CROSSBOW;
+    }
+
+    private static Quaternionf buildShieldBlockOrientation(float pitchDegrees, boolean leftHand) {
+        float clampedPitch = Math.max(-45.0F, Math.min(45.0F, pitchDegrees * 0.5F));
+        Quaternionf base = leftHand ? SHIELD_BLOCK_LEFT_BASE : SHIELD_BLOCK_RIGHT_BASE;
+        return SCRATCH_AIM_ROTATION.identity()
+                .rotateX((float) Math.toRadians(clampedPitch))
+                .mul(base);
+    }
+
+    private static Quaternionf buildCrossbowAimOrientation(float pitchDegrees, boolean leftHand) {
+        float clampedPitch = Math.max(-89.0F, Math.min(89.0F, pitchDegrees));
+        Quaternionf base = leftHand ? CROSSBOW_AIM_LEFT_BASE : CROSSBOW_AIM_RIGHT_BASE;
+        return SCRATCH_AIM_ROTATION.identity()
+                .rotateX((float) Math.toRadians(clampedPitch))
+                .mul(base);
+    }
+
     private static void renderHandAnchoredToAim(ItemStackRenderState item, MmdModelInstance model,
                                                 NativeModelMatrixPort.Hand hand, PoseStack poseStack,
                                                 SubmitNodeCollector buffers, int packedLight,
-                                                Quaternionf orientation, HeldItemTweak.Snapshot tweak) {
+                                                Quaternionf orientation, HeldItemTweak.Snapshot tweak,
+                                                float offsetX, float offsetY, float offsetZ) {
         if (item.isEmpty()) {
             return;
         }
@@ -190,11 +276,11 @@ public final class MmdHeldItemRenderer {
             if (handTransform == null) {
                 return;
             }
-            Vector3f handPos = handTransform.getTranslation(new Vector3f());
-            poseStack.translate(handPos.x, handPos.y, handPos.z);
+            Vector3f handPos = handTransform.getTranslation(SCRATCH_HAND_POS);
+            poseStack.translate(handPos.x + offsetX, handPos.y + offsetY, handPos.z + offsetZ);
             applyTweakAndSubmit(item, model, poseStack, buffers, packedLight, orientation, tweak);
         } catch (RuntimeException exception) {
-            LOGGER.warn("MMD 拉弓手持物矩阵提交失败: {} {}", model.modelName(), hand, exception);
+            LOGGER.warn("MMD 瞄准/格挡手持物矩阵提交失败: {} {}", model.modelName(), hand, exception);
         } finally {
             poseStack.popPose();
         }
