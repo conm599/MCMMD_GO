@@ -23,6 +23,8 @@ final class MmdClientResourceBootstrap {
             "mine.vmd", "place.vmd", "hurt.vmd", "sit_down.vmd", "stand_up.vmd",
             "swingLeft.vmd", "Drink.vmd",
             "itemActive_minecraft.bow_Left_using.vmd",
+            "itemActive_minecraft.crossbow_Right_using.vmd",
+            "itemActive_minecraft.crossbow_Left_using.vmd",
             "itemActive_minecraft.iron_sword_Right_swinging.vmd",
             "swim.vmd"
     };
@@ -41,6 +43,13 @@ final class MmdClientResourceBootstrap {
     private static final String UNIVERSAL_SIT_MARKER = ".universal_sit_v2";
     private static final String[] NEW_BOW_HOLD_FILES = {"itemActive_minecraft.bow_Left_using.vmd"};
     private static final String NEW_BOW_HOLD_MARKER = ".bow_hold_v1";
+    private static final String[] NEW_SWORD_SWING_FILES = {"itemActive_minecraft.iron_sword_Right_swinging.vmd"};
+    private static final String NEW_SWORD_SWING_MARKER = ".sword_swing_fast_v1";
+    private static final String[] NEW_CROSSBOW_FILES = {
+            "itemActive_minecraft.crossbow_Right_using.vmd",
+            "itemActive_minecraft.crossbow_Left_using.vmd"
+    };
+    private static final String NEW_CROSSBOW_MARKER = ".crossbow_pose_v2";
 
     static void initialize() {
         check3DSkinFolder();
@@ -49,6 +58,10 @@ final class MmdClientResourceBootstrap {
         extractResourcePack(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/", DEFAULT_ANIM_NEW_FILES, "默认新动画");
         refreshVersionedResources(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/",
                 NEW_BOW_HOLD_FILES, NEW_BOW_HOLD_MARKER, "拉弓保持动作");
+        refreshVersionedResources(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/",
+                NEW_SWORD_SWING_FILES, NEW_SWORD_SWING_MARKER, "挥剑无前摇动作");
+        refreshVersionedResources(PathConstants.getDefaultAnimNewDir(), "/assets/mmdskin/default_anim_new/",
+                NEW_CROSSBOW_FILES, NEW_CROSSBOW_MARKER, "端弩动作");
         extractResourcePack(PathConstants.getRagdollAnimDir(), "/assets/mmdskin/default_ragdoll/", DEFAULT_RAGDOLL_ANIM_FILES, "布娃娃死亡前置动画");
         ensureEntityPlayerDirectory();
     }
