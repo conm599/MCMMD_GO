@@ -41,5 +41,10 @@ class GuideContentTest {
 
         assertTrue(GuideContent.search("   ", k -> null).isEmpty());
         assertTrue(GuideContent.search("definitely-no-match-xyz", k -> null).isEmpty());
+
+        assertEquals("multiplayer", GuideContent.findSection("multiplayer").id());
+        List<GuideContent.SearchHit> p2pHits = GuideContent.search("P2P", k -> null);
+        assertFalse(p2pHits.isEmpty());
+        assertTrue(p2pHits.stream().anyMatch(h -> h.section().id().equals("multiplayer")));
     }
 }
