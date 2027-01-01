@@ -1305,10 +1305,16 @@
   "mmdskin.settings.item.mpSyncRateHz.opt.15.rigorous": "15 Hz",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.simple": "20 Hz（滑らか）",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.rigorous": "20 Hz",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.simple": "最大同期距離",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.rigorous": "マルチ同期最大半径",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.simple": "この距離を超えると姿勢送信を止めて帯域を節約します。",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.rigorous": "半径外では姿勢フレームを停止し P2P 猶予タイマーを開始（16 〜 128 ブロック）。",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.simple": "オフ",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.rigorous": "無効"
+  "mmdskin.settings.item.mpSmoothingEnabled.label.simple": "モーション補間",
+  "mmdskin.settings.item.mpSmoothingEnabled.label.rigorous": "描画フレーム姿勢補間",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.simple": "高遅延や揺らぎ時にも滑らかに補間します。生データを優先する場合はオフにしてください。",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.rigorous": "描画フレームごとに最短経路クォータニオン nlerp とルート lerp を実行（既定オン）。オフ時は生スナップショットを即反映します。",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.simple": "オフ",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.rigorous": "無効",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.simple": "最大同期チャンク",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.rigorous": "マルチ同期最大チャンク半径",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.simple": "チャンク単位（既定 12）でサーバー描画距離と小さい方を採用します。範囲外でも表示中は基本モーションへ自動フォールバックします。",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.rigorous": "有効範囲 = min(設定値, 検出されたサーバー描画距離)。範囲外は P2P 猶予へ移行し、表示中ならローカル予測モーションに退避（2 〜 32 チャンク）。",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.simple": "オフ",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.rigorous": "無効"
 }

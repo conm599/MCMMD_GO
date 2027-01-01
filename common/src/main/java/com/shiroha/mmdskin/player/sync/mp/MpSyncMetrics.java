@@ -26,6 +26,8 @@ public final class MpSyncMetrics {
     private volatile int gracePeers;
     private volatile int maxP2pPeers = 12;
     private volatile int avgRttMs = -1;
+    private volatile int effectiveChunks = 12;
+    private volatile int detectedServerChunks = 12;
 
     private volatile long lastRollMs = System.currentTimeMillis();
     private volatile long txBytesPerSec;
@@ -48,7 +50,9 @@ public final class MpSyncMetrics {
             int rxPacketsPerSec,
             double lastCodecMs,
             long droppedPackets,
-            int avgRttMs) {
+            int avgRttMs,
+            int effectiveChunks,
+            int detectedServerChunks) {
     }
 
     private MpSyncMetrics() {
@@ -88,6 +92,13 @@ public final class MpSyncMetrics {
 
     public void updatePeerCounts(boolean p2pPreferred, int total, int p2pDirect, int relay,
                                  int probing, int grace, int maxP2pPeers, int avgRttMs) {
+        updatePeerCounts(p2pPreferred, total, p2pDirect, relay, probing, grace, maxP2pPeers, avgRttMs,
+                effectiveChunks, detectedServerChunks);
+    }
+
+    public void updatePeerCounts(boolean p2pPreferred, int total, int p2pDirect, int relay,
+                                 int probing, int grace, int maxP2pPeers, int avgRttMs,
+                                 int effectiveChunks, int detectedServerChunks) {
         this.p2pPreferred = p2pPreferred;
         this.totalPeers = Math.max(0, total);
         this.p2pDirectPeers = Math.max(0, p2pDirect);
@@ -96,6 +107,8 @@ public final class MpSyncMetrics {
         this.gracePeers = Math.max(0, grace);
         this.maxP2pPeers = Math.clamp(maxP2pPeers, 5, 50);
         this.avgRttMs = avgRttMs;
+        this.effectiveChunks = Math.clamp(effectiveChunks, 2, 32);
+        this.detectedServerChunks = Math.max(2, detectedServerChunks);
     }
 
     public void reset() {
@@ -146,6 +159,8 @@ public final class MpSyncMetrics {
                 rxPacketsPerSec,
                 lastCodecNanos.get() / 1_000_000.0,
                 droppedPackets.get(),
-                avgRttMs);
+                avgRttMs,
+                effectiveChunks,
+                detectedServerChunks);
     }
 }

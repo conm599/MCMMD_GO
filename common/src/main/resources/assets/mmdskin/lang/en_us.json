@@ -1305,10 +1305,16 @@
   "mmdskin.settings.item.mpSyncRateHz.opt.15.rigorous": "15 Hz",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.simple": "20 Hz (Smooth)",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.rigorous": "20 Hz",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.simple": "Max Sync Distance",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.rigorous": "Max Sync Radius",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.simple": "Stops sending pose updates beyond this distance to save bandwidth.",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.rigorous": "Halts pose frames beyond radius and starts P2P grace countdown (16 - 128 blocks).",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.simple": "Disabled",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.rigorous": "Inactive"
+  "mmdskin.settings.item.mpSmoothingEnabled.label.simple": "Smooth Pose Interpolation",
+  "mmdskin.settings.item.mpSmoothingEnabled.label.rigorous": "Render-Frame Pose Smoothing",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.simple": "Smooths remote motion during high latency or jitter; turn off for raw lowest-latency snaps.",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.rigorous": "Runs shortest-path quaternion nlerp and root lerp per render frame (on by default); disabling applies raw snapshots.",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.simple": "Disabled",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.rigorous": "Inactive",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.simple": "Max Sync Chunks",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.rigorous": "Max Sync Chunk Radius",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.simple": "Measured in chunks (default 12), auto-capped by server view distance; visible distant players gracefully fall back to base animations.",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.rigorous": "Effective range = min(setting, detected server view distance); out-of-range enters P2P grace and falls back to local predicted base animation if still visible (2 - 32 chunks).",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.simple": "Disabled",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.rigorous": "Inactive"
 }

@@ -117,6 +117,8 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public int getMpMaxP2pPeers() { return Math.clamp(data.mpMaxP2pPeers, 5, 50); }
     @Override public int getMpP2pGraceSeconds() { return Math.clamp(data.mpP2pGraceSeconds, 30, 1200); }
     @Override public int getMpSyncRateHz() { return data.mpSyncRateHz; }
-    @Override public float getMpSyncMaxDistance() { return data.mpSyncMaxDistance; }
+    @Override public boolean isMpSmoothingEnabled() { return data.mpSmoothingEnabled; }
+    @Override public int getMpSyncMaxChunks() { return data.mpSyncMaxChunks; }
+    @Override public float getMpSyncMaxDistance() { return data.mpSyncMaxChunks * 16.0f; }
     @Override public String getMpCustomStunServers() { return data.mpCustomStunServers == null ? "" : data.mpCustomStunServers; }
 }

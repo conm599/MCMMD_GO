@@ -922,13 +922,24 @@ public final class SettingsSchema {
                                 .rigorous("姿态快照发送频率上限",
                                         "近距离动态玩家发送频率上限（10 / 15 / 20 Hz）；中远距离自动按比例降频。")
                                 .rigorousDepends("未生效"),
-                        SettingItem.floatNum("mpSyncMaxDistance", "最大同步距离",
-                                "超过这个距离就不发动作数据，节省流量。",
-                                false, false, false, 48.0f, 16.0f, 128.0f, 4.0f, 0, " 格",
+                        SettingItem.bool("mpSmoothingEnabled", "动作平滑补帧",
+                                "在高延迟或网络波动时自动补齐中间动作，避免一顿一顿；介意微小延迟可关闭。",
+                                null, false, false, false, true,
                                 d -> d.mpSyncEnabled, "未开启",
-                                d -> d.mpSyncMaxDistance, (d, v) -> d.mpSyncMaxDistance = v)
-                                .rigorous("联机同步最大半径",
-                                        "超出该距离后停止发送高频姿态快照并触发 P2P 防抖倒计时（16 ~ 128 格）。")
+                                d -> d.mpSmoothingEnabled, (d, v) -> d.mpSmoothingEnabled = v)
+                                .rigorous("渲染帧平滑插值补帧",
+                                        "按渲染帧时钟执行最短路径四元数 nlerp 与根骨 lerp（默认开启）；关闭后直接套用原始网络快照。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpSyncMaxChunks", "最大同步区块",
+                                "按区块算（默认 12 区块），自动不超过服务器视距；超距但仍可见时会自动降级为本地基础动作。",
+                                false, false, false, 12, 2, 32, 1, " 区块",
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncMaxChunks, (d, v) -> {
+                                    d.mpSyncMaxChunks = Math.clamp(v, 2, 32);
+                                    d.mpSyncMaxDistance = d.mpSyncMaxChunks * 16.0f;
+                                })
+                                .rigorous("联机同步最大区块半径",
+                                        "有效范围 = min(此设定, 探测到的服务端有效视距)；超距触发 P2P 防抖，若仍可见则平滑退回本地预测基础动画（2 ~ 32 区块）。")
                                 .rigorousDepends("未生效")
                 ))
         )));

@@ -51,9 +51,19 @@ public interface IMultiplayerConfig {
         return 15;
     }
 
-    /** 联机同步最大距离（格，16 ~ 128，默认 48）。 */
+    /** 是否启用远端玩家渲染帧平滑插值补帧（默认开启；关闭后直接应用最新原始姿态帧）。 */
+    default boolean isMpSmoothingEnabled() {
+        return true;
+    }
+
+    /** 联机同步最大区块半径（2 ~ 32 区块，默认 12；实际会与服务端有效视距取最小值）。 */
+    default int getMpSyncMaxChunks() {
+        return 12;
+    }
+
+    /** 联机同步最大距离（格，自动由区块上限换算，兼容旧调用方）。 */
     default float getMpSyncMaxDistance() {
-        return 48.0f;
+        return getMpSyncMaxChunks() * 16.0f;
     }
 
     /** 自定义 STUN 地址（逗号分隔；留空使用国内默认实测节点池）。 */

@@ -1305,10 +1305,16 @@
   "mmdskin.settings.item.mpSyncRateHz.opt.15.rigorous": "15 Hz",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.simple": "20 Hz（丝滑）",
   "mmdskin.settings.item.mpSyncRateHz.opt.20.rigorous": "20 Hz",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.simple": "最大同步距离",
-  "mmdskin.settings.item.mpSyncMaxDistance.label.rigorous": "联机同步最大半径",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.simple": "超过这个距离就不发动作数据，节省流量。",
-  "mmdskin.settings.item.mpSyncMaxDistance.hint.rigorous": "超出该距离后停止发送高频姿态快照并触发 P2P 防抖倒计时（16 ~ 128 格）。",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.simple": "未开启",
-  "mmdskin.settings.item.mpSyncMaxDistance.depends.rigorous": "未生效"
+  "mmdskin.settings.item.mpSmoothingEnabled.label.simple": "动作平滑补帧",
+  "mmdskin.settings.item.mpSmoothingEnabled.label.rigorous": "渲染帧平滑插值补帧",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.simple": "在高延迟或网络波动时自动补齐中间动作，避免一顿一顿；介意微小延迟可关闭。",
+  "mmdskin.settings.item.mpSmoothingEnabled.hint.rigorous": "按渲染帧时钟执行最短路径四元数 nlerp 与根骨 lerp（默认开启）；关闭后直接套用原始网络快照。",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.simple": "未开启",
+  "mmdskin.settings.item.mpSmoothingEnabled.depends.rigorous": "未生效",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.simple": "最大同步区块",
+  "mmdskin.settings.item.mpSyncMaxChunks.label.rigorous": "联机同步最大区块半径",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.simple": "按区块算（默认 12 区块），自动不超过服务器视距；超距但仍可见时会自动降级为本地基础动作。",
+  "mmdskin.settings.item.mpSyncMaxChunks.hint.rigorous": "有效范围 = min(此设定, 探测到的服务端有效视距)；超距触发 P2P 防抖，若仍可见则平滑退回本地预测基础动画（2 ~ 32 区块）。",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.simple": "未开启",
+  "mmdskin.settings.item.mpSyncMaxChunks.depends.rigorous": "未生效"
 }

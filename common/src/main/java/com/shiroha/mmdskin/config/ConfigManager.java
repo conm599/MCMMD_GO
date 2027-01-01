@@ -439,9 +439,16 @@ public final class ConfigManager {
         return hz >= 18 ? 20 : 15;
     }
 
+    public static boolean isMpSmoothingEnabled() {
+        return provider == null || provider.isMpSmoothingEnabled();
+    }
+
+    public static int getMpSyncMaxChunks() {
+        return provider != null ? Math.clamp(provider.getMpSyncMaxChunks(), 2, 32) : 12;
+    }
+
     public static float getMpSyncMaxDistance() {
-        float dist = provider != null ? provider.getMpSyncMaxDistance() : 48.0f;
-        return Float.isFinite(dist) ? Math.clamp(dist, 16.0f, 128.0f) : 48.0f;
+        return getMpSyncMaxChunks() * 16.0f;
     }
 
     public static String getMpCustomStunServers() {

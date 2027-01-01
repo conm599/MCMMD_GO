@@ -46,7 +46,6 @@ public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
     private static final MpSyncServerRegistry MP_SYNC_REGISTRY = new MpSyncServerRegistry();
     private static final MpStunResponder DEDICATED_STUN_RESPONDER = new MpStunResponder();
-    private static final double MP_SYNC_MAX_DIST_SQ = 128.0 * 128.0;
     private static final Identifier BLOCK_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_block_reach");
     private static final Identifier ENTITY_REACH_MODIFIER_ID =
@@ -105,9 +104,10 @@ public class MmdSkinRegisterCommon {
                     (a, b) -> {
                         ServerPlayer pa = server.getPlayerList().getPlayer(a);
                         ServerPlayer pb = server.getPlayerList().getPlayer(b);
+                        double maxBlocks = Math.clamp(server.getPlayerList().getViewDistance(), 2, 32) * 16.0;
                         return pa != null && pb != null
                                 && pa.level() == pb.level()
-                                && pa.distanceToSqr(pb) <= MP_SYNC_MAX_DIST_SQ;
+                                && pa.distanceToSqr(pb) <= maxBlocks * maxBlocks;
                     },
                     (targetId, fromId, bytes) -> {
                         ServerPlayer target = server.getPlayerList().getPlayer(targetId);

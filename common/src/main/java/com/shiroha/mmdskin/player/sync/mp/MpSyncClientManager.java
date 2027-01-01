@@ -72,6 +72,7 @@ public final class MpSyncClientManager {
         volatile int lastMorphSeq = -1;
         volatile long lastPoseReceivedMs;
         volatile boolean hasActiveBoneOverride;
+        volatile boolean visibleOutOfRange;
         // 接收端合并表（targetBoneIdx -> float[8]）：关键帧重置、增量帧按骨合并，避免 Rust 侧被小增量包全量冲掉
         final Map<Integer, float[]> mergedBonePoses = new HashMap<>();
         // 渲染帧平滑插值缓存（targetBoneIdx -> float[8]），消除低频网络包的阶梯掉帧感
@@ -192,7 +193,8 @@ public final class MpSyncClientManager {
         boolean available = isTransportAvailable();
         MpSyncMetrics.getInstance().setServerSupported(available);
         if (!available) {
-            updateMetrics(nowMs);
+            int serverChunks = detectServerViewChunks(mc);
+            updateMetrics(nowMs, Math.min(ConfigManager.getMpSyncMaxChunks(), serverChunks), serverChunks);
             return;
         }
 
@@ -204,11 +206,19 @@ public final class MpSyncClientManager {
         int activeP2pSlots = countActiveP2pSlots();
         int maxPeers = ConfigManager.getMpMaxP2pPeers();
         int graceSeconds = ConfigManager.getMpP2pGraceSeconds();
-        double maxDistSq = ConfigManager.getMpSyncMaxDistance() * ConfigManager.getMpSyncMaxDistance();
+        int serverChunks = detectServerViewChunks(mc);
+        int effectiveChunks = Math.min(ConfigManager.getMpSyncMaxChunks(), serverChunks);
+        double maxDistBlocks = effectiveChunks * 16.0;
+        double maxDistSq = maxDistBlocks * maxDistBlocks;
         for (RemotePeer peer : remotePeers.values()) {
             Player remotePlayer = mc.level.getPlayerByUUID(peer.playerId);
-            boolean inRange = remotePlayer != null && !remotePlayer.isRemoved()
-                    && remotePlayer.distanceToSqr(mc.player) <= maxDistSq;
+            boolean visible = remotePlayer != null && !remotePlayer.isRemoved();
+            boolean inRange = visible && remotePlayer.distanceToSqr(mc.player) <= maxDistSq;
+            peer.visibleOutOfRange = visible && !inRange;
+            // 超出有效同步区块但视野里仍可见：平滑降级回本地基础动画（走/跑/待机），不冻成雕塑
+            if (peer.visibleOutOfRange && peer.hasActiveBoneOverride) {
+                clearRemoteOverride(mc, peer);
+            }
             boolean bothSync = localCaps.canSyncWith(peer.caps);
             boolean bothP2p = localCaps.canP2pWith(peer.caps);
             boolean wasOccupying = peer.stateMachine.occupiesP2pSlot();
@@ -235,7 +245,15 @@ public final class MpSyncClientManager {
             }
         }
 
-        updateMetrics(nowMs);
+        updateMetrics(nowMs, effectiveChunks, serverChunks);
+    }
+
+    private static int detectServerViewChunks(Minecraft mc) {
+        int chunks = mc.options != null ? mc.options.getEffectiveRenderDistance() : 12;
+        if (chunks <= 0 && mc.level != null) {
+            chunks = mc.level.getServerSimulationDistance();
+        }
+        return Math.clamp(chunks <= 0 ? 12 : chunks, 2, 32);
     }
 
     /**
@@ -285,7 +303,10 @@ public final class MpSyncClientManager {
     }
 
     private void smoothRemotePeers(Minecraft mc, float deltaSeconds) {
-        if (remotePeers.isEmpty() || mc.level == null || !ConfigManager.isMpSyncCustomBones()) {
+        if (!ConfigManager.isMpSmoothingEnabled()
+                || remotePeers.isEmpty()
+                || mc.level == null
+                || !ConfigManager.isMpSyncCustomBones()) {
             return;
         }
         float clampedDt = Float.isFinite(deltaSeconds) ? Math.clamp(deltaSeconds, 0.0f, 0.1f) : 0.0f;
@@ -625,7 +646,7 @@ public final class MpSyncClientManager {
             return;
         }
         RemotePeer peer = remotePeers.get(senderId);
-        if (peer == null || !peer.caps.customBones()) {
+        if (peer == null || !peer.caps.customBones() || peer.visibleOutOfRange) {
             return;
         }
         MpSyncCodec.PoseFrame frame = MpSyncCodec.decodePoseFrame(data);
@@ -674,8 +695,8 @@ public final class MpSyncClientManager {
                 peer.smoothedBonePoses.keySet().retainAll(peer.mergedBonePoses.keySet());
             }
             if (!peer.mergedBonePoses.isEmpty()) {
-                // 仅在首帧建立覆盖时立即下发，避免覆盖掉渲染帧正在平滑插值的中间姿态
-                if (!peer.hasActiveBoneOverride) {
+                // 平滑插值开启且已有覆盖时由渲染帧插值下发；关闭插值或首帧建立时立即直写
+                if (!ConfigManager.isMpSmoothingEnabled() || !peer.hasActiveBoneOverride) {
                     int count = peer.mergedBonePoses.size();
                     if (peer.scratchOutIdx.length < count) {
                         peer.scratchOutIdx = new int[count];
@@ -964,7 +985,7 @@ public final class MpSyncClientManager {
         return count;
     }
 
-    private void updateMetrics(long nowMs) {
+    private void updateMetrics(long nowMs, int effectiveChunks, int serverChunks) {
         int total = 0, p2p = 0, relay = 0, probing = 0, grace = 0;
         for (RemotePeer peer : remotePeers.values()) {
             MpPeerStateMachine.State st = peer.stateMachine.state();
@@ -982,7 +1003,9 @@ public final class MpSyncClientManager {
                 ConfigManager.isMpP2pEnabled(),
                 total, p2p, relay, probing, grace,
                 ConfigManager.getMpMaxP2pPeers(),
-                p2pCoordinator.averageRttMs());
+                p2pCoordinator.averageRttMs(),
+                effectiveChunks,
+                serverChunks);
     }
 
     private boolean isTransportAvailable() {

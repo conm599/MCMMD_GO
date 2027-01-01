@@ -152,7 +152,7 @@ public final class PerformanceHud {
         String mode = net.p2pPreferred() ? "P2P-Pref" : "Relay-Only";
         String serverTag = net.serverSupported() ? "Srv:OK" : "Srv:NoMod";
         int modeColor = net.serverSupported() ? VALUE_COLOR : 0xFFFFB638;
-        addLine("Mode " + mode + "  " + serverTag, modeColor);
+        addLine("Mode " + mode + "  " + serverTag + "  R:" + net.effectiveChunks() + "/" + net.detectedServerChunks() + "c", modeColor);
         addLine("Peers " + net.totalPeers()
                 + "  P2P:" + net.p2pDirectPeers() + "/" + net.maxP2pPeers()
                 + "  Relay:" + net.relayPeers()

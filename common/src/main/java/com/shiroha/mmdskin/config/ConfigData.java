@@ -19,7 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public class ConfigData {
-    public static final int CURRENT_SCHEMA_VERSION = 5;
+    public static final int CURRENT_SCHEMA_VERSION = 6;
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -175,7 +175,11 @@ public class ConfigData {
     public int mpMaxP2pPeers = 12;
     public int mpP2pGraceSeconds = 120;
     public int mpSyncRateHz = 15;
-    public float mpSyncMaxDistance = 48.0f;
+    public boolean mpSmoothingEnabled = true;
+    public int mpSyncMaxChunks = 12;
+    /** @deprecated 已切换为按区块计算的 {@link #mpSyncMaxChunks}，仅保留兼容旧 JSON。 */
+    @Deprecated
+    public float mpSyncMaxDistance = 192.0f;
     public String mpCustomStunServers = "";
 
     /** 设置界面是否展开高级选项（false=普通界面，true=高级选项全量页签）。 */
@@ -367,7 +371,8 @@ public class ConfigData {
         mpMaxP2pPeers = Math.max(5, Math.min(50, mpMaxP2pPeers));
         mpP2pGraceSeconds = Math.max(30, Math.min(1200, mpP2pGraceSeconds));
         mpSyncRateHz = normalizeMpSyncRateHz(mpSyncRateHz);
-        mpSyncMaxDistance = Float.isFinite(mpSyncMaxDistance) ? clamp(mpSyncMaxDistance, 16.0f, 128.0f) : 48.0f;
+        mpSyncMaxChunks = Math.max(2, Math.min(32, mpSyncMaxChunks));
+        mpSyncMaxDistance = mpSyncMaxChunks * 16.0f;
         mpCustomStunServers = mpCustomStunServers == null ? "" : mpCustomStunServers.trim();
         if (mpCustomStunServers.length() > 512) {
             mpCustomStunServers = mpCustomStunServers.substring(0, 512);
@@ -535,6 +540,10 @@ public class ConfigData {
             if (!root.has("mpSyncRateHz")) { root.addProperty("mpSyncRateHz", 15); changed = true; }
             if (!root.has("mpSyncMaxDistance")) { root.addProperty("mpSyncMaxDistance", 48.0); changed = true; }
             if (!root.has("mpCustomStunServers")) { root.addProperty("mpCustomStunServers", ""); changed = true; }
+        }
+        if (previousVersion < 6) {
+            if (!root.has("mpSmoothingEnabled")) { root.addProperty("mpSmoothingEnabled", true); changed = true; }
+            if (!root.has("mpSyncMaxChunks")) { root.addProperty("mpSyncMaxChunks", 12); changed = true; }
         }
         changed |= root.remove("autoDownloadNearbyModels") != null;
         changed |= root.remove("autoDownloadRadius") != null;
