@@ -836,6 +836,49 @@ impl MmdRagdoll {
         true
     }
 
+    /// 导出 16 段刚体对应的模型局部右手骨骼位姿（px, py, pz, qx, qy, qz, qw）及有效位掩码，
+    /// 供多人联机单端权威布娃娃同步使用（对端无需关心本地是否为共享物理世界）。
+    pub fn snapshot_body_poses(&self) -> (u32, [(f32, f32, f32, f32, f32, f32, f32); BODY_COUNT]) {
+        let mut mask = 0u32;
+        let mut out = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32); BODY_COUNT];
+        let is_shared = self.shared_world.is_some();
+        let unit_to_m = if self.params.unit_to_m.is_finite() && self.params.unit_to_m > 1e-6 {
+            self.params.unit_to_m
+        } else {
+            UNIT_TO_M
+        };
+        for b in &self.bodies {
+            if b.part_index >= BODY_COUNT {
+                continue;
+            }
+            let Some(ref body) = b.bullet_body else {
+                continue;
+            };
+            let t = body.get_transform();
+            if !t.is_finite() {
+                continue;
+            }
+            let local_lh = if is_shared {
+                world_lh_to_local_lh(t, self.origin_rel, self.yaw_radians, unit_to_m)
+            } else {
+                t
+            };
+            let bone_left = local_lh * b.bone_offset;
+            let bone_right = inv_z(bone_left);
+            if !bone_right.is_finite() {
+                continue;
+            }
+            let (_scale, rot, pos) = bone_right.to_scale_rotation_translation();
+            if !pos.is_finite() || !rot.is_finite() {
+                continue;
+            }
+            let q = rot.normalize();
+            out[b.part_index] = (pos.x, pos.y, pos.z, q.x, q.y, q.z, q.w);
+            mask |= 1u32 << b.part_index;
+        }
+        (mask, out)
+    }
+
     /// 调试信息（JSON）
     pub fn debug_info(&self) -> String {
         let bodies: Vec<String> = self

@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.bridge.graphics.OpenGlMemoryProbe;
 import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
 import com.shiroha.mmdskin.client.metrics.RenderMetrics;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncMetrics;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -136,7 +137,36 @@ public final class PerformanceHud {
             addLine("Runtime not installed", LABEL_COLOR);
         }
 
+        appendMpSyncLines();
+
         cachedMaxWidth = cachedLines.stream().mapToInt(line -> font.width(line.text())).max().orElse(0);
+    }
+
+    private static void appendMpSyncLines() {
+        MpSyncMetrics.Snapshot net = MpSyncMetrics.getInstance().snapshot();
+        addLine("MMD Net", TITLE_COLOR);
+        if (!ConfigManager.isMpSyncEnabled()) {
+            addLine("Sync disabled", LABEL_COLOR);
+            return;
+        }
+        String mode = net.p2pPreferred() ? "P2P-Pref" : "Relay-Only";
+        String serverTag = net.serverSupported() ? "Srv:OK" : "Srv:NoMod";
+        int modeColor = net.serverSupported() ? VALUE_COLOR : 0xFFFFB638;
+        addLine("Mode " + mode + "  " + serverTag + "  R:" + net.effectiveChunks() + "/" + net.detectedServerChunks() + "c", modeColor);
+        addLine("Peers " + net.totalPeers()
+                + "  P2P:" + net.p2pDirectPeers() + "/" + net.maxP2pPeers()
+                + "  Relay:" + net.relayPeers()
+                + "  Probe:" + net.probingPeers()
+                + "  Grace:" + net.gracePeers(),
+                net.p2pDirectPeers() > 0 ? 0xFF55FF55 : (net.relayPeers() > 0 ? 0xFF7AD7F0 : LABEL_COLOR));
+        addLine(String.format("BW   Tx:%s/s(%dp)  Rx:%s/s(%dp)",
+                formatBytes(net.txBytesPerSec()), net.txPacketsPerSec(),
+                formatBytes(net.rxBytesPerSec()), net.rxPacketsPerSec()),
+                VALUE_COLOR);
+        String rtt = net.avgRttMs() >= 0 ? (net.avgRttMs() + "ms") : "N/A";
+        addLine(String.format("Codec %.2fms  Drop:%d  RTT:%s",
+                net.lastCodecMs(), net.droppedPackets(), rtt),
+                net.droppedPackets() > 0 ? 0xFFFFB638 : LABEL_COLOR);
     }
 
     private static void addLine(String text, int color) {

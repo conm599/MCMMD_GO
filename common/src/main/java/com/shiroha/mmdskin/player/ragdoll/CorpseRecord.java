@@ -76,6 +76,13 @@ final class CorpseRecord {
     /** 共享世界模式下记录上一 tick 部位坐标，供水流推力与浮力阻尼计算。 */
     final float[] prevWorldPartPos = new float[48];
     boolean hasPrevWorldPartPos;
+    /** 联机同步状态：本机布娃娃序号/节流/冻结已发标记；远端权威接管标记。 */
+    int mpSyncSeq;
+    long mpLastPoseSentMs;
+    boolean mpSentFrozen;
+    boolean mpPublishedStart;
+    boolean mpRemoteAuthoritative;
+    int mpLastRemoteSeq = -1;
     /** 尸体模型实例（异步加载完成后填充）。 */
     MmdModelInstance model;
     /** 尸体模型租约（常驻持有，防止被模型池回收）。 */

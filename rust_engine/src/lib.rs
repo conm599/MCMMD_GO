@@ -4,6 +4,7 @@ pub mod animation;
 pub mod jni_bridge;
 pub mod model;
 pub mod morph;
+pub mod mp_p2p;
 pub mod physics;
 pub mod ragdoll;
 pub mod skeleton;

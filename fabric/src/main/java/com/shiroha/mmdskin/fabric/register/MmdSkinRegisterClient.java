@@ -117,5 +117,11 @@ public final class MmdSkinRegisterClient {
             com.shiroha.mmdskin.fabric.network.MmdSkinPayload.TYPE,
             (payload, context) -> context.client().execute(() -> MmdSkinNetworkPack.handlePayload(payload))
         );
+        ClientPlayNetworking.registerGlobalReceiver(
+            com.shiroha.mmdskin.fabric.network.MmdMpSyncPayload.TYPE,
+            (payload, context) -> context.client().execute(() ->
+                com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                    .handleIncoming(payload.senderUUID(), payload.data()))
+        );
     }
 }

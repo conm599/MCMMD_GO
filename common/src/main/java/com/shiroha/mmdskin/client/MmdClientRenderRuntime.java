@@ -231,6 +231,8 @@ public final class MmdClientRenderRuntime implements AutoCloseable {
         frameId++;
         models.beginFrame(frameId);
         frameDeltaSeconds = deltaTicksToSeconds(deltaTicks);
+        com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                .onRenderFrame(net.minecraft.client.Minecraft.getInstance(), frameDeltaSeconds);
     }
 
     public long frameId() {

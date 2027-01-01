@@ -108,4 +108,17 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
 
     @Override public boolean isVREnabled() { return data.vrEnabled; }
     @Override public float getVRArmIKStrength() { return data.vrArmIKStrength; }
+
+    @Override public boolean isMpSyncEnabled() { return data.mpSyncEnabled; }
+    @Override public boolean isMpP2pEnabled() { return data.mpP2pEnabled; }
+    @Override public boolean isMpSyncCustomBones() { return data.mpSyncCustomBones; }
+    @Override public boolean isMpSyncRagdoll() { return data.mpSyncRagdoll; }
+    @Override public boolean isMpSyncMorphs() { return data.mpSyncMorphs; }
+    @Override public int getMpMaxP2pPeers() { return Math.clamp(data.mpMaxP2pPeers, 5, 50); }
+    @Override public int getMpP2pGraceSeconds() { return Math.clamp(data.mpP2pGraceSeconds, 30, 1200); }
+    @Override public int getMpSyncRateHz() { return data.mpSyncRateHz; }
+    @Override public boolean isMpSmoothingEnabled() { return data.mpSmoothingEnabled; }
+    @Override public int getMpSyncMaxChunks() { return data.mpSyncMaxChunks; }
+    @Override public float getMpSyncMaxDistance() { return data.mpSyncMaxChunks * 16.0f; }
+    @Override public String getMpCustomStunServers() { return data.mpCustomStunServers == null ? "" : data.mpCustomStunServers; }
 }
