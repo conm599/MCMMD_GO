@@ -1,8 +1,11 @@
 /* 文件职责：集中绑定 Fabric 客户端各类网络发送器。 */
 package com.shiroha.mmdskin.fabric.register;
 
+import com.shiroha.mmdskin.fabric.network.MmdMpSyncPayload;
 import com.shiroha.mmdskin.fabric.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.player.sync.PlayerMorphSyncService;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import com.shiroha.mmdskin.ui.network.ActionWheelNetworkHandler;
 import com.shiroha.mmdskin.ui.network.ModelSelectorNetworkHandler;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
@@ -50,6 +53,15 @@ final class FabricClientNetworkBindings {
                 MmdSkinNetworkPack.sendToServer(NetworkOpCode.STAGE_MULTI, player.getUUID(), payload);
             }
         });
+
+        MpSyncClientManager.getInstance().bindTransport(
+                () -> ClientPlayNetworking.canSend(MmdMpSyncPayload.TYPE),
+                data -> {
+                    LocalPlayer player = minecraft.player;
+                    if (player != null && ClientPlayNetworking.canSend(MmdMpSyncPayload.TYPE)) {
+                        ClientPlayNetworking.send(new MmdMpSyncPayload(player.getUUID(), data));
+                    }
+                });
 
     }
 }

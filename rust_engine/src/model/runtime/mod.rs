@@ -146,6 +146,13 @@ pub struct MmdModel {
     // VPD 骨骼姿势覆盖（骨骼索引 -> (位移, 旋转)）
     vpd_bone_overrides: HashMap<usize, (Vec3, Quat)>,
 
+    // 联机远端骨骼局部姿态覆盖（骨骼索引, 平移, 旋转, 是否覆盖平移）—— 应用于物理步进前，保持本地头发/裙摆物理
+    remote_bone_overrides: Vec<(usize, Vec3, Quat, bool)>,
+
+    // 联机远端 16 段布娃娃权威姿态覆盖（模型局部右手骨骼矩阵），跳过本地 Bullet 模拟
+    remote_ragdoll_poses: Vec<(usize, Mat4)>,
+    remote_ragdoll_bone_set: std::collections::HashSet<usize>,
+
     // ======== 第一人称模式 ========
     /// 第一人称模式是否启用
     first_person_enabled: bool,
@@ -297,6 +304,9 @@ impl MmdModel {
             material_morph_flat_revision: u64::MAX,
             material_morph_flat_count: 0,
             vpd_bone_overrides: HashMap::new(),
+            remote_bone_overrides: Vec::new(),
+            remote_ragdoll_poses: Vec::new(),
+            remote_ragdoll_bone_set: std::collections::HashSet::new(),
             vr_hand_mode: 0,
             hand_submesh_flags: Vec::new(),
             hand_detection_initialized: false,
@@ -335,6 +345,77 @@ impl MmdModel {
     /// 获取索引数量
     pub fn index_count(&self) -> usize {
         self.indices.len()
+    }
+
+    /// 设置联机远端骨骼局部姿态覆盖（应用在物理前，允许本地头发/裙摆继续物理飘动）。
+    pub fn set_remote_bone_overrides(&mut self, overrides: Vec<(usize, Vec3, Quat, bool)>) {
+        self.remote_bone_overrides = overrides;
+    }
+
+    /// 清除联机远端骨骼局部姿态覆盖（切回本地动画）。
+    pub fn clear_remote_bone_overrides(&mut self) {
+        self.remote_bone_overrides.clear();
+    }
+
+    fn apply_remote_bone_overrides(&mut self) {
+        if self.remote_bone_overrides.is_empty() || self.ragdoll.is_some() {
+            return;
+        }
+        for &(bone_index, trans, rot, has_trans) in &self.remote_bone_overrides {
+            if bone_index >= self.bone_manager.bone_count() {
+                continue;
+            }
+            if has_trans && trans.is_finite() {
+                self.bone_manager.set_bone_translation(bone_index, trans);
+            }
+            if rot.is_finite() {
+                self.bone_manager.set_bone_rotation(bone_index, rot.normalize());
+            }
+        }
+    }
+
+    /// 设置联机远端 16 段布娃娃权威姿态覆盖（不创建本地 Bullet 世界）。
+    pub fn set_remote_ragdoll_poses(&mut self, poses: Vec<(usize, Mat4)>) {
+        self.remote_ragdoll_bone_set.clear();
+        for &(bone_idx, _) in &poses {
+            self.remote_ragdoll_bone_set.insert(bone_idx);
+        }
+        self.remote_ragdoll_poses = poses;
+        if !self.remote_ragdoll_bone_set.is_empty() {
+            self.bone_manager
+                .set_ragdoll_bone_indices(&self.remote_ragdoll_bone_set);
+            self.bone_manager.set_all_ik_enabled(false);
+            if let Some(ref mut physics) = self.physics {
+                physics.set_ragdoll_active(true);
+            }
+        }
+    }
+
+    /// 清除联机远端布娃娃权威姿态覆盖。
+    pub fn clear_remote_ragdoll_poses(&mut self) {
+        if !self.remote_ragdoll_poses.is_empty() {
+            self.remote_ragdoll_poses.clear();
+            self.remote_ragdoll_bone_set.clear();
+            if self.ragdoll.is_none() {
+                self.bone_manager.clear_ragdoll_bone_indices();
+                self.bone_manager.reset_all_ik_enabled();
+                if let Some(ref mut physics) = self.physics {
+                    physics.set_ragdoll_active(false);
+                }
+            }
+        }
+    }
+
+    /// 导出本机 16 段布娃娃局部右手姿态，供多人联机同步。
+    pub fn snapshot_ragdoll_body_poses(
+        &self,
+    ) -> Option<(u32, [(f32, f32, f32, f32, f32, f32, f32); crate::ragdoll::spec::BODY_COUNT])> {
+        self.ragdoll.as_ref().map(|r| r.snapshot_body_poses())
+    }
+
+    /// 返回当前模型的 morph 有效权重快照。
+    pub fn get_effective_morph_weights(&self) -> &[f32] {
+        &self.effective_morph_weights
     }
 
     /// 获取材质数量
@@ -733,6 +814,7 @@ impl MmdModel {
         }
 
         self.apply_vpd_bone_overrides();
+        self.apply_remote_bone_overrides();
         self.update_auto_blink(elapsed);
 
         if !self.vr_enabled {
@@ -760,6 +842,14 @@ impl MmdModel {
             if !self.ragdoll_frozen {
                 ragdoll.step(&mut self.bone_manager, elapsed);
             }
+        } else if !self.remote_ragdoll_poses.is_empty() {
+            for &(bone_index, mat) in &self.remote_ragdoll_poses {
+                if mat.is_finite() {
+                    self.bone_manager.set_global_transform_physics(bone_index, mat);
+                }
+            }
+            self.bone_manager
+                .update_non_physics_children(&self.remote_ragdoll_bone_set);
         }
 
         self.update_node_animation(false);

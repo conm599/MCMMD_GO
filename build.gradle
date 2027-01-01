@@ -22,7 +22,7 @@ allprojects {
 	apply plugin: 'java'
 
 	group = maven_group
-	version = '1.2.51-05-26.2'
+	version = '1.2.52-fix1-26.2'
 
 	repositories {
 		maven { url = 'https://maven.fabricmc.net/' }
@@ -175,7 +175,23 @@ task copyRustNatives(type: Copy) {
 	}
 }
 
-project(':fabric').sourceSets.main.resources.srcDir(tasks.named('copyRustNatives'))
+// 将 copyRustNatives 的生成目录排在 common/src/main/resources 之后，并在 processResources 结束时
+// 若本地 cargo 产物存在则显式覆盖，彻底杜绝 common/src/main/resources/natives 里的旧副本混进 JAR。
+project(':fabric').tasks.named('processResources') {
+	dependsOn tasks.named('copyRustNatives')
+	doLast {
+		def target = resolveHostNativeTarget()
+		if (target != null) {
+			def fresh = new File(rustReleaseDir, target.file)
+			if (fresh.exists()) {
+				copy {
+					from(fresh)
+					into(new File(destinationDir, target.dir))
+				}
+			}
+		}
+	}
+}
 
 static String findCargo() {
     def isWin = System.getProperty('os.name').toLowerCase().contains('windows')

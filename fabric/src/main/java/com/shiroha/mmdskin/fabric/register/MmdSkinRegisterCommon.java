@@ -1,9 +1,12 @@
 package com.shiroha.mmdskin.fabric.register;
 
 import com.shiroha.mmdskin.config.PathConstants;
+import com.shiroha.mmdskin.fabric.network.MmdMpSyncPayload;
 import com.shiroha.mmdskin.fabric.network.MmdSkinPayload;
 import com.shiroha.mmdskin.fabric.stage.FabricStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ViewpointSyncState;
+import com.shiroha.mmdskin.player.sync.mp.MpStunResponder;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncServerRegistry;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import com.shiroha.mmdskin.ui.network.ServerModelRegistry;
 
@@ -28,6 +31,8 @@ import java.util.UUID;
  */
 public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
+    private static final MpSyncServerRegistry MP_SYNC_REGISTRY = new MpSyncServerRegistry();
+    private static final MpStunResponder DEDICATED_STUN_RESPONDER = new MpStunResponder();
     private static final Identifier BLOCK_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_block_reach");
     private static final Identifier ENTITY_REACH_MODIFIER_ID =
@@ -38,6 +43,41 @@ public class MmdSkinRegisterCommon {
         // serverboundPlay/clientboundPlay。
         PayloadTypeRegistry.serverboundPlay().register(MmdSkinPayload.TYPE, MmdSkinPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(MmdSkinPayload.TYPE, MmdSkinPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MmdMpSyncPayload.TYPE, MmdMpSyncPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(MmdMpSyncPayload.TYPE, MmdMpSyncPayload.CODEC);
+
+        ServerPlayNetworking.registerGlobalReceiver(MmdMpSyncPayload.TYPE, (payload, context) -> {
+            ServerPlayer sender = context.player();
+            UUID realUUID = sender.getUUID();
+            byte[] data = payload.data();
+            if (!realUUID.equals(payload.senderUUID()) || data == null || data.length == 0) {
+                return;
+            }
+            var server = context.server();
+            server.execute(() -> {
+                if (sender.hasDisconnected()) {
+                    return;
+                }
+                MP_SYNC_REGISTRY.handlePacket(
+                        realUUID,
+                        data,
+                        System.currentTimeMillis(),
+                        (a, b) -> {
+                            ServerPlayer pa = server.getPlayerList().getPlayer(a);
+                            ServerPlayer pb = server.getPlayerList().getPlayer(b);
+                            double maxBlocks = Math.clamp(server.getPlayerList().getViewDistance(), 2, 32) * 16.0;
+                            return pa != null && pb != null
+                                    && pa.level() == pb.level()
+                                    && pa.distanceToSqr(pb) <= maxBlocks * maxBlocks;
+                        },
+                        (targetId, fromId, bytes) -> {
+                            ServerPlayer target = server.getPlayerList().getPlayer(targetId);
+                            if (target != null && !target.hasDisconnected()) {
+                                ServerPlayNetworking.send(target, new MmdMpSyncPayload(fromId, bytes));
+                            }
+                        });
+            });
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(MmdSkinPayload.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
@@ -140,10 +180,20 @@ public class MmdSkinRegisterCommon {
             });
         });
 
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            if (server.isDedicatedServer()) {
+                DEDICATED_STUN_RESPONDER.start(0);
+            }
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            DEDICATED_STUN_RESPONDER.close();
+            MP_SYNC_REGISTRY.clear();
+        });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> {
                     resetPlayerViewpointAttributes(handler.getPlayer());
                     ServerModelRegistry.onPlayerLeave(handler.getPlayer().getUUID());
+                    MP_SYNC_REGISTRY.onPlayerLeave(handler.getPlayer().getUUID());
                     FabricStageSessionRegistry.getInstance().onPlayerDisconnect(server, handler.getPlayer());
                 });
     }

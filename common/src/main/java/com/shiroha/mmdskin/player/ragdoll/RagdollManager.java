@@ -380,10 +380,14 @@ public final class RagdollManager {
 
             freezeController.updateFreezeState(corpse, now);
 
+            // 联机布娃娃同步：本地玩家尸体广播 16 段位姿（冻结发最终帧后归 0）；远端玩家尸体若有权威帧则直接覆盖渲染
+            syncCorpseMultiplayer(minecraft, corpse, now);
+
             // 死亡动画窗口结束 → 从当前姿势启物理。
             // 前置：模型至少实际渲染过 3 帧（动画已应用到骨骼，离开 T-pose）；
             // 兜底：2 秒后无条件启用，防止尸体在视野外永不启物理。
-            if (corpse.renderReady && !corpse.ragdollReady
+            if (!corpse.mpRemoteAuthoritative
+                    && corpse.renderReady && !corpse.ragdollReady
                     && corpse.readyMs > 0L
                     && (corpse.renderedFrames >= MIN_RENDERED_FRAMES
                         || now - corpse.readyMs >= RENDER_READY_FALLBACK_MS)) {
@@ -530,6 +534,16 @@ public final class RagdollManager {
         corpse.ragdollReady = true;
         corpse.hasRagdolledBefore = true;
         corpse.ragdollReadyMs = System.currentTimeMillis();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && corpse.sourceEntity == mc.player
+                && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance().hasAnyEligibleRagdollPeer()) {
+            int syncId = (int) (corpse.id & 0x7FFFFFFFL);
+            corpse.mpPublishedStart = true;
+            corpse.mpSentFrozen = false;
+            corpse.mpLastPoseSentMs = 0L;
+            com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                    .publishLocalRagdollStart(syncId, corpse.x, corpse.y, corpse.z, params[4], 17.5f);
+        }
         LOGGER.info("[Ragdoll] 布娃娃启用: id={} 交接速度=({}, {}, {}) m/s",
                 corpse.id, params[1], params[2], params[3]);
         return true;
@@ -822,8 +836,76 @@ public final class RagdollManager {
         }
     }
 
+    private void syncCorpseMultiplayer(Minecraft minecraft, CorpseRecord corpse, long now) {
+        var mp = com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance();
+        long handle = corpse.handle();
+        if (handle == 0L) {
+            return;
+        }
+        if (corpse.sourceEntity == minecraft.player) {
+            if (!corpse.ragdollReady || !mp.hasAnyEligibleRagdollPeer()) {
+                return;
+            }
+            int syncId = (int) (corpse.id & 0x7FFFFFFFL);
+            if (!corpse.mpPublishedStart) {
+                corpse.mpPublishedStart = true;
+                mp.publishLocalRagdollStart(
+                        syncId, corpse.x, corpse.y, corpse.z,
+                        corpse.yawDegrees * DEGREES_TO_RADIANS, 17.5f);
+            }
+            if (corpse.physicsFrozen) {
+                if (!corpse.mpSentFrozen) {
+                    corpse.mpSentFrozen = true;
+                    mp.publishLocalRagdollPose(syncId, handle, (corpse.mpSyncSeq++) & 0xFFFF, true);
+                }
+                return;
+            }
+            if (now - corpse.mpLastPoseSentMs >= 66L) {
+                corpse.mpLastPoseSentMs = now;
+                mp.publishLocalRagdollPose(syncId, handle, (corpse.mpSyncSeq++) & 0xFFFF, false);
+            }
+            return;
+        }
+        if (corpse.sourceEntity instanceof net.minecraft.world.entity.player.Player) {
+            var remoteFrame = mp.getLatestRemoteRagdollPoseForPlayer(corpse.subjectId);
+            if (remoteFrame != null && (!corpse.mpRemoteAuthoritative
+                    || !corpse.physicsFrozen
+                    || (corpse.mpLastRemoteSeq < 0
+                        || com.shiroha.mmdskin.player.sync.mp.MpSyncCodec.isSeqNewer(remoteFrame.seq(), corpse.mpLastRemoteSeq)))) {
+                if (corpse.mpRemoteAuthoritative
+                        && corpse.mpLastRemoteSeq == remoteFrame.seq()
+                        && !remoteFrame.frozen()) {
+                    return;
+                }
+                if (!corpse.mpRemoteAuthoritative && corpse.ragdollReady) {
+                    nativeGateway.disableRagdoll(handle, corpse.id);
+                    corpse.ragdollReady = false;
+                }
+                if (mp.applyRemoteRagdollPose(handle, remoteFrame)) {
+                    corpse.mpRemoteAuthoritative = true;
+                    corpse.mpLastRemoteSeq = remoteFrame.seq();
+                    if (remoteFrame.frozen()) {
+                        corpse.physicsFrozen = true;
+                        corpse.permanentFrozen = true;
+                    }
+                }
+            }
+        }
+    }
+
     private void releaseCorpse(CorpseRecord corpse) {
-        nativeGateway.disableRagdoll(corpse.handle(), corpse.id);
+        long handle = corpse.handle();
+        if (corpse.mpPublishedStart) {
+            com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                    .publishLocalRagdollRemove((int) (corpse.id & 0x7FFFFFFFL));
+            corpse.mpPublishedStart = false;
+        }
+        if (corpse.mpRemoteAuthoritative && handle != 0L) {
+            com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                    .clearCachedRagdollBoneMap(handle);
+            corpse.mpRemoteAuthoritative = false;
+        }
+        nativeGateway.disableRagdoll(handle, corpse.id);
         Long indexedId = corpseIdByEntity.get(corpse.sourceEntity);
         if (indexedId != null && indexedId == corpse.id) {
             corpseIdByEntity.remove(corpse.sourceEntity);

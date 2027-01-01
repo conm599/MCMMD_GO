@@ -839,23 +839,128 @@ public final class SettingsSchema {
                 ))
         )));
 
-        tabs.add(new SettingTab("shader", "光影兼容", "光影兼容（测试/实验性）", false, List.of(
-                new SettingGroup("shader_iris", "Iris 光影联动", "Iris 实体管线 [测试 / 实验性]", List.of(
+        tabs.add(new SettingTab("multiplayer", "联机设置", "多人联机同步（实验性）", false, List.of(
+                new SettingGroup("mp_sync", "骨骼与动作同步", "姿态与布娃娃同步 [实验性]（需双方开启）", List.of(
+                        SettingItem.bool("mpSyncEnabled", "开启联机姿态同步",
+                                "双方都开启且服务器装了本模组时，互传压缩后的骨骼动作、表情与布娃娃，绝不上传模型文件。",
+                                null, true, true, false, true, null, null,
+                                d -> d.mpSyncEnabled, (d, v) -> d.mpSyncEnabled = v)
+                                .rigorous("启用高级联机同步",
+                                        "通过双端能力握手协商，仅传输压缩骨骼姿态、表情权重与 16 段布娃娃位姿，永不传输 PMX/贴图资产。"),
+                        SettingItem.bool("mpSyncCustomBones", "同步自定义骨骼与动作",
+                                "对方没有你本地的动作文件时，也能看到你摆出的骨骼动作。",
+                                null, true, true, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncCustomBones, (d, v) -> d.mpSyncCustomBones = v)
+                                .rigorous("同步自定义骨骼与局部姿态",
+                                        "基于动态骨名字典与 Smallest-Three 四元数增量压缩传输，对方缺失的骨名自动忽略。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("mpSyncRagdoll", "同步死亡布娃娃",
+                                "倒地后的身体姿势两边保持一致，定格后自动停发省流量。",
+                                null, true, true, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncRagdoll, (d, v) -> d.mpSyncRagdoll = v)
+                                .rigorous("同步 16 段死亡布娃娃",
+                                        "单端物理权威模拟并广播 16 段刚体位姿，冻结后发最终帧并将带宽降至 0。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("mpSyncMorphs", "同步实时表情",
+                                "将正在变化的面部表情权重一起同步给附近的联机玩家。",
+                                null, false, true, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncMorphs, (d, v) -> d.mpSyncMorphs = v)
+                                .rigorous("同步实时 Morph 权重",
+                                        "仅发送非零且超出变化阈值的表情索引与量化权重。")
+                                .rigorousDepends("未生效")
+                )),
+                new SettingGroup("mp_transport", "连接与防抖", "传输策略与防抖冗余", List.of(
+                        SettingItem.bool("mpP2pEnabled", "优先尝试 P2P 直连",
+                                "进范围先走服务器中转保证秒开，再后台尝试直连省带宽；关掉可隐藏彼此真实 IP。",
+                                "直连成功后对端可看到你的网络连接地址，介意请关闭以仅走中转。",
+                                true, true, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpP2pEnabled, (d, v) -> d.mpP2pEnabled = v)
+                                .rigorous("优先升级 P2P（失败回退中转）",
+                                        "连接始终先走 MC 服务端中转；对端进入加载范围后尝试直连（LAN/IPv6/国内 STUN），失败自动回退。")
+                                .rigorousWarning("P2P 直连会向对端暴露真实 IP 地址；关闭后强制仅走服务端中转。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpMaxP2pPeers", "P2P 直连人数上限",
+                                "同时直连的最多人数（5 ~ 50）；超出后自动改走服务器中转，数值越高越吃上传带宽。",
+                                false, true, false, 12, 5, 50, 1, " 人",
+                                d -> d.mpSyncEnabled && d.mpP2pEnabled, "需开 P2P",
+                                d -> d.mpMaxP2pPeers, (d, v) -> d.mpMaxP2pPeers = v)
+                                .rigorous("Mesh P2P 直连上限",
+                                        "允许并发建立直连的对端数量（5 ~ 50，默认 12）；满员后新对端保持中转。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpP2pGraceSeconds", "离开后保留连接时长",
+                                "对方离开加载范围后等这么久再断直连，防止来回进出反复重连。",
+                                false, true, false, 120, 30, 1200, 15, " 秒",
+                                d -> d.mpSyncEnabled && d.mpP2pEnabled, "需开 P2P",
+                                d -> d.mpP2pGraceSeconds, (d, v) -> d.mpP2pGraceSeconds = v)
+                                .rigorous("P2P 离场防抖冗余时长",
+                                        "对端离开区块加载范围后停发姿态包并保留低频保活洞（30 ~ 1200 秒，默认 120 秒）。")
+                                .rigorousDepends("未生效")
+                )),
+                new SettingGroup("mp_bandwidth", "带宽与距离", "刷新频率与同步范围", List.of(
+                        SettingItem.enumChoice("mpSyncRateHz", "动作发送频率",
+                                "越高越顺滑，但越费带宽；远距离会自动降频。",
+                                false, true, false, "15",
+                                List.of(
+                                        new EnumOption("10", "10 Hz（省流）", "10 Hz"),
+                                        new EnumOption("15", "15 Hz（均衡）", "15 Hz"),
+                                        new EnumOption("20", "20 Hz（丝滑）", "20 Hz")
+                                ),
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> String.valueOf(d.mpSyncRateHz),
+                                (d, v) -> {
+                                    try {
+                                        int hz = Integer.parseInt(v);
+                                        d.mpSyncRateHz = hz <= 12 ? 10 : (hz >= 18 ? 20 : 15);
+                                    } catch (NumberFormatException ignored) {
+                                        d.mpSyncRateHz = 15;
+                                    }
+                                })
+                                .rigorous("姿态快照发送频率上限",
+                                        "近距离动态玩家发送频率上限（10 / 15 / 20 Hz）；中远距离自动按比例降频。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("mpSmoothingEnabled", "动作平滑补帧",
+                                "在高延迟或网络波动时自动补齐中间动作，避免一顿一顿；介意微小延迟可关闭。",
+                                null, false, true, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSmoothingEnabled, (d, v) -> d.mpSmoothingEnabled = v)
+                                .rigorous("渲染帧平滑插值补帧",
+                                        "按渲染帧时钟执行最短路径四元数 nlerp 与根骨 lerp（默认开启）；关闭后直接套用原始网络快照。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpSyncMaxChunks", "最大同步区块",
+                                "按区块算（默认 12 区块），自动不超过服务器视距；超距但仍可见时会自动降级为本地基础动作。",
+                                false, true, false, 12, 2, 32, 1, " 区块",
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncMaxChunks, (d, v) -> {
+                                    d.mpSyncMaxChunks = Math.clamp(v, 2, 32);
+                                    d.mpSyncMaxDistance = d.mpSyncMaxChunks * 16.0f;
+                                })
+                                .rigorous("联机同步最大区块半径",
+                                        "有效范围 = min(此设定, 探测到的服务端有效视距)；超距触发 P2P 防抖，若仍可见则平滑退回本地预测基础动画（2 ~ 32 区块）。")
+                                .rigorousDepends("未生效")
+                ))
+        )));
+
+        tabs.add(new SettingTab("shader", "光影兼容", "光影兼容", false, List.of(
+                new SettingGroup("shader_iris", "Iris 光影联动（大部分情况下符合预期）", "Iris 实体管线（大部分情况下符合预期）", List.of(
                         SettingItem.bool("irisShaderEntityCompatEnabled", "让角色吃光影效果",
                                 "目前支持 Fabric；开启后角色会跟着光影包打光和泛光，同时自动关掉 3渲2。",
                                 "部分光影包可能出现画面噪点或掉帧，有问题关掉就行。",
-                                false, true, false, false, null, null,
+                                false, false, false, false, null, null,
                                 d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v)
                                 .rigorous("光影时走 Iris 实体管线", "目前支持 Fabric 端；开启后角色接入 Iris gbuffers_entities（自动停用卡通渲染与描边）。")
                                 .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降，出现问题请关闭。"),
                         SettingItem.bool("irisSuppressVanillaShadow", "隐藏方块影子",
                                 "开光影时不要显示史蒂夫的方块人影。", null,
-                                false, true, false, true, null, null,
+                                false, false, false, true, null, null,
                                 d -> d.irisSuppressVanillaShadow, (d, v) -> d.irisSuppressVanillaShadow = v)
                                 .rigorous("光影时隐藏原版方块人影", "在 Iris 阴影 pass 中抑制原版玩家方块影子。"),
                         SettingItem.enumChoice("irisSamplingLod", "光影刷新省电",
                                 "越高越省性能，但动作更新会稍慢一些。",
-                                false, true, true, "2",
+                                false, false, true, "2",
                                 List.of(
                                         new EnumOption("0", "关闭", "关闭"),
                                         new EnumOption("1", "低", "低"),
@@ -875,7 +980,7 @@ public final class SettingsSchema {
                                 .rigorousDepends("未生效"),
                         SettingItem.bool("irisStaticSkipEnabled", "静止时复用上一帧",
                                 "调试选项：不动的时候少算几次。", null,
-                                false, true, false, false,
+                                false, false, false, false,
                                 d -> d.irisShaderEntityCompatEnabled, "未开启",
                                 d -> d.irisStaticSkipEnabled, (d, v) -> d.irisStaticSkipEnabled = v)
                                 .rigorous("Iris 静态/慢动抽样复用", "调试：抽样 LOD 关闭时隔帧复用上一帧 GPU 顶点缓冲，跳过 CPU 展开与上传。")
