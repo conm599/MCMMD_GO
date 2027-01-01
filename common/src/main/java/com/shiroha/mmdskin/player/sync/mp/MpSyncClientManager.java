@@ -31,7 +31,8 @@ public final class MpSyncClientManager {
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>() {}.getType();
     private static final long KEYFRAME_INTERVAL_MS = 1_500L;
-    private static final long REMOTE_POSE_TIMEOUT_MS = 600L;
+    // 超时必须显著大于关键帧间隔（3×1.5s），避免发送端静止无增量包时每 0.6s 误清覆盖闪烁回初始姿态
+    private static final long REMOTE_POSE_TIMEOUT_MS = 4_500L;
     private static final long HELLO_HEARTBEAT_MS = 5_000L;
 
     /** 与 rust_engine::ragdoll::spec::BODY_PARTS 顺序严格一致的 16 段主骨候选名。 */
@@ -65,6 +66,8 @@ public final class MpSyncClientManager {
         volatile int lastMorphSeq = -1;
         volatile long lastPoseReceivedMs;
         volatile boolean hasActiveBoneOverride;
+        // 接收端合并表（targetBoneIdx -> float[8]）：关键帧重置、增量帧按骨合并，避免 Rust 侧被小增量包全量冲掉
+        final Map<Integer, float[]> mergedBonePoses = new HashMap<>();
 
         RemotePeer(UUID playerId) {
             this.playerId = playerId;
@@ -299,9 +302,13 @@ public final class MpSyncClientManager {
                 MpSyncCodec.BoneDict dict = MpSyncCodec.decodeBoneDict(data);
                 if (dict != null) {
                     RemotePeer peer = remotePeers.computeIfAbsent(senderId, RemotePeer::new);
-                    peer.dictHash = dict.dictHash();
-                    peer.dictNames = dict.boneNames();
-                    peer.cachedTargetModelHandle = 0L; // 强制下次映射重算
+                    if (peer.dictHash != dict.dictHash()) {
+                        peer.lastPoseSeq = -1;
+                        peer.mergedBonePoses.clear();
+                        peer.dictHash = dict.dictHash();
+                        peer.dictNames = dict.boneNames();
+                        peer.cachedTargetModelHandle = 0L; // 仅在字典真变化时重建映射，避免心跳重放清掉合并姿态表
+                    }
                 }
             }
             case MpSyncProtocol.TYPE_POSE_FRAME -> handleIncomingPose(mc, senderId, data);
@@ -494,33 +501,43 @@ public final class MpSyncClientManager {
             long targetHandle = resolved.model().handle();
             ensureRemoteBoneMapping(peer, targetHandle);
             int[] map = peer.mappedBoneIndices;
-            int n = frame.bones().size();
-            int[] outIdx = new int[n];
-            float[] outPoses8 = new float[n * 8];
-            int count = 0;
             float targetHeight = 17.5f;
+            if (frame.keyframe()) {
+                peer.mergedBonePoses.clear();
+            }
             for (MpSyncCodec.BoneDelta delta : frame.bones()) {
                 int di = delta.dictIndex();
                 if (di < 0 || di >= map.length || map[di] < 0) {
                     // B 模型缺少 A 的自定义骨骼 → 安全忽略，不报错不串骨
                     continue;
                 }
-                int base = count * 8;
-                outIdx[count] = map[di];
-                outPoses8[base] = MpSyncCodec.scaleRootTranslation(delta.tx(), frame.sourceHeightUnits(), targetHeight);
-                outPoses8[base + 1] = MpSyncCodec.scaleRootTranslation(delta.ty(), frame.sourceHeightUnits(), targetHeight);
-                outPoses8[base + 2] = MpSyncCodec.scaleRootTranslation(delta.tz(), frame.sourceHeightUnits(), targetHeight);
-                outPoses8[base + 3] = delta.hasTranslation() ? 1.0f : 0.0f;
-                outPoses8[base + 4] = delta.qx();
-                outPoses8[base + 5] = delta.qy();
-                outPoses8[base + 6] = delta.qz();
-                outPoses8[base + 7] = delta.qw();
-                count++;
+                float[] pose8 = new float[]{
+                        MpSyncCodec.scaleRootTranslation(delta.tx(), frame.sourceHeightUnits(), targetHeight),
+                        MpSyncCodec.scaleRootTranslation(delta.ty(), frame.sourceHeightUnits(), targetHeight),
+                        MpSyncCodec.scaleRootTranslation(delta.tz(), frame.sourceHeightUnits(), targetHeight),
+                        delta.hasTranslation() ? 1.0f : 0.0f,
+                        delta.qx(),
+                        delta.qy(),
+                        delta.qz(),
+                        delta.qw()
+                };
+                peer.mergedBonePoses.put(map[di], pose8);
             }
-            NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, outIdx, outPoses8, count);
+            if (!peer.mergedBonePoses.isEmpty()) {
+                int count = peer.mergedBonePoses.size();
+                int[] outIdx = new int[count];
+                float[] outPoses8 = new float[count * 8];
+                int slot = 0;
+                for (Map.Entry<Integer, float[]> entry : peer.mergedBonePoses.entrySet()) {
+                    outIdx[slot] = entry.getKey();
+                    System.arraycopy(entry.getValue(), 0, outPoses8, slot * 8, 8);
+                    slot++;
+                }
+                NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, outIdx, outPoses8, count);
+                peer.hasActiveBoneOverride = true;
+            }
             peer.lastPoseSeq = frame.seq();
             peer.lastPoseReceivedMs = System.currentTimeMillis();
-            peer.hasActiveBoneOverride = count > 0;
         }
     }
 
@@ -718,6 +735,7 @@ public final class MpSyncClientManager {
             }
         }
         peer.morphNameToIndex = morphMap;
+        peer.mergedBonePoses.clear();
         peer.cachedTargetModelHandle = targetHandle;
     }
 
@@ -736,6 +754,7 @@ public final class MpSyncClientManager {
 
     private void clearRemoteOverride(Minecraft mc, RemotePeer peer) {
         peer.hasActiveBoneOverride = false;
+        peer.mergedBonePoses.clear();
         if (mc.level == null) {
             return;
         }
