@@ -8,6 +8,7 @@ import java.util.Objects;
 public final class ModelAnimationController {
     private static final float TRANSITION_SECONDS = 0.25F;
     private static final float ACTION_TRANSITION_SECONDS = 0.05F;
+    private static final float SWING_TRANSITION_SECONDS = 0.025F;
     private static final float HURT_TRANSITION_IN_SECONDS = 0.04F;
     private static final float HURT_TRANSITION_OUT_SECONDS = 0.18F;
     private static final int HURT_LAYER = 3;
@@ -73,7 +74,7 @@ public final class ModelAnimationController {
             state.layerAnimationKeys[1] = resolved.key();
             state.stateLayers[1] = null;
             model.setLayerLoop(1, false);
-            model.transitionAnimation(resolved.handle(), 1, ACTION_TRANSITION_SECONDS);
+            model.transitionAnimation(resolved.handle(), 1, SWING_TRANSITION_SECONDS);
             return;
         }
         transitionIfChanged(model, 1, resolved.key(), resolved.handle(), action.loop());
@@ -157,7 +158,9 @@ public final class ModelAnimationController {
         model.animationState().layerAnimationKeys[layer] = animationKey;
         model.animationState().stateLayers[layer] = null;
         model.setLayerLoop(layer, loop);
-        float transitionSeconds = layer == 1 ? ACTION_TRANSITION_SECONDS : TRANSITION_SECONDS;
+        float transitionSeconds = layer == 1
+                ? (isOneShotSwingKey(animationKey) ? SWING_TRANSITION_SECONDS : ACTION_TRANSITION_SECONDS)
+                : TRANSITION_SECONDS;
         model.transitionAnimation(animationHandle, layer, transitionSeconds);
     }
 

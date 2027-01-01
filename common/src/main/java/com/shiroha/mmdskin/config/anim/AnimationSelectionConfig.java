@@ -121,6 +121,8 @@ public final class AnimationSelectionConfig {
         rules.put("swingLeft", AnimationSlotRule.of(AnimationSlotSource.NEW));
         rules.put("itemActive_minecraft.iron_sword_Right_swinging", AnimationSlotRule.of(AnimationSlotSource.NEW));
         rules.put("itemActive_minecraft.bow_Left_using", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("itemActive_minecraft.crossbow_Right_using", AnimationSlotRule.of(AnimationSlotSource.NEW));
+        rules.put("itemActive_minecraft.crossbow_Left_using", AnimationSlotRule.of(AnimationSlotSource.NEW));
         rules.put("Drink", AnimationSlotRule.of(AnimationSlotSource.NEW));
         return rules;
     }
@@ -156,7 +158,9 @@ public final class AnimationSelectionConfig {
         if ("walk".equals(slot) || "sprint".equals(slot)
                 || "mine".equals(slot) || "place".equals(slot) || "hurt".equals(slot)
                 || "sitDown".equals(slot) || "standUp".equals(slot)
-                || "swim".equals(slot) || "swingLeft".equals(slot)) {
+                || "swim".equals(slot) || "swingLeft".equals(slot)
+                || "itemActive_minecraft.crossbow_Right_using".equals(slot)
+                || "itemActive_minecraft.crossbow_Left_using".equals(slot)) {
             return AnimationSlotRule.of(AnimationSlotSource.NEW);
         }
         return AnimationSlotRule.of(AnimationSlotSource.OLD);
