@@ -52,42 +52,32 @@ public class FlatButton extends Button {
         boolean hovered = this.active && (this.isHovered() || this.isFocused());
 
         int bg;
-        int border;
         int textColor;
 
         if (!this.active) {
-            bg = 0x55121820;
-            border = 0x1AFFFFFF;
+            bg = 0x55182029;
             textColor = TranslucentTrayChrome.MUTED_TEXT;
         } else if (style == Style.PRIMARY) {
-            bg = hovered ? 0xEE3E8BC4 : 0xCC2E6FA3;
-            border = hovered ? 0xFF9AD0F5 : 0x807BB8E6;
+            bg = hovered ? 0xEE4A96CF : 0xCC377CB2;
             textColor = 0xFFFFFFFF;
         } else if (style == Style.TAB || style == Style.NAV_TAB) {
             if (selected) {
-                bg = hovered ? 0xB8325D82 : 0x99264968;
-                border = 0x997BB8E6;
+                bg = hovered ? 0xCC3B6C94 : 0xB32F5A7D;
                 textColor = 0xFFFFFFFF;
             } else {
-                bg = hovered ? 0xAA263240 : 0x77161E28;
-                border = hovered ? 0x55DCE8F5 : 0x26FFFFFF;
+                bg = hovered ? 0xB8323F4E : 0x99232C37;
                 textColor = hovered ? TranslucentTrayChrome.TITLE_TEXT : TranslucentTrayChrome.SUBTITLE_TEXT;
             }
         } else {
-            bg = hovered ? 0xCC2B3746 : 0xAA1A222C;
-            border = hovered ? 0x807BB8E6 : 0x33DCE8F5;
+            bg = hovered ? 0xCC364556 : 0xAA26303C;
             textColor = TranslucentTrayChrome.TITLE_TEXT;
         }
 
         g.fill(x, y, x + w, y + h, bg);
-        g.fill(x, y, x + w, y + 1, border);
-        g.fill(x, y + h - 1, x + w, y + h, border);
-        g.fill(x, y, x + 1, y + h, border);
-        g.fill(x + w - 1, y, x + w, y + h, border);
 
         if (this.active && selected) {
             if (style == Style.TAB) {
-                g.fill(x + 1, y + h - 2, x + w - 1, y + h, 0xFF7BB8E6);
+                g.fill(x, y + h - 2, x + w, y + h, 0xFF7BB8E6);
             } else if (style == Style.NAV_TAB) {
                 g.fill(x, y, x + 2, y + h, 0xFF7BB8E6);
             }
