@@ -2,11 +2,11 @@
 package com.shiroha.mmdskin.ui.guide;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
@@ -84,24 +84,24 @@ public class UserGuideScreen extends Screen {
         int closeW = 54;
         int right = shellX + shellW - 12;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        right - closeW, barBtnY, closeW, 20,
                         Component.translatable("gui.mmdskin.guide.back"),
-                        btn -> onClose())
-                .bounds(right - closeW, barBtnY, closeW, 20).build());
+                        btn -> onClose()));
         right -= closeW + 6;
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        right - openAnimW, barBtnY, openAnimW, 20,
                         Component.translatable("gui.mmdskin.guide.open_anims"),
                         btn -> openDirWithToast(GuideDirectoryOpener.openAnimDir(),
                                 tr("gui.mmdskin.guide.toast.opened_anims", "已打开动作目录"),
-                                tr("gui.mmdskin.guide.toast.open_failed", "无法自动打开文件夹")))
-                .bounds(right - openAnimW, barBtnY, openAnimW, 20).build());
+                                tr("gui.mmdskin.guide.toast.open_failed", "无法自动打开文件夹"))));
         right -= openAnimW + 6;
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        right - openModelW, barBtnY, openModelW, 20,
                         Component.translatable("gui.mmdskin.guide.open_models"),
                         btn -> openDirWithToast(GuideDirectoryOpener.openModelDir(),
                                 tr("gui.mmdskin.guide.toast.opened_models", "已打开模型目录"),
-                                tr("gui.mmdskin.guide.toast.open_failed", "无法自动打开文件夹")))
-                .bounds(right - openModelW, barBtnY, openModelW, 20).build());
+                                tr("gui.mmdskin.guide.toast.open_failed", "无法自动打开文件夹"))));
     }
 
     private void openDirWithToast(boolean ok, String okMsg, String failMsg) {

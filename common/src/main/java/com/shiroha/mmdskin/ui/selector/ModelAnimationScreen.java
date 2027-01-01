@@ -10,10 +10,10 @@ import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.guide.GuideDirectoryOpener;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -129,19 +129,22 @@ public class ModelAnimationScreen extends Screen {
 
         updateMaxScroll();
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14,
                         Component.literal("?"),
-                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "animations")))
-                .bounds(panelX + PANEL_WIDTH - 18, panelY + 3, 14, 14).build());
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "animations"))));
 
         int btnY = listBottom + 4;
         int btnW = (PANEL_WIDTH - 16) / 3;
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_anim.save"), btn -> saveAndApply())
-                .bounds(panelX + 4, btnY, btnW, 14).build());
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.model_anim.clear"), btn -> clearAll())
-                .bounds(panelX + 8 + btnW, btnY, btnW, 14).build());
-        this.addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.refresh"), btn -> refresh())
-                .bounds(panelX + 12 + btnW * 2, btnY, btnW, 14).build());
+        this.addRenderableWidget(FlatButton.primary(
+                panelX + 4, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.model_anim.save"), btn -> saveAndApply()));
+        this.addRenderableWidget(FlatButton.of(
+                panelX + 8 + btnW, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.model_anim.clear"), btn -> clearAll()));
+        this.addRenderableWidget(FlatButton.of(
+                panelX + 12 + btnW * 2, btnY, btnW, 14,
+                Component.translatable("gui.mmdskin.refresh"), btn -> refresh()));
     }
 
     private void updateListBounds() {
