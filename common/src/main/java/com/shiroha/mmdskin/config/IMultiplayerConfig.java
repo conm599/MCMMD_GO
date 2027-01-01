@@ -13,7 +13,7 @@ public interface IMultiplayerConfig {
 
     /** 联机同步总开关：必须双方都开启才互通自定义骨骼、实时动作与布娃娃。 */
     default boolean isMpSyncEnabled() {
-        return true;
+        return false;
     }
 
     /** 优先尝试 P2P 直连（每次进范围仍先走中转保证零等待）；关闭即强制仅服务端中转，隐藏真实 IP。 */

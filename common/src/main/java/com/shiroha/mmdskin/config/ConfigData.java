@@ -167,7 +167,7 @@ public class ConfigData {
     public float vrArmIKStrength = 1.0f;
 
     // 多人联机同步（仅传输压缩骨骼/表情/16段布娃娃姿态，绝不上传 PMX/贴图文件）
-    public boolean mpSyncEnabled = true;
+    public boolean mpSyncEnabled = false;
     public boolean mpP2pEnabled = true;
     public boolean mpSyncCustomBones = true;
     public boolean mpSyncRagdoll = true;
@@ -530,7 +530,7 @@ public class ConfigData {
             }
         }
         if (previousVersion < 5) {
-            if (!root.has("mpSyncEnabled")) { root.addProperty("mpSyncEnabled", true); changed = true; }
+            if (!root.has("mpSyncEnabled")) { root.addProperty("mpSyncEnabled", false); changed = true; }
             if (!root.has("mpP2pEnabled")) { root.addProperty("mpP2pEnabled", true); changed = true; }
             if (!root.has("mpSyncCustomBones")) { root.addProperty("mpSyncCustomBones", true); changed = true; }
             if (!root.has("mpSyncRagdoll")) { root.addProperty("mpSyncRagdoll", true); changed = true; }

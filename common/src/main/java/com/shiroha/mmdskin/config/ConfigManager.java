@@ -406,7 +406,7 @@ public final class ConfigManager {
     }
 
     public static boolean isMpSyncEnabled() {
-        return provider == null || provider.isMpSyncEnabled();
+        return provider != null && provider.isMpSyncEnabled();
     }
 
     public static boolean isMpP2pEnabled() {
