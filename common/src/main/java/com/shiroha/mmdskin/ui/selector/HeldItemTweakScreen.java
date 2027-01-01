@@ -5,13 +5,13 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.client.draw.MmdHeldItemRenderer;
 import com.shiroha.mmdskin.config.HeldItemTweak;
 import com.shiroha.mmdskin.config.ModelConfigData;
+import com.shiroha.mmdskin.ui.chrome.FlatButton;
 import com.shiroha.mmdskin.ui.guide.UserGuideScreen;
 import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
 import com.shiroha.mmdskin.ui.selector.application.ModelSettingsApplicationService;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.KeyEvent;
@@ -98,23 +98,23 @@ public class HeldItemTweakScreen extends Screen {
         int btnGap = 4;
         int btnW = (actualPanelW - 12 - btnGap * 2) / 3;
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + 6, footerY, btnW, 18,
                         Component.translatable("gui.mmdskin.held_item_tweak.reset_current"),
-                        btn -> resetCurrent())
-                .bounds(panelX + 6, footerY, btnW, 18).build());
-        this.addRenderableWidget(Button.builder(
+                        btn -> resetCurrent()));
+        this.addRenderableWidget(FlatButton.primary(
+                        panelX + 6 + btnW + btnGap, footerY, btnW, 18,
                         Component.translatable("gui.mmdskin.model_settings.save"),
-                        btn -> saveAndClose())
-                .bounds(panelX + 6 + btnW + btnGap, footerY, btnW, 18).build());
-        this.addRenderableWidget(Button.builder(
+                        btn -> saveAndClose()));
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + 6 + (btnW + btnGap) * 2, footerY, btnW, 18,
                         Component.translatable("gui.mmdskin.held_item_tweak.done"),
-                        btn -> onClose())
-                .bounds(panelX + 6 + (btnW + btnGap) * 2, footerY, btnW, 18).build());
+                        btn -> onClose()));
 
-        this.addRenderableWidget(Button.builder(
+        this.addRenderableWidget(FlatButton.of(
+                        panelX + actualPanelW - 19, panelY + 5, 14, 14,
                         Component.literal("?"),
-                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "held_item")))
-                .bounds(panelX + actualPanelW - 19, panelY + 5, 14, 14).build());
+                        btn -> Minecraft.getInstance().gui.setScreen(new UserGuideScreen(this, "held_item"))));
 
         syncPreviewOverride();
     }
