@@ -843,7 +843,7 @@ public final class SettingsSchema {
                 new SettingGroup("mp_sync", "骨骼与动作同步", "姿态与布娃娃同步 [实验性]（需双方开启）", List.of(
                         SettingItem.bool("mpSyncEnabled", "开启联机姿态同步",
                                 "双方都开启且服务器装了本模组时，互传压缩后的骨骼动作、表情与布娃娃，绝不上传模型文件。",
-                                null, true, true, false, true, null, null,
+                                null, true, true, false, false, null, null,
                                 d -> d.mpSyncEnabled, (d, v) -> d.mpSyncEnabled = v)
                                 .rigorous("启用高级联机同步",
                                         "通过双端能力握手协商，仅传输压缩骨骼姿态、表情权重与 16 段布娃娃位姿，永不传输 PMX/贴图资产。"),
