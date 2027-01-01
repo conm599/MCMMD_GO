@@ -902,7 +902,9 @@ mod tests {
             ("swingLeft.vmd", 24),
             ("Drink.vmd", 48),
             ("itemActive_minecraft.bow_Left_using.vmd", 9000),
-            ("itemActive_minecraft.iron_sword_Right_swinging.vmd", 32),
+            ("itemActive_minecraft.crossbow_Left_using.vmd", 9000),
+            ("itemActive_minecraft.crossbow_Right_using.vmd", 9000),
+            ("itemActive_minecraft.iron_sword_Right_swinging.vmd", 16),
             ("swim.vmd", 40),
         ];
         let dir = resource_dir("default_anim_new");
@@ -976,7 +978,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(paths.len(), 22, "Expected 22 new VMD files (14 actions + 8 ragdoll)");
+        assert_eq!(paths.len(), 24, "Expected 24 new VMD files (16 actions + 8 ragdoll)");
 
         for path in paths {
             let vmd = VmdFile::load(&path).expect("load vmd");
