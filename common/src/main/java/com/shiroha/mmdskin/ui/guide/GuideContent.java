@@ -126,7 +126,28 @@ public final class GuideContent {
                             new Entry("pf_shader",
                                     "gui.mmdskin.guide.pf_shader.title", "光影（Iris）兼容说明",
                                     "gui.mmdskin.guide.pf_shader.body",
-                                    "开启 Iris 光影后若模型发暗、泛白或掉帧，可在「光影兼容」页签切换是否走 Iris 实体管线，并按需调整 Iris 抽样 LOD。")
+                                    "开启 Iris 光影后若模型发暗、泛白或掉帧，可在「光影兼容」页签切换是否走 Iris 实体管线，并按需调整 Iris 抽样 LOD。大部分情况下符合预期。")
+                    )),
+            new Section(
+                    "multiplayer",
+                    "gui.mmdskin.guide.sec.multiplayer.title",
+                    "联机同步",
+                    "gui.mmdskin.guide.sec.multiplayer.summary",
+                    "实验性功能（默认关闭）：双方开启且服务器装有本模组时互通姿态、表情与布娃娃。",
+                    Action.OPEN_SETTINGS,
+                    List.of(
+                            new Entry("mp_enable",
+                                    "gui.mmdskin.guide.mp_enable.title", "开启条件与实验性说明",
+                                    "gui.mmdskin.guide.mp_enable.body",
+                                    "联机同步目前标记为实验性并默认关闭。请在「模组设置 → 联机设置」中手动开启「开启联机姿态同步」，且双方玩家都开启、服务器也安装了本模组时才会生效；任一方未满足时不会影响普通游玩。"),
+                            new Entry("mp_privacy",
+                                    "gui.mmdskin.guide.mp_privacy.title", "同步内容与 P2P / 中转机制",
+                                    "gui.mmdskin.guide.mp_privacy.body",
+                                    "仅传输压缩后的自定义骨骼姿态、表情权重与 16 段布娃娃物理位姿，绝不上传 PMX 模型或贴图文件。\n进入范围后先走服务端中转保证零等待，再自动尝试加密 P2P 直连（优先 IPv6、服务端内置 STUN 与国内 STUN 池自动探测）；打洞失败或关闭「优先 P2P」时自动回退中转，隐藏真实 IP。"),
+                            new Entry("mp_tune",
+                                    "gui.mmdskin.guide.mp_tune.title", "平滑插帧、区块半径与调试",
+                                    "gui.mmdskin.guide.mp_tune.body",
+                                    "• 默认开启双端平滑插帧，可按需关闭。\n• 按区块半径同步（默认 12 区块，2–32 可调，自动受限于服务器视距），超距仍可见时做退级处理。\n• 离范围默认保留 120 秒防抖宽限期（30–1200 秒可调），Mesh 上限 5–50 可调；开启调试模式后左上角 MMD Net 面板显示 P2P/Relay、带宽、丢包、RTT 与 R:x/yc。")
                     )),
             new Section(
                     "faq",

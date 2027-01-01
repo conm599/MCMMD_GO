@@ -189,17 +189,20 @@ public class UserGuideScreen extends Screen {
     private void drawNavigation(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
         boolean searching = !query.isBlank();
         List<GuideContent.Section> sections = GuideContent.sections();
+        int step = navStep(sections.size());
+        int itemH = Math.max(16, step - 3);
+        int textYOffset = Math.max(4, (itemH - this.font.lineHeight) / 2 + 1);
         for (int i = 0; i < sections.size(); i++) {
             GuideContent.Section sec = sections.get(i);
-            int sy = y + i * 26;
+            int sy = y + i * step;
             boolean active = !searching && sec.id().equals(activeSection.id());
-            boolean hovered = inRect(mouseX, mouseY, x, sy, w, 22);
-            g.fill(x, sy, x + w, sy + 22, active ? COL_ACCENT_DIM : (hovered ? COL_HOVER : 0x0AFFFFFF));
+            boolean hovered = inRect(mouseX, mouseY, x, sy, w, itemH);
+            g.fill(x, sy, x + w, sy + itemH, active ? COL_ACCENT_DIM : (hovered ? COL_HOVER : 0x0AFFFFFF));
             if (active) {
-                g.fill(x, sy, x + 2, sy + 22, COL_ACCENT);
+                g.fill(x, sy, x + 2, sy + itemH, COL_ACCENT);
             }
             String label = tr(sec.titleKey(), sec.titleFallback());
-            g.text(this.font, label, x + 8, sy + 7, active ? COL_TEXT : COL_DIM, false);
+            g.text(this.font, label, x + 8, sy + textYOffset, active ? COL_TEXT : COL_DIM, false);
         }
     }
 
@@ -272,9 +275,11 @@ public class UserGuideScreen extends Screen {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             int actualNavW = Math.min(NAV_W, Math.max(90, shellW / 4));
             List<GuideContent.Section> sections = GuideContent.sections();
+            int step = navStep(sections.size());
+            int itemH = Math.max(16, step - 3);
             for (int i = 0; i < sections.size(); i++) {
-                int sy = navY + i * 26;
-                if (inRect(event.x(), event.y(), navX, sy, actualNavW, 22)) {
+                int sy = navY + i * step;
+                if (inRect(event.x(), event.y(), navX, sy, actualNavW, itemH)) {
                     activeSection = sections.get(i);
                     query = "";
                     if (searchBox != null) {
@@ -349,6 +354,13 @@ public class UserGuideScreen extends Screen {
             return fallback != null ? fallback : "";
         }
         return resolved;
+    }
+
+    private int navStep(int count) {
+        if (count <= 0) {
+            return 26;
+        }
+        return Math.min(26, Math.max(18, navH / count));
     }
 
     private static boolean inRect(double mx, double my, int x, int y, int w, int h) {
