@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.neoforge.network.MmdSkinPayload;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.player.sync.PlayerViewpointSyncService;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
 import com.shiroha.mmdskin.stage.application.StageSessionService;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
@@ -50,6 +51,7 @@ final class NeoForgeClientRuntimeHooks {
         }
 
         MmdClientRenderRuntime.current().tick();
+        MpSyncClientManager.getInstance().tick(minecraft);
         StageAnimSyncHelper.tickPending();
         PlayerViewpointSyncService.tickClient(
                 minecraft,
@@ -100,6 +102,7 @@ final class NeoForgeClientRuntimeHooks {
             return;
         }
         PlayerViewpointSyncService.onJoin();
+        MpSyncClientManager.getInstance().onJoin();
         GuideChatWelcome.sendWelcome(minecraft.player);
         if (!MmdSkinNetworkPack.canSend()) {
             return;
@@ -130,6 +133,7 @@ final class NeoForgeClientRuntimeHooks {
         MmdClientRenderRuntime.current().firstPerson().reset();
         RagdollManager.getInstance().clearAll();
         PlayerViewpointSyncService.onDisconnect();
+        MpSyncClientManager.getInstance().onDisconnect();
         PlayerModelSyncManager.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();
         StageSessionService.getInstance().onDisconnect();

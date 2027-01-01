@@ -15,6 +15,7 @@ import com.shiroha.mmdskin.fabric.compat.YsmCompat;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.player.sync.PlayerViewpointSyncService;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
 import com.shiroha.mmdskin.stage.application.StageSessionService;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
@@ -157,6 +158,7 @@ final class FabricClientRuntimeHooks {
         }
 
         MmdClientRenderRuntime.currentIfInstalled().ifPresent(MmdClientRenderRuntime::tick);
+        MpSyncClientManager.getInstance().tick(minecraft);
         StageAnimSyncHelper.tickPending();
         PlayerViewpointSyncService.tickClient(
                 minecraft,
@@ -206,6 +208,7 @@ final class FabricClientRuntimeHooks {
             return;
         }
         PlayerViewpointSyncService.onJoin();
+        MpSyncClientManager.getInstance().onJoin();
         GuideChatWelcome.sendWelcome(player);
         if (!MmdSkinNetworkPack.canSend()) {
             return;
@@ -226,6 +229,7 @@ final class FabricClientRuntimeHooks {
         MmdClientRenderRuntime.currentIfInstalled().ifPresent(rt -> rt.firstPerson().reset());
         RagdollManager.getInstance().clearAll();
         PlayerViewpointSyncService.onDisconnect();
+        MpSyncClientManager.getInstance().onDisconnect();
         PlayerModelSyncManager.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();
         StageSessionService.getInstance().onDisconnect();

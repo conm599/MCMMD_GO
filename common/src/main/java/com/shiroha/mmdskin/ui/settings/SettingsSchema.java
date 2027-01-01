@@ -839,6 +839,100 @@ public final class SettingsSchema {
                 ))
         )));
 
+        tabs.add(new SettingTab("multiplayer", "联机设置", "多人联机同步", false, List.of(
+                new SettingGroup("mp_sync", "骨骼与动作同步", "姿态与布娃娃同步（需双方开启）", List.of(
+                        SettingItem.bool("mpSyncEnabled", "开启联机姿态同步",
+                                "双方都开启且服务器装了本模组时，互传压缩后的骨骼动作、表情与布娃娃，绝不上传模型文件。",
+                                null, true, false, false, true, null, null,
+                                d -> d.mpSyncEnabled, (d, v) -> d.mpSyncEnabled = v)
+                                .rigorous("启用高级联机同步",
+                                        "通过双端能力握手协商，仅传输压缩骨骼姿态、表情权重与 16 段布娃娃位姿，永不传输 PMX/贴图资产。"),
+                        SettingItem.bool("mpSyncCustomBones", "同步自定义骨骼与动作",
+                                "对方没有你本地的动作文件时，也能看到你摆出的骨骼动作。",
+                                null, true, false, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncCustomBones, (d, v) -> d.mpSyncCustomBones = v)
+                                .rigorous("同步自定义骨骼与局部姿态",
+                                        "基于动态骨名字典与 Smallest-Three 四元数增量压缩传输，对方缺失的骨名自动忽略。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("mpSyncRagdoll", "同步死亡布娃娃",
+                                "倒地后的身体姿势两边保持一致，定格后自动停发省流量。",
+                                null, true, false, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncRagdoll, (d, v) -> d.mpSyncRagdoll = v)
+                                .rigorous("同步 16 段死亡布娃娃",
+                                        "单端物理权威模拟并广播 16 段刚体位姿，冻结后发最终帧并将带宽降至 0。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.bool("mpSyncMorphs", "同步实时表情",
+                                "将正在变化的面部表情权重一起同步给附近的联机玩家。",
+                                null, false, false, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncMorphs, (d, v) -> d.mpSyncMorphs = v)
+                                .rigorous("同步实时 Morph 权重",
+                                        "仅发送非零且超出变化阈值的表情索引与量化权重。")
+                                .rigorousDepends("未生效")
+                )),
+                new SettingGroup("mp_transport", "连接与防抖", "传输策略与防抖冗余", List.of(
+                        SettingItem.bool("mpP2pEnabled", "优先尝试 P2P 直连",
+                                "进范围先走服务器中转保证秒开，再后台尝试直连省带宽；关掉可隐藏彼此真实 IP。",
+                                "直连成功后对端可看到你的网络连接地址，介意请关闭以仅走中转。",
+                                true, false, false, true,
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpP2pEnabled, (d, v) -> d.mpP2pEnabled = v)
+                                .rigorous("优先升级 P2P（失败回退中转）",
+                                        "连接始终先走 MC 服务端中转；对端进入加载范围后尝试直连（LAN/IPv6/国内 STUN），失败自动回退。")
+                                .rigorousWarning("P2P 直连会向对端暴露真实 IP 地址；关闭后强制仅走服务端中转。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpMaxP2pPeers", "P2P 直连人数上限",
+                                "同时直连的最多人数（5 ~ 50）；超出后自动改走服务器中转，数值越高越吃上传带宽。",
+                                false, false, false, 12, 5, 50, 1, " 人",
+                                d -> d.mpSyncEnabled && d.mpP2pEnabled, "需开 P2P",
+                                d -> d.mpMaxP2pPeers, (d, v) -> d.mpMaxP2pPeers = v)
+                                .rigorous("Mesh P2P 直连上限",
+                                        "允许并发建立直连的对端数量（5 ~ 50，默认 12）；满员后新对端保持中转。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.intNum("mpP2pGraceSeconds", "离开后保留连接时长",
+                                "对方离开加载范围后等这么久再断直连，防止来回进出反复重连。",
+                                false, false, false, 120, 30, 1200, 15, " 秒",
+                                d -> d.mpSyncEnabled && d.mpP2pEnabled, "需开 P2P",
+                                d -> d.mpP2pGraceSeconds, (d, v) -> d.mpP2pGraceSeconds = v)
+                                .rigorous("P2P 离场防抖冗余时长",
+                                        "对端离开区块加载范围后停发姿态包并保留低频保活洞（30 ~ 1200 秒，默认 120 秒）。")
+                                .rigorousDepends("未生效")
+                )),
+                new SettingGroup("mp_bandwidth", "带宽与距离", "刷新频率与同步范围", List.of(
+                        SettingItem.enumChoice("mpSyncRateHz", "动作发送频率",
+                                "越高越顺滑，但越费带宽；远距离会自动降频。",
+                                false, false, false, "15",
+                                List.of(
+                                        new EnumOption("10", "10 Hz（省流）", "10 Hz"),
+                                        new EnumOption("15", "15 Hz（均衡）", "15 Hz"),
+                                        new EnumOption("20", "20 Hz（丝滑）", "20 Hz")
+                                ),
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> String.valueOf(d.mpSyncRateHz),
+                                (d, v) -> {
+                                    try {
+                                        int hz = Integer.parseInt(v);
+                                        d.mpSyncRateHz = hz <= 12 ? 10 : (hz >= 18 ? 20 : 15);
+                                    } catch (NumberFormatException ignored) {
+                                        d.mpSyncRateHz = 15;
+                                    }
+                                })
+                                .rigorous("姿态快照发送频率上限",
+                                        "近距离动态玩家发送频率上限（10 / 15 / 20 Hz）；中远距离自动按比例降频。")
+                                .rigorousDepends("未生效"),
+                        SettingItem.floatNum("mpSyncMaxDistance", "最大同步距离",
+                                "超过这个距离就不发动作数据，节省流量。",
+                                false, false, false, 48.0f, 16.0f, 128.0f, 4.0f, 0, " 格",
+                                d -> d.mpSyncEnabled, "未开启",
+                                d -> d.mpSyncMaxDistance, (d, v) -> d.mpSyncMaxDistance = v)
+                                .rigorous("联机同步最大半径",
+                                        "超出该距离后停止发送高频姿态快照并触发 P2P 防抖倒计时（16 ~ 128 格）。")
+                                .rigorousDepends("未生效")
+                ))
+        )));
+
         tabs.add(new SettingTab("shader", "光影兼容", "光影兼容（测试/实验性）", false, List.of(
                 new SettingGroup("shader_iris", "Iris 光影联动", "Iris 实体管线 [测试 / 实验性]", List.of(
                         SettingItem.bool("irisShaderEntityCompatEnabled", "让角色吃光影效果",

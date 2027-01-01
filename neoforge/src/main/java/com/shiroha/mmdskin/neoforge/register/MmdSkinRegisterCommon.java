@@ -3,9 +3,12 @@ package com.shiroha.mmdskin.neoforge.register;
 
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.config.PathConstants;
+import com.shiroha.mmdskin.neoforge.network.MmdMpSyncPayload;
 import com.shiroha.mmdskin.neoforge.network.MmdSkinPayload;
 import com.shiroha.mmdskin.neoforge.stage.NeoForgeStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ViewpointSyncState;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncServerRegistry;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import com.shiroha.mmdskin.ui.network.ServerModelRegistry;
 
@@ -40,6 +43,8 @@ import org.apache.logging.log4j.Logger;
  */
 public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
+    private static final MpSyncServerRegistry MP_SYNC_REGISTRY = new MpSyncServerRegistry();
+    private static final double MP_SYNC_MAX_DIST_SQ = 128.0 * 128.0;
     private static final Identifier BLOCK_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_block_reach");
     private static final Identifier ENTITY_REACH_MODIFIER_ID =
@@ -58,6 +63,51 @@ public class MmdSkinRegisterCommon {
             MmdSkinRegisterCommon::handleServerPayload,
             MmdSkinRegisterCommon::handleClientPayload
         );
+        registrar.playBidirectional(
+            MmdMpSyncPayload.TYPE,
+            MmdMpSyncPayload.CODEC,
+            MmdSkinRegisterCommon::handleServerMpSyncPayload,
+            MmdSkinRegisterCommon::handleClientMpSyncPayload
+        );
+    }
+
+    private static void handleServerMpSyncPayload(MmdMpSyncPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer sender)) {
+            return;
+        }
+        UUID realUUID = sender.getUUID();
+        byte[] data = payload.data();
+        if (!realUUID.equals(payload.senderUUID()) || data == null || data.length == 0) {
+            return;
+        }
+        context.enqueueWork(() -> {
+            MinecraftServer server = sender.level().getServer();
+            if (server == null || sender.hasDisconnected()) {
+                return;
+            }
+            MP_SYNC_REGISTRY.handlePacket(
+                    realUUID,
+                    data,
+                    System.currentTimeMillis(),
+                    (a, b) -> {
+                        ServerPlayer pa = server.getPlayerList().getPlayer(a);
+                        ServerPlayer pb = server.getPlayerList().getPlayer(b);
+                        return pa != null && pb != null
+                                && pa.level() == pb.level()
+                                && pa.distanceToSqr(pb) <= MP_SYNC_MAX_DIST_SQ;
+                    },
+                    (targetId, fromId, bytes) -> {
+                        ServerPlayer target = server.getPlayerList().getPlayer(targetId);
+                        if (target != null && !target.hasDisconnected()) {
+                            PacketDistributor.sendToPlayer(target, new MmdMpSyncPayload(fromId, bytes));
+                        }
+                    });
+        });
+    }
+
+    private static void handleClientMpSyncPayload(MmdMpSyncPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> MpSyncClientManager.getInstance()
+                .handleIncoming(payload.senderUUID(), payload.data()));
     }
 
     /**
@@ -179,6 +229,7 @@ public class MmdSkinRegisterCommon {
         if (event.getEntity() instanceof ServerPlayer player && player.level().getServer() != null) {
             resetPlayerViewpointAttributes(player);
             ServerModelRegistry.onPlayerLeave(player.getUUID());
+            MP_SYNC_REGISTRY.onPlayerLeave(player.getUUID());
             NeoForgeStageSessionRegistry.getInstance().onPlayerDisconnect(player.level().getServer(), player);
         }
     }

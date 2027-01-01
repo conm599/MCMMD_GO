@@ -235,6 +235,20 @@ final class NativeBindings {
 
     static native int releaseTexture(long textureHandle);
 
+    static native int GetBoneLocalPoses(long modelHandle, int[] boneIndices, float[] outPoses7);
+
+    static native void SetRemoteBoneOverrides(long modelHandle, int[] boneIndices, float[] poses8, int count);
+
+    static native void ClearRemoteBoneOverrides(long modelHandle);
+
+    static native int GetRagdollBodyPoses(long modelHandle, float[] outPoses112);
+
+    static native void SetRemoteRagdollBodyPoses(long modelHandle, int[] boneIndices, float[] poses7, int count);
+
+    static native void ClearRemoteRagdollBodyPoses(long modelHandle);
+
+    static native int GetEffectiveMorphWeights(long modelHandle, float[] outWeights);
+
     private NativeBindings() {
     }
 }

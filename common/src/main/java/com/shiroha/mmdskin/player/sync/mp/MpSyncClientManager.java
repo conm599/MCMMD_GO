@@ -1,0 +1,696 @@
+/* 文件职责：客户端多人联机同步协调器，管理能力握手、骨名字典协商、压缩姿态收发、防抖状态机与远端覆盖超时恢复。 */
+package com.shiroha.mmdskin.player.sync.mp;
+
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import com.shiroha.mmdskin.bridge.NativeMpSyncBridge;
+import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.player.model.PlayerModelResolver;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
+
+/**
+ * 第一阶段（服务端中转闭环）客户端联机同步管理器。
+ *
+ * <p>第二阶段接入 {@code libjuice} P2P 时只需在本类的发送分流点切向直连通道，上层协议/字典/压缩/状态机无需改动。
+ */
+public final class MpSyncClientManager {
+    private static final MpSyncClientManager INSTANCE = new MpSyncClientManager();
+    private static final Gson GSON = new Gson();
+    private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>() {}.getType();
+    private static final long KEYFRAME_INTERVAL_MS = 1_500L;
+    private static final long REMOTE_POSE_TIMEOUT_MS = 600L;
+    private static final long HELLO_HEARTBEAT_MS = 5_000L;
+
+    /** 与 rust_engine::ragdoll::spec::BODY_PARTS 顺序严格一致的 16 段主骨候选名。 */
+    private static final String[][] RAGDOLL_BODY_BONE_CANDIDATES = {
+            {"センター", "腰", "下半身"},
+            {"上半身"},
+            {"上半身2", "上半身3"},
+            {"頭"},
+            {"左腕"}, {"左ひじ", "左肘"}, {"左手首"},
+            {"右腕"}, {"右ひじ", "右肘"}, {"右手首"},
+            {"左足"}, {"左ひざ", "左膝"}, {"左足首"},
+            {"右足"}, {"右ひざ", "右膝"}, {"右足首"}
+    };
+
+    private static final Set<String> TRANSLATABLE_BONES = Set.of(
+            "全ての親", "センター", "グルーブ", "腰", "下半身",
+            "左足ＩＫ", "右足ＩＫ", "左つま先ＩＫ", "右つま先ＩＫ",
+            "左足IK", "右足IK", "左つま先IK", "右つま先IK"
+    );
+
+    private static final class RemotePeer {
+        final UUID playerId;
+        final MpPeerStateMachine stateMachine = new MpPeerStateMachine();
+        volatile MpSyncProtocol.Capabilities caps = MpSyncProtocol.Capabilities.DISABLED;
+        volatile int dictHash;
+        volatile List<String> dictNames = List.of();
+        volatile long cachedTargetModelHandle;
+        volatile int[] mappedBoneIndices = new int[0];
+        volatile Map<String, Integer> morphNameToIndex = Map.of();
+        volatile int lastPoseSeq = -1;
+        volatile int lastMorphSeq = -1;
+        volatile long lastPoseReceivedMs;
+        volatile boolean hasActiveBoneOverride;
+
+        RemotePeer(UUID playerId) {
+            this.playerId = playerId;
+        }
+    }
+
+    private final Map<UUID, RemotePeer> remotePeers = new ConcurrentHashMap<>();
+    private final Map<Integer, MpSyncCodec.RagdollStart> remoteRagdollStarts = new ConcurrentHashMap<>();
+    private final Map<Integer, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
+
+    private volatile Consumer<byte[]> relaySender;
+    private volatile BooleanSupplier relayAvailable;
+
+    // 本机发送状态
+    private long localModelHandle;
+    private List<String> localDictNames = List.of();
+    private int[] localBoneIndices = new int[0];
+    private int localDictHash;
+    private float[] prevLocalPoses7 = new float[0];
+    private float[] curLocalPoses7 = new float[0];
+    private boolean hasPrevLocalPose;
+    private int localPoseSeq;
+    private long lastPoseSentMs;
+    private long lastKeyframeSentMs;
+
+    private int localMorphSeq;
+    private String[] localMorphNames = new String[0];
+    private float[] localMorphWeights = new float[0];
+    private float[] prevLocalMorphWeights = new float[0];
+    private long lastMorphSentMs;
+
+    private MpSyncProtocol.Capabilities lastSentCaps;
+    private long lastHelloSentMs;
+
+    private MpSyncClientManager() {
+    }
+
+    public static MpSyncClientManager getInstance() {
+        return INSTANCE;
+    }
+
+    public void bindTransport(BooleanSupplier available, Consumer<byte[]> sender) {
+        this.relayAvailable = available;
+        this.relaySender = sender;
+    }
+
+    public void onJoin() {
+        lastSentCaps = null;
+        lastHelloSentMs = 0L;
+        hasPrevLocalPose = false;
+        localModelHandle = 0L;
+        MpSyncMetrics.getInstance().setServerSupported(isTransportAvailable());
+        sendHelloIfNeeded(System.currentTimeMillis(), true);
+    }
+
+    public void onDisconnect() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.level != null) {
+            for (RemotePeer peer : remotePeers.values()) {
+                clearRemoteOverride(mc, peer);
+            }
+        }
+        remotePeers.clear();
+        remoteRagdollStarts.clear();
+        remoteRagdollPoses.clear();
+        localModelHandle = 0L;
+        localDictNames = List.of();
+        localBoneIndices = new int[0];
+        hasPrevLocalPose = false;
+        lastSentCaps = null;
+        MpSyncMetrics.getInstance().reset();
+    }
+
+    public void tick(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.level == null) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        boolean available = isTransportAvailable();
+        MpSyncMetrics.getInstance().setServerSupported(available);
+        if (!available) {
+            updateMetrics(nowMs);
+            return;
+        }
+
+        sendHelloIfNeeded(nowMs, false);
+        MpSyncProtocol.Capabilities localCaps = buildLocalCapabilities();
+
+        // 更新所有远端玩家防抖状态机与超时恢复
+        int activeP2pSlots = countActiveP2pSlots();
+        int maxPeers = ConfigManager.getMpMaxP2pPeers();
+        int graceSeconds = ConfigManager.getMpP2pGraceSeconds();
+        double maxDistSq = ConfigManager.getMpSyncMaxDistance() * ConfigManager.getMpSyncMaxDistance();
+        for (RemotePeer peer : remotePeers.values()) {
+            Player remotePlayer = mc.level.getPlayerByUUID(peer.playerId);
+            boolean inRange = remotePlayer != null && !remotePlayer.isRemoved()
+                    && remotePlayer.distanceToSqr(mc.player) <= maxDistSq;
+            boolean bothSync = localCaps.canSyncWith(peer.caps);
+            boolean bothP2p = localCaps.canP2pWith(peer.caps);
+            boolean wasOccupying = peer.stateMachine.occupiesP2pSlot();
+            MpPeerStateMachine.Action action = peer.stateMachine.update(
+                    nowMs, bothSync, bothP2p, inRange, activeP2pSlots, maxPeers, graceSeconds);
+            if (!wasOccupying && peer.stateMachine.occupiesP2pSlot()) {
+                activeP2pSlots++;
+            } else if (wasOccupying && !peer.stateMachine.occupiesP2pSlot()) {
+                activeP2pSlots = Math.max(0, activeP2pSlots - 1);
+            }
+            if (action == MpPeerStateMachine.Action.TEARDOWN_P2P && !bothSync) {
+                clearRemoteOverride(mc, peer);
+            }
+            // 若超过 600ms 没收到新姿态帧，自动清掉远端骨骼覆盖并恢复正常动画，避免网络抖动卡成雕塑
+            if (peer.hasActiveBoneOverride && nowMs - peer.lastPoseReceivedMs > REMOTE_POSE_TIMEOUT_MS) {
+                clearRemoteOverride(mc, peer);
+            }
+        }
+
+        updateMetrics(nowMs);
+
+        if (!localCaps.syncEnabled()) {
+            return;
+        }
+
+        // 仅当附近至少有一个双方互开的远端玩家时才采样与发送，无人时 0 开销
+        boolean hasEligiblePeer = false;
+        for (RemotePeer peer : remotePeers.values()) {
+            if (peer.stateMachine.shouldSendPoseTraffic() && localCaps.canSyncWith(peer.caps)) {
+                hasEligiblePeer = true;
+                break;
+            }
+        }
+        if (!hasEligiblePeer) {
+            return;
+        }
+
+        try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(mc.player)) {
+            if (resolved == null) {
+                return;
+            }
+            long handle = resolved.model().handle();
+            if (handle != localModelHandle) {
+                rebuildLocalDictionary(handle);
+                sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
+                hasPrevLocalPose = false;
+                lastKeyframeSentMs = 0L;
+            }
+            if (localCaps.customBones() && localBoneIndices.length > 0) {
+                sendPoseIfDue(nowMs, handle, localCaps.preferredRateHz(), localCaps.modelHeightUnits());
+            }
+            if (localCaps.morphs() && localMorphNames.length > 0) {
+                sendMorphsIfDue(nowMs, handle);
+            }
+        }
+    }
+
+    public void handleIncoming(UUID senderId, byte[] data) {
+        if (senderId == null || data == null || data.length == 0
+                || data.length > MpSyncProtocol.MAX_PACKET_BYTES) {
+            MpSyncMetrics.getInstance().recordDropped();
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || senderId.equals(mc.player.getUUID())) {
+            return;
+        }
+        MpSyncMetrics.getInstance().recordReceived(data.length);
+        byte type = MpSyncProtocol.peekType(data);
+        switch (type) {
+            case MpSyncProtocol.TYPE_HELLO -> {
+                MpSyncProtocol.Capabilities caps = MpSyncCodec.decodeHello(data);
+                if (caps != null) {
+                    RemotePeer peer = remotePeers.computeIfAbsent(senderId, RemotePeer::new);
+                    peer.caps = caps;
+                    if (!caps.syncEnabled()) {
+                        peer.stateMachine.onDisconnect();
+                        clearRemoteOverride(mc, peer);
+                    } else if (localDictNames.size() > 0 && buildLocalCapabilities().canSyncBonesWith(caps)) {
+                        sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
+                    }
+                }
+            }
+            case MpSyncProtocol.TYPE_PEER_RESET -> {
+                RemotePeer peer = remotePeers.get(senderId);
+                if (peer != null) {
+                    peer.stateMachine.onDisconnect();
+                    clearRemoteOverride(mc, peer);
+                }
+            }
+            case MpSyncProtocol.TYPE_BONE_DICT -> {
+                MpSyncCodec.BoneDict dict = MpSyncCodec.decodeBoneDict(data);
+                if (dict != null) {
+                    RemotePeer peer = remotePeers.computeIfAbsent(senderId, RemotePeer::new);
+                    peer.dictHash = dict.dictHash();
+                    peer.dictNames = dict.boneNames();
+                    peer.cachedTargetModelHandle = 0L; // 强制下次映射重算
+                }
+            }
+            case MpSyncProtocol.TYPE_POSE_FRAME -> handleIncomingPose(mc, senderId, data);
+            case MpSyncProtocol.TYPE_MORPH_FRAME -> handleIncomingMorph(mc, senderId, data);
+            case MpSyncProtocol.TYPE_RAGDOLL_START -> {
+                MpSyncCodec.RagdollStart start = MpSyncCodec.decodeRagdollStart(data);
+                if (start != null) {
+                    remoteRagdollStarts.put(start.corpseSyncId(), start);
+                }
+            }
+            case MpSyncProtocol.TYPE_RAGDOLL_POSE, MpSyncProtocol.TYPE_RAGDOLL_FREEZE -> {
+                MpSyncCodec.RagdollPoseFrame frame = MpSyncCodec.decodeRagdollPose(data);
+                if (frame != null) {
+                    remoteRagdollPoses.put(frame.corpseSyncId(), frame);
+                }
+            }
+            case MpSyncProtocol.TYPE_RAGDOLL_REMOVE -> {
+                Integer corpseId = MpSyncCodec.decodeRagdollRemove(data);
+                if (corpseId != null) {
+                    remoteRagdollStarts.remove(corpseId);
+                    remoteRagdollPoses.remove(corpseId);
+                }
+            }
+            default -> MpSyncMetrics.getInstance().recordDropped();
+        }
+    }
+
+    public void onPlayerLeave(UUID playerId) {
+        RemotePeer removed = remotePeers.remove(playerId);
+        if (removed != null) {
+            removed.stateMachine.onDisconnect();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null) {
+                clearRemoteOverride(mc, removed);
+            }
+        }
+    }
+
+    /** 发送本地 16 段布娃娃快照（由 RagdollManager 调用）。 */
+    public void publishLocalRagdollPose(int corpseSyncId, long modelHandle, int seq, boolean frozen) {
+        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return;
+        }
+        float[] flat = new float[MpSyncProtocol.RAGDOLL_BODY_COUNT * 7];
+        int mask = NativeMpSyncBridge.getRagdollBodyPoses(modelHandle, flat);
+        if (mask == 0) {
+            return;
+        }
+        List<MpSyncCodec.RagdollBodyPose> bodies = new ArrayList<>();
+        for (int i = 0; i < MpSyncProtocol.RAGDOLL_BODY_COUNT; i++) {
+            if ((mask & (1 << i)) == 0) continue;
+            int base = i * 7;
+            bodies.add(new MpSyncCodec.RagdollBodyPose(
+                    i, flat[base], flat[base + 1], flat[base + 2],
+                    flat[base + 3], flat[base + 4], flat[base + 5], flat[base + 6]));
+        }
+        sendRaw(MpSyncCodec.encodeRagdollPose(new MpSyncCodec.RagdollPoseFrame(corpseSyncId, seq, frozen, bodies)));
+    }
+
+    public void publishLocalRagdollStart(int corpseSyncId, double x, double y, double z,
+                                         float yawRadians, float modelHeightUnits) {
+        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return;
+        }
+        sendRaw(MpSyncCodec.encodeRagdollStart(
+                new MpSyncCodec.RagdollStart(corpseSyncId, x, y, z, yawRadians, modelHeightUnits)));
+    }
+
+    public void publishLocalRagdollRemove(int corpseSyncId) {
+        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled()) {
+            return;
+        }
+        sendRaw(MpSyncCodec.encodeRagdollRemove(corpseSyncId));
+    }
+
+    public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(int corpseSyncId) {
+        return remoteRagdollPoses.get(corpseSyncId);
+    }
+
+    private void handleIncomingPose(Minecraft mc, UUID senderId, byte[] data) {
+        if (mc.level == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncCustomBones()) {
+            return;
+        }
+        RemotePeer peer = remotePeers.get(senderId);
+        if (peer == null || !peer.caps.customBones()) {
+            return;
+        }
+        MpSyncCodec.PoseFrame frame = MpSyncCodec.decodePoseFrame(data);
+        if (frame == null || frame.dictHash() != peer.dictHash) {
+            MpSyncMetrics.getInstance().recordDropped();
+            return;
+        }
+        if (peer.lastPoseSeq >= 0 && !MpSyncCodec.isSeqNewer(frame.seq(), peer.lastPoseSeq)) {
+            MpSyncMetrics.getInstance().recordDropped();
+            return;
+        }
+        Player target = mc.level.getPlayerByUUID(senderId);
+        if (target == null) {
+            return;
+        }
+        try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(target)) {
+            if (resolved == null) {
+                return;
+            }
+            long targetHandle = resolved.model().handle();
+            ensureRemoteBoneMapping(peer, targetHandle);
+            int[] map = peer.mappedBoneIndices;
+            int n = frame.bones().size();
+            int[] outIdx = new int[n];
+            float[] outPoses8 = new float[n * 8];
+            int count = 0;
+            float targetHeight = 17.5f;
+            for (MpSyncCodec.BoneDelta delta : frame.bones()) {
+                int di = delta.dictIndex();
+                if (di < 0 || di >= map.length || map[di] < 0) {
+                    // B 模型缺少 A 的自定义骨骼 → 安全忽略，不报错不串骨
+                    continue;
+                }
+                int base = count * 8;
+                outIdx[count] = map[di];
+                outPoses8[base] = MpSyncCodec.scaleRootTranslation(delta.tx(), frame.sourceHeightUnits(), targetHeight);
+                outPoses8[base + 1] = MpSyncCodec.scaleRootTranslation(delta.ty(), frame.sourceHeightUnits(), targetHeight);
+                outPoses8[base + 2] = MpSyncCodec.scaleRootTranslation(delta.tz(), frame.sourceHeightUnits(), targetHeight);
+                outPoses8[base + 3] = delta.hasTranslation() ? 1.0f : 0.0f;
+                outPoses8[base + 4] = delta.qx();
+                outPoses8[base + 5] = delta.qy();
+                outPoses8[base + 6] = delta.qz();
+                outPoses8[base + 7] = delta.qw();
+                count++;
+            }
+            NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, outIdx, outPoses8, count);
+            peer.lastPoseSeq = frame.seq();
+            peer.lastPoseReceivedMs = System.currentTimeMillis();
+            peer.hasActiveBoneOverride = count > 0;
+        }
+    }
+
+    private void handleIncomingMorph(Minecraft mc, UUID senderId, byte[] data) {
+        if (mc.level == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncMorphs()) {
+            return;
+        }
+        RemotePeer peer = remotePeers.get(senderId);
+        if (peer == null || !peer.caps.morphs()) {
+            return;
+        }
+        MpSyncCodec.MorphFrame frame = MpSyncCodec.decodeMorphFrame(data);
+        if (frame == null) {
+            MpSyncMetrics.getInstance().recordDropped();
+            return;
+        }
+        if (peer.lastMorphSeq >= 0 && !MpSyncCodec.isSeqNewer(frame.seq(), peer.lastMorphSeq)) {
+            MpSyncMetrics.getInstance().recordDropped();
+            return;
+        }
+        Player target = mc.level.getPlayerByUUID(senderId);
+        if (target == null) {
+            return;
+        }
+        try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(target)) {
+            if (resolved == null) {
+                return;
+            }
+            long targetHandle = resolved.model().handle();
+            ensureRemoteBoneMapping(peer, targetHandle);
+            Map<String, Integer> morphMap = peer.morphNameToIndex;
+            for (MpSyncCodec.MorphEntry entry : frame.entries()) {
+                Integer idx = morphMap.get(entry.name());
+                if (idx != null) {
+                    NativeMpSyncBridge.setMorphWeight(targetHandle, idx, entry.weight());
+                }
+            }
+            peer.lastMorphSeq = frame.seq();
+        }
+    }
+
+    private void sendPoseIfDue(long nowMs, long handle, int rateHz, float sourceHeight) {
+        long minIntervalMs = 1000L / Math.max(10, rateHz);
+        if (nowMs - lastPoseSentMs < minIntervalMs) {
+            return;
+        }
+        long t0 = System.nanoTime();
+        int n = localBoneIndices.length;
+        int copied = NativeMpSyncBridge.getBoneLocalPoses(handle, localBoneIndices, curLocalPoses7);
+        if (copied <= 0) {
+            return;
+        }
+        boolean keyframe = !hasPrevLocalPose || (nowMs - lastKeyframeSentMs >= KEYFRAME_INTERVAL_MS);
+        List<MpSyncCodec.BoneDelta> deltas = new ArrayList<>();
+        for (int i = 0; i < Math.min(copied, n); i++) {
+            int base = i * 7;
+            float tx = curLocalPoses7[base], ty = curLocalPoses7[base + 1], tz = curLocalPoses7[base + 2];
+            float qx = curLocalPoses7[base + 3], qy = curLocalPoses7[base + 4],
+                    qz = curLocalPoses7[base + 5], qw = curLocalPoses7[base + 6];
+            boolean translatable = TRANSLATABLE_BONES.contains(localDictNames.get(i));
+            boolean changed = keyframe;
+            if (!changed) {
+                float angle = MpSyncCodec.quatAngleDiffRad(
+                        qx, qy, qz, qw,
+                        prevLocalPoses7[base + 3], prevLocalPoses7[base + 4],
+                        prevLocalPoses7[base + 5], prevLocalPoses7[base + 6]);
+                if (angle >= MpSyncCodec.DEFAULT_ROT_DEADZONE_RAD) {
+                    changed = true;
+                } else if (translatable) {
+                    float dx = Math.abs(tx - prevLocalPoses7[base]);
+                    float dy = Math.abs(ty - prevLocalPoses7[base + 1]);
+                    float dz = Math.abs(tz - prevLocalPoses7[base + 2]);
+                    if (dx >= MpSyncCodec.DEFAULT_POS_DEADZONE
+                            || dy >= MpSyncCodec.DEFAULT_POS_DEADZONE
+                            || dz >= MpSyncCodec.DEFAULT_POS_DEADZONE) {
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                deltas.add(new MpSyncCodec.BoneDelta(i, tx, ty, tz, translatable, qx, qy, qz, qw));
+            }
+        }
+        if (deltas.isEmpty()) {
+            lastPoseSentMs = nowMs;
+            return;
+        }
+        System.arraycopy(curLocalPoses7, 0, prevLocalPoses7, 0, n * 7);
+        hasPrevLocalPose = true;
+        int seq = (localPoseSeq++) & 0xFFFF;
+        byte[] packet = MpSyncCodec.encodePoseFrame(
+                new MpSyncCodec.PoseFrame(seq, keyframe, localDictHash, sourceHeight, deltas));
+        MpSyncMetrics.getInstance().recordCodecDurationNanos(System.nanoTime() - t0);
+        sendRaw(packet);
+        lastPoseSentMs = nowMs;
+        if (keyframe) {
+            lastKeyframeSentMs = nowMs;
+        }
+    }
+
+    private void sendMorphsIfDue(long nowMs, long handle) {
+        if (nowMs - lastMorphSentMs < 100L) {
+            return;
+        }
+        int copied = NativeMpSyncBridge.getEffectiveMorphWeights(handle, localMorphWeights);
+        if (copied <= 0) {
+            return;
+        }
+        List<MpSyncCodec.MorphEntry> changed = new ArrayList<>();
+        for (int i = 0; i < Math.min(copied, localMorphNames.length); i++) {
+            float cur = localMorphWeights[i];
+            float prev = prevLocalMorphWeights[i];
+            if (Math.abs(cur - prev) >= 0.02f) {
+                changed.add(new MpSyncCodec.MorphEntry(localMorphNames[i], cur));
+                prevLocalMorphWeights[i] = cur;
+            }
+        }
+        lastMorphSentMs = nowMs;
+        if (!changed.isEmpty()) {
+            int seq = (localMorphSeq++) & 0xFFFF;
+            sendRaw(MpSyncCodec.encodeMorphFrame(new MpSyncCodec.MorphFrame(seq, changed)));
+        }
+    }
+
+    private void rebuildLocalDictionary(long handle) {
+        localModelHandle = handle;
+        List<String> allNames = parseBoneNames(handle);
+        List<String> selectedNames = new ArrayList<>();
+        List<Integer> selectedIndices = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        // 优先收录标准核心主骨（16 段布娃娃基础骨）
+        for (String[] candidates : RAGDOLL_BODY_BONE_CANDIDATES) {
+            for (String c : candidates) {
+                int idx = allNames.indexOf(c);
+                if (idx >= 0 && seen.add(c)) {
+                    selectedNames.add(c);
+                    selectedIndices.add(idx);
+                    break;
+                }
+            }
+        }
+        // 再收录可移动根骨/IK 骨以及模型中的前序自定义骨（上限 128 根，避免大包）
+        for (int i = 0; i < allNames.size() && selectedNames.size() < MpSyncProtocol.MAX_DICT_BONES; i++) {
+            String name = allNames.get(i);
+            if (name == null || name.isEmpty() || !seen.add(name)) {
+                continue;
+            }
+            if (name.startsWith("髪") || name.startsWith("前髪") || name.startsWith("後髪")
+                    || name.startsWith("スカート") || name.startsWith("skirt")) {
+                // 头发/裙摆次级物理骨不同步，交由对端本地 Bullet3 模拟
+                continue;
+            }
+            selectedNames.add(name);
+            selectedIndices.add(i);
+        }
+
+        localDictNames = Collections.unmodifiableList(selectedNames);
+        localDictHash = MpSyncCodec.computeDictHash(localDictNames);
+        localBoneIndices = selectedIndices.stream().mapToInt(Integer::intValue).toArray();
+        curLocalPoses7 = new float[localBoneIndices.length * 7];
+        prevLocalPoses7 = new float[localBoneIndices.length * 7];
+
+        int morphCount = Math.min(MpSyncProtocol.MAX_MORPH_ENTRIES, NativeMpSyncBridge.getMorphCount(handle));
+        localMorphNames = new String[morphCount];
+        localMorphWeights = new float[morphCount];
+        prevLocalMorphWeights = new float[morphCount];
+        for (int i = 0; i < morphCount; i++) {
+            String mName = NativeMpSyncBridge.getMorphName(handle, i);
+            localMorphNames[i] = mName == null ? "" : mName;
+        }
+    }
+
+    private void ensureRemoteBoneMapping(RemotePeer peer, long targetHandle) {
+        if (peer.cachedTargetModelHandle == targetHandle) {
+            return;
+        }
+        List<String> targetNames = parseBoneNames(targetHandle);
+        Map<String, Integer> nameToIdx = new HashMap<>(targetNames.size() * 2);
+        for (int i = 0; i < targetNames.size(); i++) {
+            nameToIdx.putIfAbsent(targetNames.get(i), i);
+        }
+        int[] mapped = new int[peer.dictNames.size()];
+        for (int i = 0; i < peer.dictNames.size(); i++) {
+            mapped[i] = nameToIdx.getOrDefault(peer.dictNames.get(i), -1);
+        }
+        peer.mappedBoneIndices = mapped;
+
+        int morphCount = NativeMpSyncBridge.getMorphCount(targetHandle);
+        Map<String, Integer> morphMap = new HashMap<>(morphCount * 2);
+        for (int i = 0; i < morphCount; i++) {
+            String name = NativeMpSyncBridge.getMorphName(targetHandle, i);
+            if (name != null && !name.isEmpty()) {
+                morphMap.putIfAbsent(name, i);
+            }
+        }
+        peer.morphNameToIndex = morphMap;
+        peer.cachedTargetModelHandle = targetHandle;
+    }
+
+    private static List<String> parseBoneNames(long modelHandle) {
+        String json = NativeMpSyncBridge.getBoneNamesJson(modelHandle);
+        if (json == null || json.isEmpty()) {
+            return List.of();
+        }
+        try {
+            List<String> parsed = GSON.fromJson(json, STRING_LIST_TYPE);
+            return parsed == null ? List.of() : parsed;
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
+    }
+
+    private void clearRemoteOverride(Minecraft mc, RemotePeer peer) {
+        peer.hasActiveBoneOverride = false;
+        if (mc.level == null) {
+            return;
+        }
+        Player target = mc.level.getPlayerByUUID(peer.playerId);
+        if (target == null) {
+            return;
+        }
+        try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(target)) {
+            if (resolved != null) {
+                NativeMpSyncBridge.clearRemoteBoneOverrides(resolved.model().handle());
+            }
+        }
+    }
+
+    private void sendHelloIfNeeded(long nowMs, boolean force) {
+        MpSyncProtocol.Capabilities caps = buildLocalCapabilities();
+        if (!force && caps.equals(lastSentCaps) && nowMs - lastHelloSentMs < HELLO_HEARTBEAT_MS) {
+            return;
+        }
+        sendRaw(MpSyncCodec.encodeHello(caps));
+        lastSentCaps = caps;
+        lastHelloSentMs = nowMs;
+    }
+
+    private static MpSyncProtocol.Capabilities buildLocalCapabilities() {
+        int flags = MpSyncProtocol.buildFlags(
+                ConfigManager.isMpSyncEnabled(),
+                ConfigManager.isMpSyncCustomBones(),
+                ConfigManager.isMpSyncRagdoll(),
+                ConfigManager.isMpSyncMorphs(),
+                ConfigManager.isMpP2pEnabled());
+        return new MpSyncProtocol.Capabilities(
+                MpSyncProtocol.PROTOCOL_VERSION,
+                flags,
+                17.5f,
+                ConfigManager.getMpSyncRateHz(),
+                ConfigManager.getMpMaxP2pPeers());
+    }
+
+    private int countActiveP2pSlots() {
+        int count = 0;
+        for (RemotePeer peer : remotePeers.values()) {
+            if (peer.stateMachine.occupiesP2pSlot()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void updateMetrics(long nowMs) {
+        int total = 0, p2p = 0, relay = 0, probing = 0, grace = 0;
+        for (RemotePeer peer : remotePeers.values()) {
+            MpPeerStateMachine.State st = peer.stateMachine.state();
+            if (st == MpPeerStateMachine.State.IDLE) continue;
+            total++;
+            switch (st) {
+                case P2P_DIRECT -> p2p++;
+                case P2P_PROBING -> probing++;
+                case P2P_GRACE -> grace++;
+                case RELAY_ACTIVE, RELAY_ONLY -> relay++;
+                default -> { }
+            }
+        }
+        MpSyncMetrics.getInstance().updatePeerCounts(
+                ConfigManager.isMpP2pEnabled(),
+                total, p2p, relay, probing, grace,
+                ConfigManager.getMpMaxP2pPeers(),
+                -1);
+    }
+
+    private boolean isTransportAvailable() {
+        BooleanSupplier supplier = relayAvailable;
+        return supplier != null && supplier.getAsBoolean();
+    }
+
+    private void sendRaw(byte[] packet) {
+        if (packet == null || packet.length == 0 || packet.length > MpSyncProtocol.MAX_PACKET_BYTES) {
+            return;
+        }
+        Consumer<byte[]> sender = relaySender;
+        if (sender != null && isTransportAvailable()) {
+            sender.accept(packet);
+            MpSyncMetrics.getInstance().recordSent(packet.length);
+        }
+    }
+}

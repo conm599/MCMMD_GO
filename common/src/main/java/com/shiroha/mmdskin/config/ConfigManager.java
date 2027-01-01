@@ -405,7 +405,53 @@ public final class ConfigManager {
         return provider != null ? provider.getRagdollGravityMultiplier() : 1.00f;
     }
 
-    public interface IConfigProvider extends IRenderConfig, IToonConfig, IPhysicsConfig, IVRConfig, IRagdollConfig {
+    public static boolean isMpSyncEnabled() {
+        return provider == null || provider.isMpSyncEnabled();
+    }
+
+    public static boolean isMpP2pEnabled() {
+        return provider == null || provider.isMpP2pEnabled();
+    }
+
+    public static boolean isMpSyncCustomBones() {
+        return provider == null || provider.isMpSyncCustomBones();
+    }
+
+    public static boolean isMpSyncRagdoll() {
+        return provider == null || provider.isMpSyncRagdoll();
+    }
+
+    public static boolean isMpSyncMorphs() {
+        return provider == null || provider.isMpSyncMorphs();
+    }
+
+    public static int getMpMaxP2pPeers() {
+        return provider != null ? Math.clamp(provider.getMpMaxP2pPeers(), 5, 50) : 12;
+    }
+
+    public static int getMpP2pGraceSeconds() {
+        return provider != null ? Math.clamp(provider.getMpP2pGraceSeconds(), 30, 1200) : 120;
+    }
+
+    public static int getMpSyncRateHz() {
+        int hz = provider != null ? provider.getMpSyncRateHz() : 15;
+        if (hz <= 12) return 10;
+        return hz >= 18 ? 20 : 15;
+    }
+
+    public static float getMpSyncMaxDistance() {
+        float dist = provider != null ? provider.getMpSyncMaxDistance() : 48.0f;
+        return Float.isFinite(dist) ? Math.clamp(dist, 16.0f, 128.0f) : 48.0f;
+    }
+
+    public static String getMpCustomStunServers() {
+        return provider != null && provider.getMpCustomStunServers() != null
+                ? provider.getMpCustomStunServers().trim()
+                : "";
+    }
+
+    public interface IConfigProvider
+            extends IRenderConfig, IToonConfig, IPhysicsConfig, IVRConfig, IRagdollConfig, IMultiplayerConfig {
         String getMobModelReplacement(String entityTypeId);
     }
 }

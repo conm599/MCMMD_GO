@@ -1,5 +1,5 @@
 //! 负责实现模型、动画、舞台、物理、Morph 与 VR 的集中 JNI 入口。
-use jni::objects::{JByteBuffer, JClass, JFloatArray, JString};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::mem::align_of;
@@ -139,3 +139,4 @@ include!("runtime_bindings/material.rs");
 include!("runtime_bindings/morph.rs");
 include!("runtime_bindings/first_person.rs");
 include!("runtime_bindings/vr.rs");
+include!("runtime_bindings/mp_sync.rs");

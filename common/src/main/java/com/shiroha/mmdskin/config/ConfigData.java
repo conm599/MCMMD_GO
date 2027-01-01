@@ -19,7 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public class ConfigData {
-    public static final int CURRENT_SCHEMA_VERSION = 4;
+    public static final int CURRENT_SCHEMA_VERSION = 5;
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -165,6 +165,18 @@ public class ConfigData {
 
     public boolean vrEnabled = false;
     public float vrArmIKStrength = 1.0f;
+
+    // 多人联机同步（仅传输压缩骨骼/表情/16段布娃娃姿态，绝不上传 PMX/贴图文件）
+    public boolean mpSyncEnabled = true;
+    public boolean mpP2pEnabled = true;
+    public boolean mpSyncCustomBones = true;
+    public boolean mpSyncRagdoll = true;
+    public boolean mpSyncMorphs = true;
+    public int mpMaxP2pPeers = 12;
+    public int mpP2pGraceSeconds = 120;
+    public int mpSyncRateHz = 15;
+    public float mpSyncMaxDistance = 48.0f;
+    public String mpCustomStunServers = "";
 
     /** 设置界面是否展开高级选项（false=普通界面，true=高级选项全量页签）。 */
     public boolean settingsAdvancedMode = false;
@@ -352,6 +364,14 @@ public class ConfigData {
                 ? 0.0f
                 : clamp(firstPersonNeckCutOffset, -4.0f, 4.0f);
         vrArmIKStrength = !Float.isFinite(vrArmIKStrength) ? 1.0f : clamp(vrArmIKStrength, 0.0f, 1.0f);
+        mpMaxP2pPeers = Math.max(5, Math.min(50, mpMaxP2pPeers));
+        mpP2pGraceSeconds = Math.max(30, Math.min(1200, mpP2pGraceSeconds));
+        mpSyncRateHz = normalizeMpSyncRateHz(mpSyncRateHz);
+        mpSyncMaxDistance = Float.isFinite(mpSyncMaxDistance) ? clamp(mpSyncMaxDistance, 16.0f, 128.0f) : 48.0f;
+        mpCustomStunServers = mpCustomStunServers == null ? "" : mpCustomStunServers.trim();
+        if (mpCustomStunServers.length() > 512) {
+            mpCustomStunServers = mpCustomStunServers.substring(0, 512);
+        }
         globalQualityPreset = com.shiroha.mmdskin.ui.settings.SettingsPresets.QualityPreset
                 .fromId(globalQualityPreset).id();
     }
@@ -366,6 +386,13 @@ public class ConfigData {
             case "NEARBY", "SECONDS", "FOREVER" -> normalized;
             default -> "NEARBY";
         };
+    }
+
+    private static int normalizeMpSyncRateHz(int hz) {
+        if (hz <= 12) {
+            return 10;
+        }
+        return hz >= 18 ? 20 : 15;
     }
 
     /** 世界物理交互档位只接受三种取值，未知值回退到 MEDIUM。 */
@@ -496,6 +523,18 @@ public class ConfigData {
                 root.addProperty("ragdollPhysicsKeepSeconds", 5);
                 changed = true;
             }
+        }
+        if (previousVersion < 5) {
+            if (!root.has("mpSyncEnabled")) { root.addProperty("mpSyncEnabled", true); changed = true; }
+            if (!root.has("mpP2pEnabled")) { root.addProperty("mpP2pEnabled", true); changed = true; }
+            if (!root.has("mpSyncCustomBones")) { root.addProperty("mpSyncCustomBones", true); changed = true; }
+            if (!root.has("mpSyncRagdoll")) { root.addProperty("mpSyncRagdoll", true); changed = true; }
+            if (!root.has("mpSyncMorphs")) { root.addProperty("mpSyncMorphs", true); changed = true; }
+            if (!root.has("mpMaxP2pPeers")) { root.addProperty("mpMaxP2pPeers", 12); changed = true; }
+            if (!root.has("mpP2pGraceSeconds")) { root.addProperty("mpP2pGraceSeconds", 120); changed = true; }
+            if (!root.has("mpSyncRateHz")) { root.addProperty("mpSyncRateHz", 15); changed = true; }
+            if (!root.has("mpSyncMaxDistance")) { root.addProperty("mpSyncMaxDistance", 48.0); changed = true; }
+            if (!root.has("mpCustomStunServers")) { root.addProperty("mpCustomStunServers", ""); changed = true; }
         }
         changed |= root.remove("autoDownloadNearbyModels") != null;
         changed |= root.remove("autoDownloadRadius") != null;
