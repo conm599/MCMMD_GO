@@ -1232,5 +1232,15 @@
   "gui.mmdskin.action_wheel.source.model_named": "Model Exclusive (%s)",
   "gui.mmdskin.anim_select.prefix.new": "[New] ",
   "gui.mmdskin.anim_select.prefix.old": "[Old] ",
-  "gui.mmdskin.anim_select.prefix.custom": "[Custom] "
+  "gui.mmdskin.anim_select.prefix.custom": "[Custom] ",
+  "mmdskin.settings.ui.mob_cat_all": "All",
+  "mmdskin.settings.ui.mob_cat_monster": "Hostile",
+  "mmdskin.settings.ui.mob_cat_creature": "Friendly",
+  "mmdskin.settings.ui.mob_cat_aquatic": "Aquatic",
+  "mmdskin.settings.ui.mob_cat_ambient": "Ambient",
+  "mmdskin.settings.ui.mob_cat_misc": "Utility/Golems",
+  "mmdskin.settings.ui.mob_group_replaced": "Replaced",
+  "mmdskin.settings.ui.mob_toggle_modded": "Modded (%d)",
+  "mmdskin.settings.ui.mob_filter_empty": "No matching mobs",
+  "mmdskin.settings.ui.mob_filter_empty_hint": "Try another keyword, switch category, or enable Modded."
 }

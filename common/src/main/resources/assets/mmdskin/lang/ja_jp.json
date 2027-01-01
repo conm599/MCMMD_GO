@@ -1232,5 +1232,15 @@
   "gui.mmdskin.action_wheel.source.model_named": "モデル専用 (%s)",
   "gui.mmdskin.anim_select.prefix.new": "[新] ",
   "gui.mmdskin.anim_select.prefix.old": "[旧] ",
-  "gui.mmdskin.anim_select.prefix.custom": "[カスタム] "
+  "gui.mmdskin.anim_select.prefix.custom": "[カスタム] ",
+  "mmdskin.settings.ui.mob_cat_all": "すべて",
+  "mmdskin.settings.ui.mob_cat_monster": "敵対",
+  "mmdskin.settings.ui.mob_cat_creature": "友好",
+  "mmdskin.settings.ui.mob_cat_aquatic": "水生",
+  "mmdskin.settings.ui.mob_cat_ambient": "環境",
+  "mmdskin.settings.ui.mob_cat_misc": "村人・ゴーレム等",
+  "mmdskin.settings.ui.mob_group_replaced": "置換済み",
+  "mmdskin.settings.ui.mob_toggle_modded": "MOD 含む (%d)",
+  "mmdskin.settings.ui.mob_filter_empty": "一致するモブがありません",
+  "mmdskin.settings.ui.mob_filter_empty_hint": "別のキーワード、分類、または「MOD 含む」を試してください。"
 }
