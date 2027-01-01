@@ -36,6 +36,10 @@ public final class MpSyncClientManager {
     // 超时必须显著大于关键帧间隔（3×1.5s），避免发送端静止无增量包时每 0.6s 误清覆盖闪烁回初始姿态
     private static final long REMOTE_POSE_TIMEOUT_MS = 4_500L;
     private static final long HELLO_HEARTBEAT_MS = 5_000L;
+    // 渲染帧指数平滑响应系数（18/s → ~90% 收敛耗时 ~125ms，60/120/144 FPS 下消除 15Hz 阶梯卡顿）
+    private static final float SMOOTH_RESPONSE_PER_SEC = 18.0f;
+    // 单帧大角度跳变阈值（|dot| < 0.20 即 > ~157°）直接瞬切，防止瞬移/切模型拉扯穿模
+    private static final float SNAP_QUAT_ABS_DOT = 0.20f;
 
     /** 与 rust_engine::ragdoll::spec::BODY_PARTS 顺序严格一致的 16 段主骨候选名。 */
     private static final String[][] RAGDOLL_BODY_BONE_CANDIDATES = {
@@ -70,6 +74,10 @@ public final class MpSyncClientManager {
         volatile boolean hasActiveBoneOverride;
         // 接收端合并表（targetBoneIdx -> float[8]）：关键帧重置、增量帧按骨合并，避免 Rust 侧被小增量包全量冲掉
         final Map<Integer, float[]> mergedBonePoses = new HashMap<>();
+        // 渲染帧平滑插值缓存（targetBoneIdx -> float[8]），消除低频网络包的阶梯掉帧感
+        final Map<Integer, float[]> smoothedBonePoses = new HashMap<>();
+        int[] scratchOutIdx = new int[0];
+        float[] scratchOutPoses8 = new float[0];
 
         RemotePeer(UUID playerId) {
             this.playerId = playerId;
@@ -228,12 +236,29 @@ public final class MpSyncClientManager {
         }
 
         updateMetrics(nowMs);
+    }
 
+    /**
+     * 每渲染帧调用（60/120/144 Hz）：
+     * 1. 高频排空 P2P 加密 UDP 事件（将延迟从 50ms tick 抖动压到 1 帧）；
+     * 2. 按精确毫秒间隔发送姿态（消除 20 TPS 拍频导致的 15Hz -> 10Hz 掉帧）；
+     * 3. 对所有远端玩家执行最短路径四元数 nlerp + 根骨 lerp 插值。
+     */
+    public void onRenderFrame(Minecraft mc, float deltaSeconds) {
+        if (mc == null || mc.player == null || mc.level == null) {
+            return;
+        }
+        if (!isTransportAvailable()) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        p2pCoordinator.poll(nowMs, p2pCallback);
+        smoothRemotePeers(mc, deltaSeconds);
+
+        MpSyncProtocol.Capabilities localCaps = buildLocalCapabilities();
         if (!localCaps.syncEnabled()) {
             return;
         }
-
-        // 仅当附近至少有一个双方互开的远端玩家时才采样与发送，无人时 0 开销
         boolean hasEligiblePeer = false;
         for (RemotePeer peer : remotePeers.values()) {
             if (peer.stateMachine.shouldSendPoseTraffic() && localCaps.canSyncWith(peer.caps)) {
@@ -244,7 +269,6 @@ public final class MpSyncClientManager {
         if (!hasEligiblePeer) {
             return;
         }
-
         // 第一人称下渲染器推进的是 Usage.FIRST_PERSON 模型，Usage.ENTITY 句柄会冻结在 A-Pose/旧帧；
         // 因此优先采样正在活跃渲染的第一人称句柄，第三人称再回落 PlayerModelResolver (Usage.ENTITY)。
         long fpHandle = resolveActiveFirstPersonHandle();
@@ -257,6 +281,105 @@ public final class MpSyncClientManager {
                 return;
             }
             sampleAndSendLocalModel(nowMs, resolved.model().handle(), localCaps);
+        }
+    }
+
+    private void smoothRemotePeers(Minecraft mc, float deltaSeconds) {
+        if (remotePeers.isEmpty() || mc.level == null || !ConfigManager.isMpSyncCustomBones()) {
+            return;
+        }
+        float clampedDt = Float.isFinite(deltaSeconds) ? Math.clamp(deltaSeconds, 0.0f, 0.1f) : 0.0f;
+        float alpha = clampedDt <= 0.0f ? 1.0f : (float) (1.0 - Math.exp(-SMOOTH_RESPONSE_PER_SEC * clampedDt));
+        for (RemotePeer peer : remotePeers.values()) {
+            if (!peer.hasActiveBoneOverride || peer.mergedBonePoses.isEmpty() || !peer.caps.customBones()) {
+                continue;
+            }
+            Player target = mc.level.getPlayerByUUID(peer.playerId);
+            if (target == null) {
+                continue;
+            }
+            try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(target)) {
+                if (resolved == null) {
+                    continue;
+                }
+                long targetHandle = resolved.model().handle();
+                if (targetHandle != peer.cachedTargetModelHandle) {
+                    continue;
+                }
+                int count = peer.mergedBonePoses.size();
+                if (peer.scratchOutIdx.length < count) {
+                    peer.scratchOutIdx = new int[count];
+                    peer.scratchOutPoses8 = new float[count * 8];
+                }
+                int slot = 0;
+                for (Map.Entry<Integer, float[]> entry : peer.mergedBonePoses.entrySet()) {
+                    Integer boneIdx = entry.getKey();
+                    float[] targetPose = entry.getValue();
+                    float[] curPose = peer.smoothedBonePoses.get(boneIdx);
+                    if (curPose == null) {
+                        curPose = targetPose.clone();
+                        peer.smoothedBonePoses.put(boneIdx, curPose);
+                    } else {
+                        smoothPose8InPlace(curPose, targetPose, alpha);
+                    }
+                    peer.scratchOutIdx[slot] = boneIdx;
+                    System.arraycopy(curPose, 0, peer.scratchOutPoses8, slot * 8, 8);
+                    slot++;
+                }
+                NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, peer.scratchOutIdx, peer.scratchOutPoses8, slot);
+            }
+        }
+    }
+
+    static void smoothPose8InPlace(float[] current, float[] target, float alpha) {
+        if (alpha >= 0.999f) {
+            System.arraycopy(target, 0, current, 0, 8);
+            return;
+        }
+        // 根骨平移线性插值
+        if (target[3] > 0.5f && current[3] > 0.5f) {
+            current[0] += (target[0] - current[0]) * alpha;
+            current[1] += (target[1] - current[1]) * alpha;
+            current[2] += (target[2] - current[2]) * alpha;
+        } else {
+            current[0] = target[0];
+            current[1] = target[1];
+            current[2] = target[2];
+        }
+        current[3] = target[3];
+
+        // 最短路径四元数 nlerp（点积为负时翻转符号避免绕远路旋转）
+        float qx = target[4], qy = target[5], qz = target[6], qw = target[7];
+        float dot = current[4] * qx + current[5] * qy + current[6] * qz + current[7] * qw;
+        if (Math.abs(dot) < SNAP_QUAT_ABS_DOT) {
+            current[4] = qx;
+            current[5] = qy;
+            current[6] = qz;
+            current[7] = qw;
+            return;
+        }
+        if (dot < 0.0f) {
+            qx = -qx;
+            qy = -qy;
+            qz = -qz;
+            qw = -qw;
+        }
+        float rx = current[4] + (qx - current[4]) * alpha;
+        float ry = current[5] + (qy - current[5]) * alpha;
+        float rz = current[6] + (qz - current[6]) * alpha;
+        float rw = current[7] + (qw - current[7]) * alpha;
+        float lenSq = rx * rx + ry * ry + rz * rz + rw * rw;
+        if (lenSq > 1e-8f && Float.isFinite(lenSq)) {
+            float invLen = (float) (1.0 / Math.sqrt(lenSq));
+            current[4] = rx * invLen;
+            current[5] = ry * invLen;
+            current[6] = rz * invLen;
+            current[7] = rw * invLen;
+        } else {
+            current[4] = qx;
+            current[5] = qy;
+            current[6] = qz;
+            current[7] = qw;
         }
     }
 
@@ -328,6 +451,7 @@ public final class MpSyncClientManager {
                     if (peer.dictHash != dict.dictHash()) {
                         peer.lastPoseSeq = -1;
                         peer.mergedBonePoses.clear();
+                        peer.smoothedBonePoses.clear();
                         peer.dictHash = dict.dictHash();
                         peer.dictNames = dict.boneNames();
                         peer.cachedTargetModelHandle = 0L; // 仅在字典真变化时重建映射，避免心跳重放清掉合并姿态表
@@ -546,17 +670,28 @@ public final class MpSyncClientManager {
                 };
                 peer.mergedBonePoses.put(map[di], pose8);
             }
+            if (frame.keyframe()) {
+                peer.smoothedBonePoses.keySet().retainAll(peer.mergedBonePoses.keySet());
+            }
             if (!peer.mergedBonePoses.isEmpty()) {
-                int count = peer.mergedBonePoses.size();
-                int[] outIdx = new int[count];
-                float[] outPoses8 = new float[count * 8];
-                int slot = 0;
-                for (Map.Entry<Integer, float[]> entry : peer.mergedBonePoses.entrySet()) {
-                    outIdx[slot] = entry.getKey();
-                    System.arraycopy(entry.getValue(), 0, outPoses8, slot * 8, 8);
-                    slot++;
+                // 仅在首帧建立覆盖时立即下发，避免覆盖掉渲染帧正在平滑插值的中间姿态
+                if (!peer.hasActiveBoneOverride) {
+                    int count = peer.mergedBonePoses.size();
+                    if (peer.scratchOutIdx.length < count) {
+                        peer.scratchOutIdx = new int[count];
+                        peer.scratchOutPoses8 = new float[count * 8];
+                    }
+                    peer.smoothedBonePoses.clear();
+                    int slot = 0;
+                    for (Map.Entry<Integer, float[]> entry : peer.mergedBonePoses.entrySet()) {
+                        float[] copy = entry.getValue().clone();
+                        peer.smoothedBonePoses.put(entry.getKey(), copy);
+                        peer.scratchOutIdx[slot] = entry.getKey();
+                        System.arraycopy(copy, 0, peer.scratchOutPoses8, slot * 8, 8);
+                        slot++;
+                    }
+                    NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, peer.scratchOutIdx, peer.scratchOutPoses8, slot);
                 }
-                NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, outIdx, outPoses8, count);
                 peer.hasActiveBoneOverride = true;
             }
             peer.lastPoseSeq = frame.seq();
@@ -759,6 +894,7 @@ public final class MpSyncClientManager {
         }
         peer.morphNameToIndex = morphMap;
         peer.mergedBonePoses.clear();
+        peer.smoothedBonePoses.clear();
         peer.cachedTargetModelHandle = targetHandle;
     }
 
@@ -778,6 +914,7 @@ public final class MpSyncClientManager {
     private void clearRemoteOverride(Minecraft mc, RemotePeer peer) {
         peer.hasActiveBoneOverride = false;
         peer.mergedBonePoses.clear();
+        peer.smoothedBonePoses.clear();
         if (mc.level == null) {
             return;
         }

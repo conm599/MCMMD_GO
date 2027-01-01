@@ -117,4 +117,29 @@ class MpEndToEndSyncTest {
         assertTrue(hostInbox.stream().anyMatch(p -> MpSyncProtocol.peekType(p) == MpSyncProtocol.TYPE_PEER_RESET));
         assertFalse(server.getCapabilities(GUEST).syncEnabled());
     }
+
+    @Test
+    void smoothPoseInterpolatesShortestPathAndSnapsOnLargeJump() {
+        // 正常平移 + 小角度旋转插值（且目标四元数取反时必须走最短路径，不能倒转）
+        float[] cur = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        float angle = (float) Math.toRadians(30.0);
+        float s = (float) Math.sin(angle * 0.5f);
+        float c = (float) Math.cos(angle * 0.5f);
+        // 故意翻转符号模拟 double-cover，必须依然走最短弧
+        float[] target = {10.0f, -4.0f, 2.0f, 1.0f, 0.0f, 0.0f, -s, -c};
+        MpSyncClientManager.smoothPose8InPlace(cur, target, 0.5f);
+        assertEquals(5.0f, cur[0], 1e-4f);
+        assertEquals(-2.0f, cur[1], 1e-4f);
+        assertEquals(1.0f, cur[2], 1e-4f);
+        assertTrue(cur[7] > 0.98f, "Shortest-path nlerp must stay near +w hemisphere, got " + cur[7]);
+        float len = (float) Math.sqrt(cur[4] * cur[4] + cur[5] * cur[5] + cur[6] * cur[6] + cur[7] * cur[7]);
+        assertEquals(1.0f, len, 1e-4f);
+
+        // 接近 180° 瞬移/大幅跳变直接吸附到目标
+        float[] jumpCur = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        float[] jumpTarget = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+        MpSyncClientManager.smoothPose8InPlace(jumpCur, jumpTarget, 0.2f);
+        assertEquals(1.0f, jumpCur[5], 1e-4f);
+        assertEquals(0.0f, jumpCur[7], 1e-4f);
+    }
 }
