@@ -111,6 +111,16 @@ jar {
 	from("${rootProject.projectDir}/UPSTREAM_MIT_LICENSE") {
 		rename { "${it}_${base.archivesName.get()}"}
 	}
+	from("${rootProject.projectDir}/NOTICE") {
+		rename { "${it}_${base.archivesName.get()}"}
+	}
+	from("${rootProject.projectDir}/THIRD_PARTY_LICENSES.md") {
+		rename { "THIRD_PARTY_LICENSES_${base.archivesName.get()}.md" }
+	}
+	from("${rootProject.projectDir}/rust_engine/deps/libjuice/LICENSE") {
+		into 'META-INF/licenses'
+		rename { 'libjuice_MPL-2.0_LICENSE' }
+	}
 }
 
 sourceSets {
