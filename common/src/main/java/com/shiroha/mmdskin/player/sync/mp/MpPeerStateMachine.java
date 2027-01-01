@@ -171,7 +171,8 @@ public final class MpPeerStateMachine {
         int idx = Math.min(consecutiveProbeFailures, RETRY_BACKOFF_MS.length - 1);
         consecutiveProbeFailures++;
         retryAfterMs = nowMs + RETRY_BACKOFF_MS[idx];
-        state = State.RELAY_ONLY;
+        resetP2pTimers();
+        state = (state == State.P2P_GRACE) ? State.IDLE : State.RELAY_ONLY;
     }
 
     public Action onDisconnect() {

@@ -28,7 +28,7 @@ public final class MpStunProber {
     public record StunEndpoint(String host, int port, long rttMs, boolean fromGameServer) {
     }
 
-    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(4, r -> {
+    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(6, r -> {
         Thread t = new Thread(r, "mmdskin-stun-probe");
         t.setDaemon(true);
         return t;
@@ -97,28 +97,35 @@ public final class MpStunProber {
                     }
                 }
 
-                // 优先级 2：自定义 STUN + 国内默认实测池并发探活，选延迟最低的可用节点
+                // 优先级 2：自定义 STUN + 国内默认实测池并发探活；拿到首个可用响应后最多再等 180ms 择优即返回，避免被超时节点拖慢
                 List<StunEndpoint> candidates = new ArrayList<>();
                 candidates.addAll(parseServerList(customCsv));
                 candidates.addAll(parseServerList(defaultCsv));
                 if (candidates.isEmpty()) {
                     return null;
                 }
+                java.util.concurrent.CountDownLatch firstHit = new java.util.concurrent.CountDownLatch(1);
                 List<CompletableFuture<StunEndpoint>> futures = new ArrayList<>(candidates.size());
                 for (StunEndpoint c : candidates) {
                     futures.add(CompletableFuture.supplyAsync(() -> {
                         long rtt = probeOnce(c.host(), c.port(), PROBE_TIMEOUT_MS);
-                        return rtt >= 0L ? new StunEndpoint(c.host(), c.port(), rtt, false) : null;
+                        if (rtt >= 0L) {
+                            firstHit.countDown();
+                            return new StunEndpoint(c.host(), c.port(), rtt, false);
+                        }
+                        return null;
                     }, PROBE_EXECUTOR));
                 }
+                try {
+                    if (firstHit.await(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                        Thread.sleep(180L);
+                    }
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
                 StunEndpoint best = futures.stream()
-                        .map(f -> {
-                            try {
-                                return f.get(PROBE_TIMEOUT_MS + 400L, TimeUnit.MILLISECONDS);
-                            } catch (Exception ignored) {
-                                return null;
-                            }
-                        })
+                        .filter(CompletableFuture::isDone)
+                        .map(f -> f.getNow(null))
                         .filter(e -> e != null)
                         .min(Comparator.comparingLong(StunEndpoint::rttMs))
                         .orElse(null);

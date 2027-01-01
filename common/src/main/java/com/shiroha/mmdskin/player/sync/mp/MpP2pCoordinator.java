@@ -13,6 +13,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * 客户端 P2P 网状直连协调器（基于裁剪版 {@code libjuice} + JDK 内置 AES-256-GCM）。
@@ -20,6 +22,10 @@ import java.util.function.Consumer;
  * <p>信令走 MC 服务端定向转发（{@link MpSyncProtocol#TYPE_P2P_SIGNAL}），永不向无关玩家暴露候选地址。
  */
 public final class MpP2pCoordinator {
+    private static final Logger LOGGER = LogManager.getLogger();
+    private static final long UNVERIFIED_PING_RETRY_MS = 500L;
+    private static final long VERIFIED_PING_REFRESH_MS = 5_000L;
+    private static final long DEAD_PEER_TIMEOUT_MS = 15_000L;
     // 定向信令子类型
     public static final byte SUB_OFFER = 1;
     public static final byte SUB_ANSWER = 2;
@@ -45,6 +51,8 @@ public final class MpP2pCoordinator {
         volatile boolean verified;
         volatile boolean iceConnected;
         volatile long lastRttMs = -1L;
+        volatile long lastPingSentMs;
+        volatile long lastPongReceivedMs;
 
         Session(UUID peerId, long agentId) {
             this.peerId = peerId;
@@ -54,9 +62,13 @@ public final class MpP2pCoordinator {
 
     private final MpStunProber stunProber = new MpStunProber();
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentLinkedQueue<PendingProbe> pendingProbes =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
     private volatile Consumer<byte[]> signalSender;
     private volatile String serverHost;
     private volatile int serverStunPort;
+
+    private record PendingProbe(UUID peerId, String stunHost, int stunPort) {}
 
     public void bindSignalSender(Consumer<byte[]> sender) {
         this.signalSender = sender;
@@ -118,29 +130,41 @@ public final class MpP2pCoordinator {
         ).thenAccept(endpoint -> {
             String host = endpoint != null ? endpoint.host() : null;
             int port = endpoint != null ? endpoint.port() : 0;
-            long agentId = NativeMpP2pBridge.createAgent(host, port);
-            if (agentId <= 0L) {
-                return;
+            pendingProbes.offer(new PendingProbe(peerId, host, port));
+        });
+    }
+
+    private void startPendingProbes() {
+        PendingProbe pending;
+        while ((pending = pendingProbes.poll()) != null) {
+            if (sessions.containsKey(pending.peerId())) {
+                continue;
             }
-            Session s = new Session(peerId, agentId);
+            long agentId = NativeMpP2pBridge.createAgent(pending.stunHost(), pending.stunPort());
+            if (agentId <= 0L) {
+                continue;
+            }
+            Session s = new Session(pending.peerId(), agentId);
             byte[] key = MpP2pCrypto.generateSessionKey();
             s.crypto = new MpP2pCrypto(key);
-            if (sessions.putIfAbsent(peerId, s) != null) {
+            if (sessions.putIfAbsent(pending.peerId(), s) != null) {
                 NativeMpP2pBridge.destroyAgent(agentId);
-                return;
+                continue;
             }
             String sdp = NativeMpP2pBridge.getLocalDescription(agentId);
             if (sdp == null || sdp.isEmpty()) {
-                teardown(peerId, false);
-                return;
+                teardown(pending.peerId(), false);
+                continue;
             }
             byte[] sdpBytes = sdp.getBytes(StandardCharsets.UTF_8);
             byte[] body = new byte[MpP2pCrypto.KEY_BYTES + sdpBytes.length];
             System.arraycopy(key, 0, body, 0, MpP2pCrypto.KEY_BYTES);
             System.arraycopy(sdpBytes, 0, body, MpP2pCrypto.KEY_BYTES, sdpBytes.length);
-            sendSignal(peerId, SUB_OFFER, body);
+            sendSignal(pending.peerId(), SUB_OFFER, body);
             NativeMpP2pBridge.gatherCandidates(agentId);
-        });
+            LOGGER.info("[联机P2P] 已向 {} 发起 OFFER (stun={}:{})",
+                    pending.peerId(), pending.stunHost(), pending.stunPort());
+        }
     }
 
     public void handleSignal(UUID senderId, byte[] packet, Callback callback) {
@@ -175,20 +199,28 @@ public final class MpP2pCoordinator {
                 s.crypto = new MpP2pCrypto(key);
                 sessions.put(senderId, s);
                 if (!NativeMpP2pBridge.setRemoteDescription(agentId, remoteSdp)) {
+                    LOGGER.warn("[联机P2P] setRemoteDescription(OFFER) 失败，回退中转 peer={}", senderId);
                     teardown(senderId, true);
+                    callback.onDirectFailed(senderId, System.currentTimeMillis());
                     return;
                 }
                 String answerSdp = NativeMpP2pBridge.getLocalDescription(agentId);
                 if (answerSdp != null && !answerSdp.isEmpty()) {
                     sendSignal(senderId, SUB_ANSWER, answerSdp.getBytes(StandardCharsets.UTF_8));
                     NativeMpP2pBridge.gatherCandidates(agentId);
+                    LOGGER.info("[联机P2P] 已向 {} 回复 ANSWER", senderId);
                 }
             }
             case SUB_ANSWER -> {
                 Session s = sessions.get(senderId);
                 if (s != null) {
                     String answerSdp = new String(body, StandardCharsets.UTF_8);
-                    NativeMpP2pBridge.setRemoteDescription(s.agentId, answerSdp);
+                    boolean ok = NativeMpP2pBridge.setRemoteDescription(s.agentId, answerSdp);
+                    if (!ok) {
+                        LOGGER.warn("[联机P2P] setRemoteDescription(ANSWER) 失败，回退中转 peer={}", senderId);
+                        teardown(senderId, true);
+                        callback.onDirectFailed(senderId, System.currentTimeMillis());
+                    }
                 }
             }
             case SUB_CANDIDATE -> {
@@ -203,12 +235,17 @@ public final class MpP2pCoordinator {
                     NativeMpP2pBridge.setRemoteGatheringDone(s.agentId);
                 }
             }
-            case SUB_TEARDOWN -> teardown(senderId, false);
+            case SUB_TEARDOWN -> {
+                LOGGER.info("[联机P2P] 收到对端 {} 的拆除通知，降级回中转", senderId);
+                teardown(senderId, false);
+                callback.onDirectFailed(senderId, System.currentTimeMillis());
+            }
             default -> { }
         }
     }
 
     public void poll(long nowMs, Callback callback) {
+        startPendingProbes();
         if (sessions.isEmpty()) {
             return;
         }
@@ -224,15 +261,34 @@ public final class MpP2pCoordinator {
                             || sc.state() == NativeMpP2pBridge.STATE_COMPLETED) {
                         if (!s.iceConnected) {
                             s.iceConnected = true;
-                            sendPing(s);
+                            s.lastPongReceivedMs = nowMs;
+                            LOGGER.info("[联机P2P] ICE 已连通 peer={} state={}，发送加密 Ping 验证", s.peerId, sc.state());
+                            sendPing(s, nowMs);
                         }
                     } else if (sc.state() == NativeMpP2pBridge.STATE_FAILED) {
+                        LOGGER.warn("[联机P2P] ICE 连接失败 peer={}，回退中转", s.peerId);
                         teardown(s.peerId, false);
                         callback.onDirectFailed(s.peerId, nowMs);
                         break;
                     }
                 } else if (ev instanceof NativeMpP2pBridge.P2pEvent.Data d) {
                     handleEncryptedPacket(s, d.bytes(), nowMs, callback);
+                }
+            }
+            if (!sessions.containsKey(s.peerId)) {
+                continue;
+            }
+            if (s.iceConnected) {
+                if (!s.verified && nowMs - s.lastPingSentMs >= UNVERIFIED_PING_RETRY_MS) {
+                    sendPing(s, nowMs);
+                } else if (s.verified && nowMs - s.lastPingSentMs >= VERIFIED_PING_REFRESH_MS) {
+                    sendPing(s, nowMs);
+                }
+                if (s.verified && s.lastPongReceivedMs > 0L
+                        && nowMs - s.lastPongReceivedMs >= DEAD_PEER_TIMEOUT_MS) {
+                    LOGGER.warn("[联机P2P] 对端 {} 超过 15s 未响应加密 Pong，回退中转", s.peerId);
+                    teardown(s.peerId, true);
+                    callback.onDirectFailed(s.peerId, nowMs);
                 }
             }
         }
@@ -256,8 +312,10 @@ public final class MpP2pCoordinator {
             long sentNanos = ByteBuffer.wrap(plain, 1, 8).order(ByteOrder.BIG_ENDIAN).getLong();
             long rttMs = Math.max(0L, (System.nanoTime() - sentNanos) / 1_000_000L);
             s.lastRttMs = s.lastRttMs < 0L ? rttMs : (s.lastRttMs * 3 + rttMs) / 4;
+            s.lastPongReceivedMs = nowMs;
             if (!s.verified) {
                 s.verified = true;
+                LOGGER.info("[联机P2P] 加密直连验证成功 peer={} rtt={}ms", s.peerId, s.lastRttMs);
                 callback.onDirectVerified(s.peerId, nowMs);
             }
         } else if (frameType == FRAME_DATA && plain.length > 1) {
@@ -268,6 +326,11 @@ public final class MpP2pCoordinator {
     }
 
     private void sendPing(Session s) {
+        sendPing(s, System.currentTimeMillis());
+    }
+
+    private void sendPing(Session s, long nowMs) {
+        s.lastPingSentMs = nowMs;
         ByteBuffer ping = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN);
         ping.put(FRAME_PING);
         ping.putLong(System.nanoTime());
@@ -288,6 +351,7 @@ public final class MpP2pCoordinator {
     }
 
     public void clear() {
+        pendingProbes.clear();
         for (UUID peerId : sessions.keySet()) {
             teardown(peerId, false);
         }
@@ -298,7 +362,10 @@ public final class MpP2pCoordinator {
         Consumer<byte[]> sender = signalSender;
         if (sender == null) return;
         int len = 18 + body.length;
-        if (len > MpSyncProtocol.MAX_PACKET_BYTES) return;
+        if (len > MpSyncProtocol.MAX_PACKET_BYTES) {
+            LOGGER.warn("[联机P2P] 信令包超限丢弃 subType={} len={}", subType, len);
+            return;
+        }
         ByteBuffer buf = ByteBuffer.allocate(len).order(ByteOrder.BIG_ENDIAN);
         buf.put(MpSyncProtocol.TYPE_P2P_SIGNAL);
         buf.putLong(targetId.getMostSignificantBits());

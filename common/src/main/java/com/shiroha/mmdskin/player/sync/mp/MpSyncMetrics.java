@@ -122,7 +122,8 @@ public final class MpSyncMetrics {
     public Snapshot snapshot() {
         long now = System.currentTimeMillis();
         long elapsed = now - lastRollMs;
-        if (elapsed >= 500L) {
+        // 与 1.5s 关键帧周期对齐，避免静止等待时带宽读数在 0 与峰值之间频繁闪烁
+        if (elapsed >= 1_500L) {
             double scale = 1000.0 / elapsed;
             txBytesPerSec = Math.round(txBytesWindow.getAndSet(0L) * scale);
             rxBytesPerSec = Math.round(rxBytesWindow.getAndSet(0L) * scale);

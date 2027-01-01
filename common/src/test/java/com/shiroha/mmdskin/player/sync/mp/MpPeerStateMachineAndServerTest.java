@@ -81,6 +81,17 @@ class MpPeerStateMachineAndServerTest {
         sm.onProbeSucceeded(afterBackoff + 100L);
         assertEquals(MpPeerStateMachine.Action.TEARDOWN_P2P, sm.update(afterBackoff + 200L, false, true, true, 1, 50, 1200));
         assertEquals(MpPeerStateMachine.State.IDLE, sm.state());
+
+        // 再次重连后模拟对端发来 SUB_TEARDOWN（触发 onProbeFailed），必须立刻降级回 RELAY_ONLY，不能死锁在 P2P_DIRECT
+        long thirdTry = afterBackoff + 70_000L;
+        assertEquals(MpPeerStateMachine.Action.NONE, sm.update(thirdTry, true, true, true, 0, 50, 1200));
+        assertEquals(MpPeerStateMachine.State.RELAY_ACTIVE, sm.state());
+        assertEquals(MpPeerStateMachine.Action.START_P2P_PROBE, sm.update(thirdTry + 50L, true, true, true, 0, 50, 1200));
+        sm.onProbeSucceeded(thirdTry + 150L);
+        assertEquals(MpPeerStateMachine.State.P2P_DIRECT, sm.state());
+        sm.onProbeFailed(thirdTry + 500L);
+        assertEquals(MpPeerStateMachine.State.RELAY_ONLY, sm.state());
+        assertFalse(sm.shouldUseDirectP2pForData());
     }
 
     @Test
