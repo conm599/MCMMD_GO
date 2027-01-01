@@ -140,3 +140,4 @@ include!("runtime_bindings/morph.rs");
 include!("runtime_bindings/first_person.rs");
 include!("runtime_bindings/vr.rs");
 include!("runtime_bindings/mp_sync.rs");
+include!("runtime_bindings/mp_p2p.rs");

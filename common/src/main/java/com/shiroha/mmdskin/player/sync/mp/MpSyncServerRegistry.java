@@ -57,6 +57,10 @@ public final class MpSyncServerRegistry {
             handleHello(sender, data, nowMs, senderFn);
             return;
         }
+        if (type == MpSyncProtocol.TYPE_P2P_SIGNAL) {
+            handleDirectedSignal(sender, data, senderFn);
+            return;
+        }
         if (!MpSyncProtocol.isRelayableType(type)) {
             return;
         }
@@ -121,6 +125,23 @@ public final class MpSyncServerRegistry {
                 }
             }
         }
+    }
+
+    private void handleDirectedSignal(UUID sender, byte[] data, PacketSender senderFn) {
+        UUID target = MpP2pCoordinator.extractSignalTarget(data);
+        if (target == null || target.equals(sender)) {
+            return;
+        }
+        PeerEntry senderEntry = peers.get(sender);
+        PeerEntry targetEntry = peers.get(target);
+        if (senderEntry == null || targetEntry == null) {
+            return;
+        }
+        if (!senderEntry.caps.canP2pWith(targetEntry.caps)) {
+            return;
+        }
+        // 仅定向转发给目标玩家，绝不广播给无关第三方（保护候选 IP 隐私）
+        senderFn.send(target, sender, data);
     }
 
     private void broadcastToEligible(UUID sender, MpSyncProtocol.Capabilities senderCaps,

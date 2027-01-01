@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.neoforge.network.MmdMpSyncPayload;
 import com.shiroha.mmdskin.neoforge.network.MmdSkinPayload;
 import com.shiroha.mmdskin.neoforge.stage.NeoForgeStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ViewpointSyncState;
+import com.shiroha.mmdskin.player.sync.mp.MpStunResponder;
 import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
 import com.shiroha.mmdskin.player.sync.mp.MpSyncServerRegistry;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
@@ -44,6 +45,7 @@ import org.apache.logging.log4j.Logger;
 public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
     private static final MpSyncServerRegistry MP_SYNC_REGISTRY = new MpSyncServerRegistry();
+    private static final MpStunResponder DEDICATED_STUN_RESPONDER = new MpStunResponder();
     private static final double MP_SYNC_MAX_DIST_SQ = 128.0 * 128.0;
     private static final Identifier BLOCK_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_block_reach");
@@ -53,6 +55,17 @@ public class MmdSkinRegisterCommon {
     public static void register() {
         // 玩家退出：清理模型登记表与舞台会话
         NeoForge.EVENT_BUS.addListener(MmdSkinRegisterCommon::onPlayerLoggedOut);
+        NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.event.server.ServerStartedEvent e) -> {
+                    if (e.getServer().isDedicatedServer()) {
+                        DEDICATED_STUN_RESPONDER.start(0);
+                    }
+                });
+        NeoForge.EVENT_BUS.addListener(
+                (net.neoforged.neoforge.event.server.ServerStoppingEvent e) -> {
+                    DEDICATED_STUN_RESPONDER.close();
+                    MP_SYNC_REGISTRY.clear();
+                });
     }
 
     public static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {

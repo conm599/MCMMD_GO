@@ -249,6 +249,26 @@ final class NativeBindings {
 
     static native int GetEffectiveMorphWeights(long modelHandle, float[] outWeights);
 
+    static native long P2pCreateAgent(String stunHost, int stunPort);
+
+    static native void P2pDestroyAgent(long agentId);
+
+    static native String P2pGetLocalDescription(long agentId);
+
+    static native boolean P2pGatherCandidates(long agentId);
+
+    static native boolean P2pSetRemoteDescription(long agentId, String sdp);
+
+    static native boolean P2pAddRemoteCandidate(long agentId, String candidate);
+
+    static native boolean P2pSetRemoteGatheringDone(long agentId);
+
+    static native boolean P2pSend(long agentId, byte[] data);
+
+    static native int P2pGetState(long agentId);
+
+    static native byte[] P2pDrainEvents(long agentId, int maxEvents);
+
     private NativeBindings() {
     }
 }

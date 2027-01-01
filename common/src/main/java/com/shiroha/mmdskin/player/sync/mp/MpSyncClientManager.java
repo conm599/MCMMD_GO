@@ -74,6 +74,31 @@ public final class MpSyncClientManager {
     private final Map<UUID, RemotePeer> remotePeers = new ConcurrentHashMap<>();
     private final Map<Integer, MpSyncCodec.RagdollStart> remoteRagdollStarts = new ConcurrentHashMap<>();
     private final Map<Integer, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> remotePlayerActiveCorpse = new ConcurrentHashMap<>();
+    private final Map<Long, int[]> cachedRagdollBoneMaps = new ConcurrentHashMap<>();
+    private final MpP2pCoordinator p2pCoordinator = new MpP2pCoordinator();
+    private final MpP2pCoordinator.Callback p2pCallback = new MpP2pCoordinator.Callback() {
+        @Override
+        public void onDirectVerified(UUID peerId, long nowMs) {
+            RemotePeer peer = remotePeers.get(peerId);
+            if (peer != null) {
+                peer.stateMachine.onProbeSucceeded(nowMs);
+            }
+        }
+
+        @Override
+        public void onDirectFailed(UUID peerId, long nowMs) {
+            RemotePeer peer = remotePeers.get(peerId);
+            if (peer != null) {
+                peer.stateMachine.onProbeFailed(nowMs);
+            }
+        }
+
+        @Override
+        public void onDecryptedData(UUID peerId, byte[] mpSyncPayload) {
+            handleIncoming(peerId, mpSyncPayload);
+        }
+    };
 
     private volatile Consumer<byte[]> relaySender;
     private volatile BooleanSupplier relayAvailable;
@@ -109,6 +134,11 @@ public final class MpSyncClientManager {
     public void bindTransport(BooleanSupplier available, Consumer<byte[]> sender) {
         this.relayAvailable = available;
         this.relaySender = sender;
+        this.p2pCoordinator.bindSignalSender(sender);
+    }
+
+    public void setGameServerStun(String host, int port) {
+        this.p2pCoordinator.setGameServerStun(host, port);
     }
 
     public void onJoin() {
@@ -127,9 +157,12 @@ public final class MpSyncClientManager {
                 clearRemoteOverride(mc, peer);
             }
         }
+        p2pCoordinator.clear();
         remotePeers.clear();
         remoteRagdollStarts.clear();
         remoteRagdollPoses.clear();
+        remotePlayerActiveCorpse.clear();
+        cachedRagdollBoneMaps.clear();
         localModelHandle = 0L;
         localDictNames = List.of();
         localBoneIndices = new int[0];
@@ -151,6 +184,7 @@ public final class MpSyncClientManager {
         }
 
         sendHelloIfNeeded(nowMs, false);
+        p2pCoordinator.poll(nowMs, p2pCallback);
         MpSyncProtocol.Capabilities localCaps = buildLocalCapabilities();
 
         // 更新所有远端玩家防抖状态机与超时恢复
@@ -172,8 +206,15 @@ public final class MpSyncClientManager {
             } else if (wasOccupying && !peer.stateMachine.occupiesP2pSlot()) {
                 activeP2pSlots = Math.max(0, activeP2pSlots - 1);
             }
-            if (action == MpPeerStateMachine.Action.TEARDOWN_P2P && !bothSync) {
-                clearRemoteOverride(mc, peer);
+            if (action == MpPeerStateMachine.Action.START_P2P_PROBE) {
+                p2pCoordinator.startProbe(mc.player.getUUID(), peer.playerId);
+            } else if (action == MpPeerStateMachine.Action.SEND_KEEPALIVE) {
+                p2pCoordinator.sendKeepalive(peer.playerId);
+            } else if (action == MpPeerStateMachine.Action.TEARDOWN_P2P) {
+                p2pCoordinator.teardown(peer.playerId, true);
+                if (!bothSync) {
+                    clearRemoteOverride(mc, peer);
+                }
             }
             // 若超过 600ms 没收到新姿态帧，自动清掉远端骨骼覆盖并恢复正常动画，避免网络抖动卡成雕塑
             if (peer.hasActiveBoneOverride && nowMs - peer.lastPoseReceivedMs > REMOTE_POSE_TIMEOUT_MS) {
@@ -245,10 +286,12 @@ public final class MpSyncClientManager {
                     }
                 }
             }
+            case MpSyncProtocol.TYPE_P2P_SIGNAL -> p2pCoordinator.handleSignal(senderId, data, p2pCallback);
             case MpSyncProtocol.TYPE_PEER_RESET -> {
                 RemotePeer peer = remotePeers.get(senderId);
                 if (peer != null) {
                     peer.stateMachine.onDisconnect();
+                    p2pCoordinator.teardown(senderId, false);
                     clearRemoteOverride(mc, peer);
                 }
             }
@@ -267,12 +310,14 @@ public final class MpSyncClientManager {
                 MpSyncCodec.RagdollStart start = MpSyncCodec.decodeRagdollStart(data);
                 if (start != null) {
                     remoteRagdollStarts.put(start.corpseSyncId(), start);
+                    remotePlayerActiveCorpse.put(senderId, start.corpseSyncId());
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_POSE, MpSyncProtocol.TYPE_RAGDOLL_FREEZE -> {
                 MpSyncCodec.RagdollPoseFrame frame = MpSyncCodec.decodeRagdollPose(data);
                 if (frame != null) {
                     remoteRagdollPoses.put(frame.corpseSyncId(), frame);
+                    remotePlayerActiveCorpse.put(senderId, frame.corpseSyncId());
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_REMOVE -> {
@@ -280,6 +325,7 @@ public final class MpSyncClientManager {
                 if (corpseId != null) {
                     remoteRagdollStarts.remove(corpseId);
                     remoteRagdollPoses.remove(corpseId);
+                    remotePlayerActiveCorpse.remove(senderId, corpseId);
                 }
             }
             default -> MpSyncMetrics.getInstance().recordDropped();
@@ -290,6 +336,7 @@ public final class MpSyncClientManager {
         RemotePeer removed = remotePeers.remove(playerId);
         if (removed != null) {
             removed.stateMachine.onDisconnect();
+            p2pCoordinator.teardown(playerId, false);
             Minecraft mc = Minecraft.getInstance();
             if (mc != null) {
                 clearRemoteOverride(mc, removed);
@@ -336,6 +383,87 @@ public final class MpSyncClientManager {
 
     public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(int corpseSyncId) {
         return remoteRagdollPoses.get(corpseSyncId);
+    }
+
+    /** 查询指定远端玩家当前最新的权威 16 段布娃娃位姿（双方互开时返回非 null）。 */
+    public MpSyncCodec.RagdollPoseFrame getLatestRemoteRagdollPoseForPlayer(UUID playerId) {
+        if (playerId == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return null;
+        }
+        RemotePeer peer = remotePeers.get(playerId);
+        if (peer == null || !peer.caps.ragdoll()) {
+            return null;
+        }
+        Integer corpseId = remotePlayerActiveCorpse.get(playerId);
+        return corpseId == null ? null : remoteRagdollPoses.get(corpseId);
+    }
+
+    /** 将远端 16 段权威布娃娃位姿映射到指定尸体模型上（不创建本地 Bullet 世界）。 */
+    public boolean applyRemoteRagdollPose(long targetModelHandle, MpSyncCodec.RagdollPoseFrame frame) {
+        if (targetModelHandle <= 0L || frame == null || frame.bodies().isEmpty()) {
+            return false;
+        }
+        int[] boneMap = cachedRagdollBoneMaps.computeIfAbsent(targetModelHandle, this::buildRagdollBoneMap);
+        int count = 0;
+        int[] outIdx = new int[frame.bodies().size()];
+        float[] outPoses7 = new float[frame.bodies().size() * 7];
+        for (MpSyncCodec.RagdollBodyPose b : frame.bodies()) {
+            int bi = b.bodyIndex();
+            if (bi < 0 || bi >= boneMap.length || boneMap[bi] < 0) {
+                continue;
+            }
+            outIdx[count] = boneMap[bi];
+            int base = count * 7;
+            outPoses7[base] = b.px();
+            outPoses7[base + 1] = b.py();
+            outPoses7[base + 2] = b.pz();
+            outPoses7[base + 3] = b.qx();
+            outPoses7[base + 4] = b.qy();
+            outPoses7[base + 5] = b.qz();
+            outPoses7[base + 6] = b.qw();
+            count++;
+        }
+        if (count == 0) {
+            return false;
+        }
+        NativeMpSyncBridge.setRemoteRagdollBodyPoses(targetModelHandle, outIdx, outPoses7, count);
+        return true;
+    }
+
+    public void clearCachedRagdollBoneMap(long targetModelHandle) {
+        if (targetModelHandle > 0L) {
+            cachedRagdollBoneMaps.remove(targetModelHandle);
+            NativeMpSyncBridge.clearRemoteRagdollBodyPoses(targetModelHandle);
+        }
+    }
+
+    private int[] buildRagdollBoneMap(long modelHandle) {
+        List<String> names = parseBoneNames(modelHandle);
+        int[] map = new int[RAGDOLL_BODY_BONE_CANDIDATES.length];
+        for (int part = 0; part < RAGDOLL_BODY_BONE_CANDIDATES.length; part++) {
+            int found = -1;
+            for (String candidate : RAGDOLL_BODY_BONE_CANDIDATES[part]) {
+                int idx = names.indexOf(candidate);
+                if (idx >= 0) {
+                    found = idx;
+                    break;
+                }
+            }
+            map[part] = found;
+        }
+        return map;
+    }
+
+    public boolean hasAnyEligibleRagdollPeer() {
+        if (!ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return false;
+        }
+        for (RemotePeer peer : remotePeers.values()) {
+            if (peer.caps.ragdoll() && peer.stateMachine.shouldSendPoseTraffic()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void handleIncomingPose(Minecraft mc, UUID senderId, byte[] data) {
@@ -675,7 +803,7 @@ public final class MpSyncClientManager {
                 ConfigManager.isMpP2pEnabled(),
                 total, p2p, relay, probing, grace,
                 ConfigManager.getMpMaxP2pPeers(),
-                -1);
+                p2pCoordinator.averageRttMs());
     }
 
     private boolean isTransportAvailable() {
@@ -686,6 +814,30 @@ public final class MpSyncClientManager {
     private void sendRaw(byte[] packet) {
         if (packet == null || packet.length == 0 || packet.length > MpSyncProtocol.MAX_PACKET_BYTES) {
             return;
+        }
+        // 高频骨骼/表情/布娃娃包优先走已验证的加密 P2P 直连，未直连的活跃对端自动走 MC 服务端中转
+        byte type = MpSyncProtocol.peekType(packet);
+        if (MpSyncProtocol.isHighFrequencyType(type)) {
+            boolean needRelay = false;
+            boolean sentAnyDirect = false;
+            for (RemotePeer peer : remotePeers.values()) {
+                if (!peer.stateMachine.shouldSendPoseTraffic()) {
+                    continue;
+                }
+                if (peer.stateMachine.shouldUseDirectP2pForData()) {
+                    if (p2pCoordinator.sendDirectData(peer.playerId, packet)) {
+                        sentAnyDirect = true;
+                        MpSyncMetrics.getInstance().recordSent(packet.length);
+                    } else {
+                        needRelay = true;
+                    }
+                } else {
+                    needRelay = true;
+                }
+            }
+            if (!needRelay && sentAnyDirect) {
+                return;
+            }
         }
         Consumer<byte[]> sender = relaySender;
         if (sender != null && isTransportAvailable()) {

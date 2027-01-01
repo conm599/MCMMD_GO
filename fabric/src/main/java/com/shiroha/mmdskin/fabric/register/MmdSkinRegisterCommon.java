@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.fabric.network.MmdMpSyncPayload;
 import com.shiroha.mmdskin.fabric.network.MmdSkinPayload;
 import com.shiroha.mmdskin.fabric.stage.FabricStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ViewpointSyncState;
+import com.shiroha.mmdskin.player.sync.mp.MpStunResponder;
 import com.shiroha.mmdskin.player.sync.mp.MpSyncServerRegistry;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import com.shiroha.mmdskin.ui.network.ServerModelRegistry;
@@ -31,6 +32,7 @@ import java.util.UUID;
 public class MmdSkinRegisterCommon {
     private static final Logger logger = LogManager.getLogger();
     private static final MpSyncServerRegistry MP_SYNC_REGISTRY = new MpSyncServerRegistry();
+    private static final MpStunResponder DEDICATED_STUN_RESPONDER = new MpStunResponder();
     private static final double MP_SYNC_MAX_DIST_SQ = 128.0 * 128.0;
     private static final Identifier BLOCK_REACH_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("mmdskin", "model_arm_block_reach");
@@ -178,6 +180,15 @@ public class MmdSkinRegisterCommon {
             });
         });
 
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            if (server.isDedicatedServer()) {
+                DEDICATED_STUN_RESPONDER.start(0);
+            }
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            DEDICATED_STUN_RESPONDER.close();
+            MP_SYNC_REGISTRY.clear();
+        });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> {
                     resetPlayerViewpointAttributes(handler.getPlayer());

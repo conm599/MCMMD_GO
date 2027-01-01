@@ -40,7 +40,7 @@ class SettingsPresetsTest {
     @Test
     void schemaBasicSubsetIsStrictlySmallerThanFull() {
         List<SettingTab> tabs = SettingsSchema.buildTabs();
-        assertEquals(9, tabs.size());
+        assertEquals(10, tabs.size());
 
         List<SettingItem> basic = SettingsSchema.basicItems(tabs);
         List<SettingItem> all = SettingsSchema.allItems(tabs);
