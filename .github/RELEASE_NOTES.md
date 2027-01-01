@@ -1,12 +1,18 @@
-# MMD GO 1.2.51-04（Minecraft 26.2）
+# MMD GO 1.2.51-05（Minecraft 26.2）
 
-> 手臂避让与 CI 发布修复版本：修复手臂避让距离偏移双重叠加问题并将默认值对齐为 `0.00`，同时让 macOS runner 排队取消不再阻塞其余平台发布（内部 Mod ID 仍保持 `mmdskin`，完全兼容既有配置与存档）。
+> 战斗动作、零硬编码生物替换、游戏内说明书与手持物微调综合版本（内部 Mod ID 仍保持 `mmdskin`，完全兼容既有配置与存档）。
 
 ## 本次更新内容
-- **手臂避让修复**：移除 `arm_avoidance.rs` 对 `user_distance_offset * 0.45` 弧度的重复叠加，滑条现在仅线性调整安全裕量距离（`max(0.04, 0.26 + offset * 0.45)`），不再在空手/未接触时强行常驻外八，负值也可自然贴近身体。
-- **默认值对齐 `0.00`**：Rust 与 Java（`ConfigData`、`ConfigManager`、`IPhysicsConfig`、`SettingsSchema` 及 `NaN` 兜底）统一改为默认 `0.00`。
-- **CI 发布容错**：`release` 任务改为校验除 macOS 外的全部 8 个原生平台与主模组包；当 GitHub `macos-latest` 队列取消时自动跳过 macOS 与 universal 包并在发布说明中标注，不再阻塞 Windows / Linux / Android 正常发布。
-- **包含 `1.2.51-03` 全部稳定性加固**：4 批代码审查修复（CI 守卫、移除死依赖 `cloth-config`、Rust 畸形文件防护、渲染租约与缓存泄漏、玩家动画/舞台/UI 与配置安全）。
+- **武器动作优化（实机验证）**：
+  - **挥剑去前摇**：重排 `itemActive_minecraft.iron_sword_Right_swinging.vmd`（移除前 `0.40s` 举手停顿，总长 `0.533s`，比铁剑 `0.625s` 冷却更利落），并为一次性 `_swinging` 动作缩短过渡到 `0.025s`。
+  - **举盾朝向修复**：格挡时精确抵消原版 `shield_blocking.json` 旋转，左右手盾牌均竖直端正护于胸前。
+  - **弩动作与朝向补齐**：新增双手端弩 `crossbow_Right/Left_using.vmd`，已装填弩保持瞄准姿态，修正弩身水平与箭尖朝正前方向，并修复自定义动作模式下新槽位默认回落问题。
+- **零硬编码生物替换**：
+  - 收拢双端重复的 `MobReplacementTargets` 至 `common/`，改用 `DefaultAttributes.hasSupplier` 动态枚举全部活体生物——补回此前被误杀的村民、铁傀儡、雪傀儡、铜傀儡、盔甲架、人偶，并自动适配新版本与模组生物。
+  - 接入动态分类筛选胶囊、「含模组」开关、已替换生物置顶、本地化排序，以及支持名称 / ID / 模型名 / `#标签` 的搜索匹配（进世界后动态读取已绑定实体标签）。
+- **手持物逐模型微调**：在模型设置内新增带实时 3D 预览的手持物位置/旋转/缩放微调（左右手与类别独立保存）。
+- **游戏内可搜索说明书**：新增 `/mmdguide` 说明书页面、目录快捷打开按钮、首次进服聊天栏点击跳转，以及各设置界面的 `?` 上下文帮助入口。
+- **稳定性与内存加固**：修复服务端线程与网络边界校验、`vmd_cache` 弱引用与 `fbx_cache` LRU 强缓存、`IrisCompatibility` `MethodHandle`、音频缓冲释放与临时原生目录清理。
 
 ## 构建产物
-- `MMD-GO-fabric-1.2.51-04-26.2.jar`
+- `MMD-GO-fabric-1.2.51-05-26.2.jar`
