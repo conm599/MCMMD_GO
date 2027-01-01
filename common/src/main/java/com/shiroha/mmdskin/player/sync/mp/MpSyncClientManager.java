@@ -4,6 +4,8 @@ package com.shiroha.mmdskin.player.sync.mp;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.shiroha.mmdskin.bridge.NativeMpSyncBridge;
+import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
+import com.shiroha.mmdskin.client.firstperson.FirstPersonSession;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import java.lang.reflect.Type;
@@ -243,23 +245,44 @@ public final class MpSyncClientManager {
             return;
         }
 
+        // 第一人称下渲染器推进的是 Usage.FIRST_PERSON 模型，Usage.ENTITY 句柄会冻结在 A-Pose/旧帧；
+        // 因此优先采样正在活跃渲染的第一人称句柄，第三人称再回落 PlayerModelResolver (Usage.ENTITY)。
+        long fpHandle = resolveActiveFirstPersonHandle();
+        if (fpHandle > 0L) {
+            sampleAndSendLocalModel(nowMs, fpHandle, localCaps);
+            return;
+        }
         try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(mc.player)) {
             if (resolved == null) {
                 return;
             }
-            long handle = resolved.model().handle();
-            if (handle != localModelHandle) {
-                rebuildLocalDictionary(handle);
-                sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
-                hasPrevLocalPose = false;
-                lastKeyframeSentMs = 0L;
-            }
-            if (localCaps.customBones() && localBoneIndices.length > 0) {
-                sendPoseIfDue(nowMs, handle, localCaps.preferredRateHz(), localCaps.modelHeightUnits());
-            }
-            if (localCaps.morphs() && localMorphNames.length > 0) {
-                sendMorphsIfDue(nowMs, handle);
-            }
+            sampleAndSendLocalModel(nowMs, resolved.model().handle(), localCaps);
+        }
+    }
+
+    private static long resolveActiveFirstPersonHandle() {
+        FirstPersonSession session = MmdClientRenderRuntime.currentIfInstalled()
+                .map(r -> r.firstPerson().session())
+                .orElse(null);
+        if (session == null || !session.desktopActive()) {
+            return 0L;
+        }
+        long handle = session.activeModelHandle();
+        return handle > 0L ? handle : 0L;
+    }
+
+    private void sampleAndSendLocalModel(long nowMs, long handle, MpSyncProtocol.Capabilities localCaps) {
+        if (handle != localModelHandle) {
+            rebuildLocalDictionary(handle);
+            sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
+            hasPrevLocalPose = false;
+            lastKeyframeSentMs = 0L;
+        }
+        if (localCaps.customBones() && localBoneIndices.length > 0) {
+            sendPoseIfDue(nowMs, handle, localCaps.preferredRateHz(), localCaps.modelHeightUnits());
+        }
+        if (localCaps.morphs() && localMorphNames.length > 0) {
+            sendMorphsIfDue(nowMs, handle);
         }
     }
 
