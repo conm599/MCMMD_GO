@@ -46,5 +46,9 @@ class GuideContentTest {
         List<GuideContent.SearchHit> p2pHits = GuideContent.search("P2P", k -> null);
         assertFalse(p2pHits.isEmpty());
         assertTrue(p2pHits.stream().anyMatch(h -> h.section().id().equals("multiplayer")));
+
+        List<GuideContent.SearchHit> tbnHits = GuideContent.search("实体顶点TBN", k -> null);
+        assertFalse(tbnHits.isEmpty());
+        assertTrue(tbnHits.stream().anyMatch(h -> h.section().id().equals("performance")));
     }
 }

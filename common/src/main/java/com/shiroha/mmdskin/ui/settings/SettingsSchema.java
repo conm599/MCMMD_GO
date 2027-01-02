@@ -948,11 +948,11 @@ public final class SettingsSchema {
                 new SettingGroup("shader_iris", "Iris 光影联动（大部分情况下符合预期）", "Iris 实体管线（大部分情况下符合预期）", List.of(
                         SettingItem.bool("irisShaderEntityCompatEnabled", "让角色吃光影效果",
                                 "目前支持 Fabric；开启后角色会跟着光影包打光和泛光，同时自动关掉 3渲2。",
-                                "部分光影包可能出现画面噪点或掉帧，有问题关掉就行。",
+                                "部分光影包可能出现画面噪点或掉帧，有问题关掉就行；搭配 Sundial Lite 等光影若角色变成折面/马赛克，请在光影设置「法线」里开启「实体顶点TBN」。",
                                 false, false, false, false, null, null,
                                 d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v)
                                 .rigorous("光影时走 Iris 实体管线", "目前支持 Fabric 端；开启后角色接入 Iris gbuffers_entities（自动停用卡通渲染与描边）。")
-                                .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降，出现问题请关闭。"),
+                                .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降。搭配 Super Resolution 时请选用自带适配的光影包（如 Sundial Lite，勿对未适配光影强开兼容模式以防白屏），并在光影设置 →「法线」开启「实体顶点TBN」以避免折面着色。"),
                         SettingItem.bool("irisSuppressVanillaShadow", "隐藏方块影子",
                                 "开光影时不要显示史蒂夫的方块人影。", null,
                                 false, false, false, true, null, null,
