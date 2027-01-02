@@ -218,4 +218,58 @@ class MpPeerStateMachineAndServerTest {
         assertEquals(PLAYER_B, sent.get(0).from);
         assertEquals(MpSyncProtocol.TYPE_PEER_RESET, sent.get(0).type);
     }
+
+    @Test
+    void serverMetaPortAnnouncedOnlyByServerAndHostClassificationWorks() {
+        assertFalse(MpSyncProtocol.isRelayableType(MpSyncProtocol.TYPE_SERVER_META));
+        byte[] meta = MpSyncCodec.encodeServerMeta(25567);
+        assertEquals(3, meta.length);
+        assertEquals(25567, MpSyncCodec.decodeServerMeta(meta));
+        assertEquals(0, MpSyncCodec.decodeServerMeta(MpSyncCodec.encodeServerMeta(-5)));
+        assertEquals(65535, MpSyncCodec.decodeServerMeta(MpSyncCodec.encodeServerMeta(99999)));
+
+        // 空关键帧往返（第一人称未开第一人称模型时用于立即通知接收端清覆盖）
+        byte[] clearFrame = MpSyncCodec.encodePoseFrame(
+                new MpSyncCodec.PoseFrame(42, true, 0x12345678, 17.5f, List.of()));
+        assertEquals(11, clearFrame.length);
+        MpSyncCodec.PoseFrame decodedClear = MpSyncCodec.decodePoseFrame(clearFrame);
+        assertTrue(decodedClear != null && decodedClear.keyframe() && decodedClear.bones().isEmpty());
+        assertEquals(42, decodedClear.seq());
+
+        // 服务端在玩家首次 HELLO 时下发同端口 STUN，且丢弃客户端伪造的 TYPE_SERVER_META
+        MpSyncServerRegistry registry = new MpSyncServerRegistry();
+        registry.setServerStunPort(25567);
+        record RawSent(UUID to, UUID from, byte[] data) {}
+        List<RawSent> sent = new ArrayList<>();
+        MpSyncServerRegistry.PacketSender sink = (to, from, data) -> sent.add(new RawSent(to, from, data));
+        MpSyncProtocol.Capabilities allOn = new MpSyncProtocol.Capabilities(
+                MpSyncProtocol.PROTOCOL_VERSION,
+                MpSyncProtocol.buildFlags(true, true, true, true, true),
+                17.5f, 15, 12);
+
+        registry.handlePacket(PLAYER_A, MpSyncCodec.encodeHello(allOn), 1000L, (a, b) -> true, sink);
+        assertTrue(sent.stream().anyMatch(s ->
+                s.to.equals(PLAYER_A)
+                        && s.from.equals(MpSyncProtocol.SERVER_SENDER_UUID)
+                        && MpSyncProtocol.peekType(s.data) == MpSyncProtocol.TYPE_SERVER_META
+                        && Integer.valueOf(25567).equals(MpSyncCodec.decodeServerMeta(s.data))));
+
+        sent.clear();
+        registry.handlePacket(PLAYER_A, MpSyncCodec.encodeServerMeta(12345), 1100L, (a, b) -> true, sink);
+        assertTrue(sent.isEmpty(), "Forged client TYPE_SERVER_META must be dropped");
+
+        // 地址解析与公网/局域网判定
+        assertEquals("203.0.113.10", MpSyncClientManager.parseServerHost("203.0.113.10:25565"));
+        assertEquals("::1", MpSyncClientManager.parseServerHost("[::1]:25565"));
+        assertEquals("::1", MpSyncClientManager.parseServerHost("::1"));
+        assertEquals("mc.example.com", MpSyncClientManager.parseServerHost("mc.example.com:25565"));
+        assertTrue(MpStunProber.isPrivateOrLoopbackHost(null));
+        assertTrue(MpStunProber.isPrivateOrLoopbackHost("127.0.0.1"));
+        assertTrue(MpStunProber.isPrivateOrLoopbackHost("172.18.128.1"));
+        assertTrue(MpStunProber.isPrivateOrLoopbackHost("192.168.1.5"));
+        assertTrue(MpStunProber.isPrivateOrLoopbackHost("::1"));
+        assertFalse(MpStunProber.isPrivateOrLoopbackHost("203.0.113.10"));
+        assertFalse(MpStunProber.isPrivateOrLoopbackHost("100.64.0.1"));
+        assertFalse(MpStunProber.isPrivateOrLoopbackHost("mc.example.com"));
+    }
 }

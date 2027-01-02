@@ -93,8 +93,14 @@ public final class MpP2pCoordinator {
     }
 
     public void setGameServerStun(String host, int port) {
-        this.serverHost = host;
-        this.serverStunPort = port;
+        String normalizedHost = (host == null || host.isBlank()) ? null : host.trim();
+        int normalizedPort = Math.clamp(port, 0, 65535);
+        if (java.util.Objects.equals(this.serverHost, normalizedHost)
+                && this.serverStunPort == normalizedPort) {
+            return;
+        }
+        this.serverHost = normalizedHost;
+        this.serverStunPort = normalizedPort;
         this.stunProber.invalidate();
     }
 
@@ -216,6 +222,12 @@ public final class MpP2pCoordinator {
             if (sessions.containsKey(pending.peerId())) {
                 continue;
             }
+            if (pending.stuns().isEmpty() && !MpStunProber.isPrivateOrLoopbackHost(serverHost)) {
+                LOGGER.info("[联机P2P] 服务器与公共 STUN 均无 UDP 响应（可能封禁 UDP），自动降级为 MC 服务端 TCP 中转 peer={}",
+                        pending.peerId());
+                callback.onDirectFailed(pending.peerId(), System.currentTimeMillis());
+                continue;
+            }
             long agentId = createAgentForStuns(pending.stuns());
             if (agentId <= 0L) {
                 continue;
@@ -248,6 +260,13 @@ public final class MpP2pCoordinator {
                 continue;
             }
             if (!ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpP2pEnabled()) {
+                continue;
+            }
+            if (answer.stuns().isEmpty() && !MpStunProber.isPrivateOrLoopbackHost(serverHost)) {
+                LOGGER.info("[联机P2P] 未探测到可用 UDP STUN（可能封禁 UDP），通知对端降级为 TCP 中转 peer={}",
+                        answer.peerId());
+                sendSignal(answer.peerId(), SUB_TEARDOWN, new byte[0]);
+                callback.onDirectFailed(answer.peerId(), System.currentTimeMillis());
                 continue;
             }
             completeAnswer(answer.peerId(), answer.key(), answer.remoteSdp(), answer.stuns(), callback);

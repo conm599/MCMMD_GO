@@ -46,7 +46,8 @@ public final class MpStunResponder implements AutoCloseable {
             LOGGER.info("[联机同步] 独立服内置微型 STUN 已启动，监听 UDP 端口 {}", boundPort);
             return true;
         } catch (SocketException e) {
-            LOGGER.debug("[联机同步] 独立服 STUN 端口绑定跳过（客户端将自动轮询国内公共 STUN）: {}", e.getMessage());
+            LOGGER.info("[联机同步] 独立服同端口 UDP STUN ({}) 绑定跳过，客户端将回退公共 STUN 或 TCP 中转: {}",
+                    requestedPort, e.getMessage());
             close();
             return false;
         }

@@ -121,13 +121,19 @@
 
 ## 历史鸣谢
 
-以下项目曾在早期 Rust 物理后端迁移与原型验证阶段使用过，现已全面切换回 `Bullet3` + `glam`，当前代码库与编译依赖中不再包含以下库：
+以下项目曾在本项目早期开发或原型阶段使用过，现已替换为现有实现，当前代码库与编译依赖中不再包含这些库：
 
 ### Rapier 与 nalgebra（早期物理后端，已弃用移除）
 - **仓库**: https://github.com/dimforge/rapier / https://github.com/dimforge/nalgebra
 - **作者**: Sébastien Crozet (Dimforge)
 - **许可证**: Apache-2.0
-- **历史用途**: 早期 Rust 物理模拟与线性代数后端实验（含配套的 `parry3d` / `simba`）
+- **历史用途**: 早期 Rust 物理模拟与线性代数后端实验（含配套的 `parry3d` / `simba`），现已全面切换回 `Bullet3` + `glam`
+
+### libjuice（早期 P2P ICE 穿透引擎，已弃用移除）
+- **仓库**: https://github.com/paullouisageneau/libjuice
+- **作者**: Paul-Louis Ageneau 及贡献者
+- **许可证**: MPL-2.0
+- **历史用途**: 早期多人联机 P2P 阶段（至 `v1.2.6`）曾内嵌裁剪版 C 语言 ICE/STUN 引擎，现已于 `v1.2.7` 完全移除并替换为纯 Rust 实现（`rust_engine/src/mp_p2p/`）
 
 ---
 

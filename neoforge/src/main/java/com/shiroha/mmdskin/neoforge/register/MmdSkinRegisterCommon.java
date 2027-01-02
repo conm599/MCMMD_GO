@@ -57,7 +57,12 @@ public class MmdSkinRegisterCommon {
         NeoForge.EVENT_BUS.addListener(
                 (net.neoforged.neoforge.event.server.ServerStartedEvent e) -> {
                     if (e.getServer().isDedicatedServer()) {
-                        DEDICATED_STUN_RESPONDER.start(0);
+                        int port = e.getServer().getPort();
+                        if (port > 0 && DEDICATED_STUN_RESPONDER.start(port)) {
+                            MP_SYNC_REGISTRY.setServerStunPort(DEDICATED_STUN_RESPONDER.boundPort());
+                        } else {
+                            MP_SYNC_REGISTRY.setServerStunPort(0);
+                        }
                     }
                 });
         NeoForge.EVENT_BUS.addListener(

@@ -145,6 +145,7 @@ public final class MpSyncClientManager {
 
     private MpSyncProtocol.Capabilities lastSentCaps;
     private long lastHelloSentMs;
+    private volatile String currentServerHost;
 
     private MpSyncClientManager() {
     }
@@ -166,11 +167,34 @@ public final class MpSyncClientManager {
         }
     }
 
+    static String parseServerHost(String address) {
+        if (address == null || address.isBlank()) {
+            return null;
+        }
+        String trimmed = address.trim();
+        if (trimmed.startsWith("[")) {
+            int close = trimmed.indexOf(']');
+            return close > 1 ? trimmed.substring(1, close).trim() : null;
+        }
+        int colon = trimmed.indexOf(':');
+        if (colon > 0 && trimmed.indexOf(':', colon + 1) < 0) {
+            return trimmed.substring(0, colon).trim();
+        }
+        return trimmed;
+    }
+
     public void onJoin() {
         lastSentCaps = null;
         lastHelloSentMs = 0L;
         hasPrevLocalPose = false;
         localModelHandle = 0L;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getCurrentServer() != null) {
+            currentServerHost = parseServerHost(mc.getCurrentServer().ip);
+        } else {
+            currentServerHost = null;
+        }
+        p2pCoordinator.setGameServerStun(currentServerHost, 0);
         MpSyncMetrics.getInstance().setServerSupported(isTransportAvailable());
         sendHelloIfNeeded(System.currentTimeMillis(), true);
         p2pCoordinator.warmUpStunAsync();
@@ -184,6 +208,8 @@ public final class MpSyncClientManager {
             }
         }
         p2pCoordinator.clear();
+        p2pCoordinator.setGameServerStun(null, 0);
+        currentServerHost = null;
         remotePeers.clear();
         pendingRemoteRagdollStarts.clear();
         remoteRagdollPoses.clear();
@@ -313,6 +339,13 @@ public final class MpSyncClientManager {
             sampleAndSendLocalModel(nowMs, fpHandle, localCaps);
             return;
         }
+        // 第一人称且未开启第一人称模型显示时，MC 不会渲染推进 Usage.ENTITY 句柄（始终冻结在 A-Pose）；
+        // 停发静止骨架并下发一帧空关键帧通知接收端立即退回本地动画（不断开 P2P）。
+        if (mc.options != null
+                && mc.options.getCameraType() == net.minecraft.client.CameraType.FIRST_PERSON) {
+            pauseLocalPoseBroadcastIfNeeded(localCaps);
+            return;
+        }
         try (PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(mc.player)) {
             if (resolved == null) {
                 return;
@@ -434,6 +467,19 @@ public final class MpSyncClientManager {
         return handle > 0L ? handle : 0L;
     }
 
+    private void pauseLocalPoseBroadcastIfNeeded(MpSyncProtocol.Capabilities localCaps) {
+        if (!hasPrevLocalPose) {
+            return;
+        }
+        hasPrevLocalPose = false;
+        if (localCaps.customBones() && localDictHash != 0) {
+            int seq = (localPoseSeq++) & 0xFFFF;
+            byte[] clearFrame = MpSyncCodec.encodePoseFrame(new MpSyncCodec.PoseFrame(
+                    seq, true, localDictHash, localCaps.modelHeightUnits(), List.of()));
+            sendRaw(clearFrame);
+        }
+    }
+
     private void sampleAndSendLocalModel(long nowMs, long handle, MpSyncProtocol.Capabilities localCaps) {
         if (handle != localModelHandle) {
             rebuildLocalDictionary(handle);
@@ -456,11 +502,25 @@ public final class MpSyncClientManager {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null || senderId.equals(mc.player.getUUID())) {
+        if (mc == null || mc.player == null) {
+            return;
+        }
+        byte type = MpSyncProtocol.peekType(data);
+        if (type == MpSyncProtocol.TYPE_SERVER_META) {
+            if (!MpSyncProtocol.SERVER_SENDER_UUID.equals(senderId)) {
+                return;
+            }
+            Integer stunPort = MpSyncCodec.decodeServerMeta(data);
+            if (stunPort != null && stunPort > 0 && currentServerHost != null) {
+                p2pCoordinator.setGameServerStun(currentServerHost, stunPort);
+                p2pCoordinator.warmUpStunAsync();
+            }
+            return;
+        }
+        if (senderId.equals(mc.player.getUUID())) {
             return;
         }
         MpSyncMetrics.getInstance().recordReceived(data.length);
-        byte type = MpSyncProtocol.peekType(data);
         switch (type) {
             case MpSyncProtocol.TYPE_HELLO -> {
                 MpSyncProtocol.Capabilities caps = MpSyncCodec.decodeHello(data);
@@ -883,6 +943,9 @@ public final class MpSyncClientManager {
                     NativeMpSyncBridge.setRemoteBoneOverrides(targetHandle, peer.scratchOutIdx, peer.scratchOutPoses8, slot);
                 }
                 peer.hasActiveBoneOverride = true;
+            } else if (frame.keyframe() && peer.hasActiveBoneOverride) {
+                // 对端进入未渲染第一人称态发来的空关键帧：立即清掉覆盖，平滑退回本地正常动画
+                clearRemoteOverride(mc, peer);
             }
             peer.lastPoseSeq = frame.seq();
             peer.lastPoseReceivedMs = System.currentTimeMillis();

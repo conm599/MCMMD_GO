@@ -27,8 +27,12 @@ public final class MpSyncProtocol {
     public static final byte TYPE_RAGDOLL_FREEZE = 7;
     public static final byte TYPE_RAGDOLL_REMOVE = 8;
     public static final byte TYPE_PEER_RESET = 9;
-    /** 第二阶段 libjuice ICE/STUN 信令预留包类型。 */
+    /** 第二阶段 ICE/STUN 定向信令包类型。 */
     public static final byte TYPE_P2P_SIGNAL = 10;
+    /** 服务端下发给客户端的元信息（当前携带独立服同端口 UDP STUN 端口，禁止客户端伪造中转）。 */
+    public static final byte TYPE_SERVER_META = 11;
+    /** 服务端发出的控制帧专用发送者伪 UUID。 */
+    public static final java.util.UUID SERVER_SENDER_UUID = new java.util.UUID(0L, 0L);
 
     // 能力位掩码
     public static final int CAP_SYNC_ENABLED = 1 << 0;

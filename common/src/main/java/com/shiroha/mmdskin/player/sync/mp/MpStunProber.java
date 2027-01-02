@@ -124,7 +124,7 @@ public final class MpStunProber {
             CompletableFuture<List<StunEndpoint>> future = CompletableFuture.supplyAsync(() -> {
                 try {
                     List<StunEndpoint> hits = new ArrayList<>();
-                    // 优先级 1：如果独立 MC 服务端声明了自带 STUN 端口，最优先纳入结果
+                    // 优先级 1：如果独立 MC 服务端声明了自带同端口 UDP STUN，最优先探测
                     if (gameServerHost != null && !gameServerHost.isBlank() && gameServerStunPort > 0) {
                         long rtt = probeOnce(gameServerHost, gameServerStunPort, PROBE_TIMEOUT_MS);
                         if (rtt >= 0L) {
@@ -134,6 +134,10 @@ public final class MpStunProber {
                                 cache(single);
                                 return single;
                             }
+                        } else {
+                            org.apache.logging.log4j.LogManager.getLogger().info(
+                                    "[联机P2P] 服务器 UDP STUN ({}:{}) 无响应，回退探测公共 STUN 池",
+                                    gameServerHost.trim(), gameServerStunPort);
                         }
                     }
 
@@ -202,6 +206,34 @@ public final class MpStunProber {
             inflightProbe = future;
             return future.thenApply(list ->
                     list.size() <= wanted ? list : List.copyOf(list.subList(0, wanted)));
+        }
+    }
+
+    /** 判断目标主机是否为本地回环或内网地址（空值视为单人/局域网，允许无 STUN 的局域网直连）。 */
+    public static boolean isPrivateOrLoopbackHost(String host) {
+        if (host == null || host.isBlank()) {
+            return true;
+        }
+        String trimmed = host.trim();
+        if (trimmed.equalsIgnoreCase("localhost")
+                || trimmed.startsWith("127.")
+                || trimmed.equals("::1")) {
+            return true;
+        }
+        try {
+            if (!trimmed.matches("^[0-9.]+$") && !trimmed.contains(":")) {
+                return false;
+            }
+            InetAddress addr = InetAddress.getByName(trimmed);
+            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress()
+                    || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()) {
+                return true;
+            }
+            byte[] raw = addr.getAddress();
+            // IPv6 ULA (fc00::/7)
+            return raw.length == 16 && (raw[0] & 0xFE) == 0xFC;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

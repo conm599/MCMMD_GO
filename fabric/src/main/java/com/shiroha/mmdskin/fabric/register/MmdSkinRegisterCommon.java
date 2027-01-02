@@ -182,7 +182,12 @@ public class MmdSkinRegisterCommon {
 
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (server.isDedicatedServer()) {
-                DEDICATED_STUN_RESPONDER.start(0);
+                int port = server.getPort();
+                if (port > 0 && DEDICATED_STUN_RESPONDER.start(port)) {
+                    MP_SYNC_REGISTRY.setServerStunPort(DEDICATED_STUN_RESPONDER.boundPort());
+                } else {
+                    MP_SYNC_REGISTRY.setServerStunPort(0);
+                }
             }
         });
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {

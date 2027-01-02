@@ -848,12 +848,12 @@ public final class SettingsSchema {
                                 .rigorous("启用高级联机同步",
                                         "通过双端能力握手协商，仅传输压缩骨骼姿态、表情权重与 16 段布娃娃位姿，永不传输 PMX/贴图资产。"),
                         SettingItem.bool("mpSyncCustomBones", "同步自定义骨骼与动作",
-                                "对方没有你本地的动作文件时，也能看到你摆出的骨骼动作。",
+                                "对方没有你本地的动作文件时，也能看到你摆出的骨骼动作。第一人称未开「第一人称模型显示」时不发 A-Pose，对方会播本地动画。",
                                 null, true, true, false, true,
                                 d -> d.mpSyncEnabled, "未开启",
                                 d -> d.mpSyncCustomBones, (d, v) -> d.mpSyncCustomBones = v)
                                 .rigorous("同步自定义骨骼与局部姿态",
-                                        "基于动态骨名字典与 Smallest-Three 四元数增量压缩传输，对方缺失的骨名自动忽略。")
+                                        "基于动态骨名字典与 Smallest-Three 四元数增量压缩传输，缺失骨名自动忽略；第一人称未开「第一人称模型显示」时暂停发包并下发空关键帧，避免向对端广播冻结 A-Pose。")
                                 .rigorousDepends("未生效"),
                         SettingItem.bool("mpSyncRagdoll", "同步死亡布娃娃",
                                 "默认关闭（纯本地计算渲染）；开启后仅在倒地瞬间发一次方向与物理参数，之后本地顺滑演算。",
@@ -874,13 +874,13 @@ public final class SettingsSchema {
                 )),
                 new SettingGroup("mp_transport", "连接与防抖", "传输策略与防抖冗余", List.of(
                         SettingItem.bool("mpP2pEnabled", "优先尝试 P2P 直连",
-                                "进范围先走服务器中转保证秒开，再后台尝试直连省带宽；关掉可隐藏彼此真实 IP。",
+                                "进范围先走服务器中转保证秒开，再后台尝试直连省带宽（无 UDP 时自动降级 TCP 中转）；关掉可隐藏彼此真实 IP。",
                                 "直连成功后对端可看到你的网络连接地址，介意请关闭以仅走中转。",
                                 true, true, false, true,
                                 d -> d.mpSyncEnabled, "未开启",
                                 d -> d.mpP2pEnabled, (d, v) -> d.mpP2pEnabled = v)
-                                .rigorous("优先升级 P2P（失败回退中转）",
-                                        "连接始终先走 MC 服务端中转；对端进入加载范围后尝试直连（LAN/IPv6/国内 STUN），失败自动回退。")
+                                .rigorous("优先升级 P2P（失败/无 UDP 回退 TCP 中转）",
+                                        "连接始终先走 MC 服务端中转；对端进范围后优先探测服务器同端口 UDP STUN 与国内 STUN 池，无可用 UDP 或打洞失败自动降级 TCP 中转。")
                                 .rigorousWarning("P2P 直连会向对端暴露真实 IP 地址；关闭后强制仅走服务端中转。")
                                 .rigorousDepends("未生效"),
                         SettingItem.intNum("mpMaxP2pPeers", "P2P 直连人数上限",

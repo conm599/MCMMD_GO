@@ -75,6 +75,15 @@ public final class MpSyncServerRegistry {
     }
 
     private final Map<UUID, PeerEntry> peers = new ConcurrentHashMap<>();
+    private volatile int serverStunPort;
+
+    public void setServerStunPort(int port) {
+        this.serverStunPort = Math.clamp(port, 0, 65535);
+    }
+
+    public int getServerStunPort() {
+        return serverStunPort;
+    }
 
     public void handlePacket(UUID sender, byte[] data, long nowMs,
                              PairInRangePredicate inRange, PacketSender senderFn) {
@@ -134,6 +143,10 @@ public final class MpSyncServerRegistry {
         entry.caps = caps;
         if (!isFirstHello && caps.equals(prev)) {
             return;
+        }
+        if (isFirstHello && serverStunPort > 0) {
+            senderFn.send(sender, MpSyncProtocol.SERVER_SENDER_UUID,
+                    MpSyncCodec.encodeServerMeta(serverStunPort));
         }
 
         // 广播最新 HELLO 给其他已登记玩家，让双方感知彼此开关状态
@@ -251,5 +264,6 @@ public final class MpSyncServerRegistry {
 
     public void clear() {
         peers.clear();
+        serverStunPort = 0;
     }
 }

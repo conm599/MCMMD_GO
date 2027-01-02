@@ -542,4 +542,20 @@ public final class MpSyncCodec {
     public static byte[] encodePeerReset() {
         return new byte[]{MpSyncProtocol.TYPE_PEER_RESET};
     }
+
+    public static byte[] encodeServerMeta(int stunPort) {
+        int clamped = Math.clamp(stunPort, 0, 65535);
+        return new byte[]{
+                MpSyncProtocol.TYPE_SERVER_META,
+                (byte) ((clamped >>> 8) & 0xFF),
+                (byte) (clamped & 0xFF)
+        };
+    }
+
+    public static Integer decodeServerMeta(byte[] data) {
+        if (data == null || data.length < 3 || data[0] != MpSyncProtocol.TYPE_SERVER_META) {
+            return null;
+        }
+        return ((data[1] & 0xFF) << 8) | (data[2] & 0xFF);
+    }
 }
