@@ -1,27 +1,27 @@
-# MMD GO 1.2.7（Minecraft 26.2 / 26.3 / 26.4 统一发布）
+# MMD GO 1.2.8（Minecraft 26.2 / 26.3 / 26.4 统一发布）
 
-> 基于统一单仓库 `main` 分支一次构建并发布全部 3 个 Minecraft 版本（`26.2` Fabric、`26.3` Fabric & NeoForge、`26.4` Fabric & NeoForge）。内部 Mod ID 保持 `mmdskin`，完全兼容既有配置与存档（配置自动升级至 `schemaVersion = 7`）。
+> 基于统一单仓库 `main` 分支一次构建并发布全部 3 个 Minecraft 版本（`26.2` Fabric、`26.3` Fabric & NeoForge、`26.4` Fabric & NeoForge）。内部 Mod ID 保持 `mmdskin`，完全兼容既有配置与存档。
 
 ## 本次更新内容
-- **纯 Rust P2P 穿透引擎（完全移除 `libjuice` C 依赖）**：
-  - 以纯 Rust `std` 实现替代原裁剪版 `libjuice` C 源码（共删除 45 个 C/H 文件、减少约 1.2 万行 C 代码），零额外重型异步依赖，同步更新 `NOTICE` 与 `THIRD_PARTY_LICENSES.md`。
-  - 双轨并存标准 RFC 8445 ICE/STUN 与多 STUN 增强打洞（支持 Observed-Source 反射、按出口 NAT 分类、LAN 发夹弯规避、端口预测/喷洒、轻量 UPnP/NAT-PMP 映射及 TCP 同时打开回落），Windows 下兼容跳过 `WSAECONNRESET (10054)` 与多网卡回环选择。
-- **多人联机稳定性与实测修复**：
-  - **断线秒清与重连零丢帧**：Fabric / NeoForge 断线钩子立即广播 `TYPE_PEER_RESET`（并在 `handleHello` 首次登记前置兜底），客户端完整清理 `lastPoseSeq` / `lastMorphSeq` / `dictHash` / 布娃娃缓存与离线 `remotePeers`，彻底修复重连后姿态帧被旧序号拦截（`Drop` 飙升）的问题。
-  - **应答端状态机与早熟验证竞态修复**：`MpPeerStateMachine#onProbeSucceeded` 支持从 `IDLE` / `RELAY_ACTIVE` / `RELAY_ONLY` / `P2P_PROBING` 直接切入 `P2P_DIRECT`（不重置 `P2P_GRACE` 宽限期），修复应答端提前验证成功后遇离场/死亡误发 `SUB_TEARDOWN` 的问题。
-  - **应答端双 STUN 预热与早到候选缓存**：进服/切服后台异步预热 STUN 列表，应答端遇冷缓存不再退回 `stuns=none`，新增 `pendingAnswers`、`pendingSignals`（上限 64 条）与 `peerGenerations` 防过期异步回调。
-- **多人布娃娃同步升级（`schemaVersion 7`）**：
-  - 联机布娃娃同步开关 `mpSyncRagdoll` 默认改为关闭（旧配置 `< 7` 自动迁移为 `false`），开启后仅在倒地瞬间发送单包 `77 B` 权威初态（坐标、朝向、速度方向向量、关节强度、物理参数与随机种子），掉落全程 0 持续带宽。
-  - 按 `(UUID, corpseSyncId)` 隔离多玩家尸体 ID、消费式读取防止二次死亡瞬移、补齐旧版 `37 B` 包兼容与 `closeEyesOnDeath` 同步，并清理遗留死字段。
-- **全面安全审计修复（23 项 + 返工加固）**：
-  - 修复 `SrVelocityOverlayRenderer` 在 Reversed-Z 深度约定下的判定错误，改为基于纯 `srProjMatrix` 判定并传入队列。
-  - 同步补齐 26.2 / 26.4 `MmdGpuDrawDevice#prepareBatch` 纹理租约泄漏与 `encoder.submit()` 异常保护、`LocalPlayerRenderContributor` 空指针与 Vivecraft VR 切换崩溃保护。
-  - 补齐 `MpSyncServerRegistry` 全包令牌桶限流、`MpP2pCrypto` 双向独立派生密钥与滑动窗口抗重放、PMX 纹理路径越界与 NTFS ADS（`:`）拦截、FBX 64 位属性数截断前校验、Bullet 越界/空指针防御、`PHYSICS_CONFIG` 原子更新等安全与并发加固。
+- **服务器同端口 UDP STUN 与无 UDP 自动降级 TCP 中转**：
+  - 专属服务器（Fabric / NeoForge）在 `SERVER_STARTED` 时绑定游戏服务器同端口 `server.getPort()` 作为 UDP STUN 应答端口（不再随机开端口），并通过仅服务端可下发的 `TYPE_SERVER_META = 11`（3 字节，`SERVER_SENDER_UUID` 校验）通知客户端。
+  - 客户端将服务器同端口 STUN 作为最高优先级进行探测，静默时自动回落公共 STUN 池；若对公网/非私有地址全部 STUN 均无响应，立即跳过 UDP ICE 探测并平滑降级为 MC 服务端 TCP 中转。
+  - 补充 `MpStunResponder` 绑定日志级别为 `INFO` 与 `MpStunProber.isPrivateOrLoopbackHost` 地址判定，优化 `setGameServerStun` 在主机/端口未变时避免无效 `invalidate()`。
+- **第一人称未开「第一人称模型」A-Pose 修复**：
+  - 当玩家处于第一人称视角且未开启「第一人称模型」时，暂停广播未更新的 `Usage.ENTITY` 姿态，并在切入时发送一帧 11 字节空关键帧通知对端立即清除骨骼覆盖，退回自然本地动画（保持 P2P 链路不断线）；按 `F5` 切回第三人称后自动恢复实时姿态同步。
+- **文档与鸣谢整理**：
+  - 更新「自定义骨骼同步」「P2P 直连」设置项说明及联机指南（`zh_cn` / `en_us` / `ja_jp`），写明第一人称同步策略、服务器同端口 UDP STUN 及无 UDP 自动降级 TCP 中转行为。
+  - 将已于 `v1.2.7` 完全移除的 `libjuice` 移至 `ACKNOWLEDGMENTS.md` 的「历史鸣谢」。
+
+## 测试与回归说明
+- `common` 单元回归测试在 `MC 26.2 / 26.3 / 26.4` 均已通过（各 374 项，合计 1122 项全部通过）。
+- 双 `26.3-Fabric` 客户端实测接入升级后的远程服务器：首帧通过服务器同端口 UDP STUN 建连（初始 RTT 21ms/23ms，稳定后 8ms~10ms），第一人称未开模型时对端收包归零且自然待机无 A-Pose，`F5` 来回切换第三人称/第一人称全程不断线。
+- 本次未改动 `rust_engine/` 原生代码，发布 CI 可直接复用 `v1.2.7` 原生库构建缓存。
 
 ## 构建产物
-- `MMD-GO-fabric-1.2.7-26.2.jar`（及 `-universal.jar`）
-- `MMD-GO-fabric-1.2.7-26.3.jar`（及 `-universal.jar`）
-- `MMD-GO-neoforge-1.2.7-26.3.jar`（及 `-universal.jar`）
-- `MMD-GO-fabric-1.2.7-26.4.jar`（及 `-universal.jar`）
-- `MMD-GO-neoforge-1.2.7-26.4.jar`（及 `-universal.jar`）
+- `MMD-GO-fabric-1.2.8-26.2.jar`（及 `-universal.jar`）
+- `MMD-GO-fabric-1.2.8-26.3.jar`（及 `-universal.jar`）
+- `MMD-GO-neoforge-1.2.8-26.3.jar`（及 `-universal.jar`）
+- `MMD-GO-fabric-1.2.8-26.4.jar`（及 `-universal.jar`）
+- `MMD-GO-neoforge-1.2.8-26.4.jar`（及 `-universal.jar`）
 - 全平台 Rust 原生动态库（`windows-x64/arm64`、`linux-x64/arm64/loongarch64/riscv64`、`macos-x64/arm64`、`android-arm64/amd64`）
