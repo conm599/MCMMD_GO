@@ -357,9 +357,11 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 && ConfigManager.isIrisShaderEntityCompatEnabled();
         List<MmdDrawUniformPacker.PreparedDraw> draws = List.of();
         List<MmdDrawUniformPacker.PreparedDraw> bypassDraws = List.of();
+        boolean submitted = false;
         try {
             draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
             if (draws.isEmpty()) {
+                submitted = true;
                 encoder.submit();
                 return null;
             }
@@ -410,15 +412,18 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
                 lastFrameIrisRustDraws = 0;
                 lastFrameIrisJavaDraws = 0;
             }
+            submitted = true;
             encoder.submit();
             return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
         } catch (RuntimeException exception) {
             closeTextureLeases(draws);
             closeTextureLeases(bypassDraws);
-            try {
-                encoder.submit();
-            } catch (RuntimeException submitFailure) {
-                exception.addSuppressed(submitFailure);
+            if (!submitted) {
+                try {
+                    encoder.submit();
+                } catch (RuntimeException submitFailure) {
+                    exception.addSuppressed(submitFailure);
+                }
             }
             throw exception;
         }

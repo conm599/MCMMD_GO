@@ -135,7 +135,7 @@ public final class SrVelocityOverlayRenderer implements AutoCloseable {
                 GL11.glViewport(0, 0, viewportW, viewportH);
                 GL11.glColorMask(true, true, false, false);
                 GL11.glEnable(GL11.GL_DEPTH_TEST);
-                GL11.glDepthFunc(depthFuncFor(isReversedZProjection(snapshots.get(0).currMvp)));
+                GL11.glDepthFunc(depthFuncFor(snapshots.get(0).reversedZ));
                 GL11.glDepthMask(false);
                 GL11.glDisable(GL11.GL_BLEND);
                 GL11.glDisable(GL11.GL_CULL_FACE);
@@ -196,13 +196,16 @@ public final class SrVelocityOverlayRenderer implements AutoCloseable {
         return reversedZ ? GL11.GL_GEQUAL : GL11.GL_LEQUAL;
     }
 
-    /** 基于透视矩阵第 3/4 行符号判断 Reversed-Z（MC 26.2–26.4 原生近=1 远=0）与标准 Z。 */
-    static boolean isReversedZProjection(org.joml.Matrix4fc mvp) {
-        if (mvp == null) {
+    /**
+     * 基于纯透视投影矩阵 {@code P}（切勿传入合并后的 {@code P * MV}）判断 Reversed-Z 与标准 Z。
+     * <p>标准 GL {@code [-1, 1]} 与 {@code [0, 1]} 透视矩阵满足 {@code m22 < 0 && m32 < 0}；
+     * Reversed-Z {@code [1, 0]}（有限或无限远平面）满足 {@code m22 >= 0 && m32 > 0}。</p>
+     */
+    static boolean isReversedZProjection(org.joml.Matrix4fc proj) {
+        if (proj == null || !proj.isFinite()) {
             return true;
         }
-        // 标准 GL 透视矩阵（near=-1, far=1）在 view forward=-Z 下 m32 < 0；Reversed-Z（near=1, far=0）下 m32 >= 0。
-        return mvp.m32() >= 0.0F;
+        return proj.m22() >= 0.0F && proj.m32() > 0.0F;
     }
 
     private int resolveDepthAttachment(int depthTexId) {

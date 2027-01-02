@@ -26,15 +26,17 @@ public final class SrVelocityFrameQueue {
         public final int vertexCount;
         public final int indexCount;
         public final boolean shortIndices;
+        public final boolean reversedZ;
         /** 交错缓冲：[currX, currY, currZ, prevX, prevY, prevZ] * vertexCount。 */
         public ByteBuffer interleavedPositions;
         public ByteBuffer indexData;
 
-        ModelSnapshot(long modelId, int vertexCount, int indexCount, boolean shortIndices) {
+        ModelSnapshot(long modelId, int vertexCount, int indexCount, boolean shortIndices, boolean reversedZ) {
             this.modelId = modelId;
             this.vertexCount = vertexCount;
             this.indexCount = indexCount;
             this.shortIndices = shortIndices;
+            this.reversedZ = reversedZ;
         }
     }
 
@@ -89,7 +91,8 @@ public final class SrVelocityFrameQueue {
             int vertexCount,
             ByteBuffer indices,
             int indexCount,
-            boolean shortIndices) {
+            boolean shortIndices,
+            boolean reversedZ) {
         if (currMvp == null || !currMvp.isFinite()
                 || cpuVertices28B == null || indices == null
                 || vertexCount <= 0 || indexCount <= 0) {
@@ -177,7 +180,7 @@ public final class SrVelocityFrameQueue {
         indexCopy.put(srcIdx);
         indexCopy.position(0).limit(copyBytes);
 
-        ModelSnapshot snap = new ModelSnapshot(modelId, vertexCount, indexCount, shortIndices);
+        ModelSnapshot snap = new ModelSnapshot(modelId, vertexCount, indexCount, shortIndices, reversedZ);
         snap.currMvp.set(currMvp);
         snap.prevMvp.set(entry.prevMvp);
         snap.interleavedPositions = interleaved;

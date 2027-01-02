@@ -257,10 +257,9 @@ fn resolve_safe_texture_path(model_dir: &Path, raw_tex_path: &str) -> String {
         }
         return String::new();
     }
-    // 拦截 Windows 盘符绝对/相对路径（如 C:\... 或 C:foo）
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        log::warn!("[PMX] 拦截含盘符的纹理路径: {}", raw_tex_path);
+    // 拦截 Windows 盘符绝对/相对路径（如 C:\... 或 C:foo）以及 NTFS 备用数据流（如 tex.png:stream）
+    if trimmed.contains(':') {
+        log::warn!("[PMX] 拦截含冒号的纹理路径: {}", raw_tex_path);
         return String::new();
     }
     let normalized_rel = trimmed.replace('\\', "/");

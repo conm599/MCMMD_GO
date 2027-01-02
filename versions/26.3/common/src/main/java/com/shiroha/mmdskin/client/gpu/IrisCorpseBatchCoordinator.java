@@ -344,6 +344,7 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
         if (!SrMotionVectorBridge.captureProjectionMatrix(srProjMatrix)) {
             return;
         }
+        boolean reversedZ = SrVelocityOverlayRenderer.isReversedZProjection(srProjMatrix);
         SrVelocityFrameQueue queue = SrVelocityFrameQueue.shared();
         queue.beginFrame();
         java.util.HashSet<Long> seenModels = new java.util.HashSet<>(activeIris.size());
@@ -380,7 +381,8 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
                     vertexCount,
                     mesh.indexStaging,
                     mesh.indexCount,
-                    mesh.nativeIndexType == NativeRenderDataPort.IndexType.SHORT);
+                    mesh.nativeIndexType == NativeRenderDataPort.IndexType.SHORT,
+                    reversedZ);
         }
     }
 
