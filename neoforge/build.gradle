@@ -1,29 +1,18 @@
-// NeoForge 平台模块（Minecraft 26.3 移植版）
-//
-// 26.x 迁移要点（相对 1.21.5 形态的 neoforge/build.gradle）：
-//   * 放弃 Architectury：architectury-neoforge 最高只有 21.0.5（对应 MC 1.21.x），
-//     没有 26.x 版本。这是 26.3 上必须换用官方 net.neoforged.moddev 插件的根本原因。
-//     连带地：common 不再是独立 Gradle 模块，源码/资源目录直接挂到 main sourceSet 上
-//     （与 fabric 端做法一致）。
-//   * moddev 自己管理 Minecraft + NeoForge 的编译期依赖，所以这里**不能**再声明
-//     `minecraft "com.mojang:minecraft:..."`（根 build.gradle 里已经按平台拆开）。
-//   * 26.x 的 Minecraft 未混淆：不需要 remapJar，也不需要 refmap。
-//   * Cloth Config 通过 moddev 的 jarJar 配置内嵌（替代旧 Architectury 的 include）。
+// NeoForge 平台模块（单仓多版本：Minecraft 26.3 / 26.4；26.2 无 NeoForge）
 
 plugins {
 	id 'net.neoforged.moddev'
 }
 
 def isWindows = System.getProperty('os.name').toLowerCase().contains('windows')
+def nfCfg = rootProject.ext.versionConfig.neoforge as Map<String, Object>
+if (nfCfg == null) {
+	throw new GradleException("Minecraft ${rootProject.ext.activeMcVersion} 未配置 neoforge 平台参数")
+}
 
 neoForge {
-	// 26.3 系列最新版本。
-	// 用 enable { } 块而不是 version = "..."，是为了同时打开 disableRecompilation：
-	// 跳过 NeoForm 的反编译/重编译流水线，产物等价（NeoForge 二进制补丁照常应用），
-	// 但省掉数十分钟的反编译时间与数 GB 的内存占用。本机没有 26.3 的 NeoForge 实例，
-	// 只需要编译期可用的 jar。
 	enable {
-		version = "26.3.0.97"
+		version = nfCfg.version as String
 		disableRecompilation = true
 	}
 
@@ -53,7 +42,6 @@ neoForge {
 }
 
 dependencies {
-	// JLayer - MP3 解码器（舞台模式音频播放）
 	implementation "javazoom:jlayer:1.0.1"
 	jarJar(implementation("javazoom:jlayer:1.0.1")) {
 		version {
@@ -64,33 +52,22 @@ dependencies {
 
 sourceSets {
 	main {
-		java {
-			// 原 common 模块的源码目录直接挂进来（与 fabric 端一致）
-			srcDir '../common/src/main/java'
-		}
-		resources {
-			srcDir '../common/src/main/resources'
-			// 注意：这里**不能**排除 assets/mmdskin/lang/*.json，
-			// 否则语言文件没进 jar → 界面全部显示原始翻译键（gui.mmdskin.xxx）。
-			exclude 'pack.mcmeta'
-		}
+		java.setSrcDirs([])
+		resources.setSrcDirs([])
+		rootProject.ext.applyOverlaySourceSet(project, it, 'main', ['common', 'neoforge'])
+		resources.exclude 'pack.mcmeta'
 	}
 }
 
 tasks.named('processResources', ProcessResources).configure {
-	// 与 fabric 端同理：原生库有两个来源（copyRustNativesNeoForge 任务 +
-	// CI cp 到 common/src/main/resources/natives/），同相对路径重复会让
-	// processResources 因 DuplicatesStrategy.FAIL 失败。两份是同一个 cargo 产物。
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
 	def replaceProperties = [
-		minecraft_version: '26.3',
-		minecraft_version_range: '[26.3,26.4)',
-		neoforge_version: '26.3.0.97',
-		neoforge_version_range: '[26.3.0,)',
-		// NeoForge 26.3 的 FML loader 版本是 12.0.12（loaderVersion 比对的是
-		// net.neoforged.fml.FMLVersion.getVersion()），所以下界写 12。
-		loader_version_range: '[12,)',
+		minecraft_version: rootProject.ext.minecraft_version,
+		minecraft_version_range: nfCfg.minecraft_version_range as String,
+		neoforge_version: nfCfg.version as String,
+		neoforge_version_range: nfCfg.neoforge_version_range as String,
+		loader_version_range: nfCfg.loader_version_range as String,
 		mod_id: 'mmdskin',
 		mod_name: 'MMD GO',
 		mod_version: project.version,
@@ -107,13 +84,13 @@ tasks.named('processResources', ProcessResources).configure {
 
 jar {
 	from("${rootProject.projectDir}/LICENSE") {
-		rename { "${it}_${base.archivesName.get()}"}
+		rename { "${it}_${base.archivesName.get()}" }
 	}
 	from("${rootProject.projectDir}/UPSTREAM_MIT_LICENSE") {
-		rename { "${it}_${base.archivesName.get()}"}
+		rename { "${it}_${base.archivesName.get()}" }
 	}
 	from("${rootProject.projectDir}/NOTICE") {
-		rename { "${it}_${base.archivesName.get()}"}
+		rename { "${it}_${base.archivesName.get()}" }
 	}
 	from("${rootProject.projectDir}/THIRD_PARTY_LICENSES.md") {
 		rename { "THIRD_PARTY_LICENSES_${base.archivesName.get()}.md" }
