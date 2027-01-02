@@ -1,21 +1,27 @@
-# MMD GO 1.2.6（Minecraft 26.2 / 26.3 / 26.4 统一发布）
+# MMD GO 1.2.7（Minecraft 26.2 / 26.3 / 26.4 统一发布）
 
-> 首次基于统一单仓库 `main` 分支一次构建并发布全部 3 个 Minecraft 版本（`26.2` Fabric、`26.3` Fabric & NeoForge、`26.4` Fabric & NeoForge）。内部 Mod ID 保持 `mmdskin`，完全兼容既有配置与存档。
+> 基于统一单仓库 `main` 分支一次构建并发布全部 3 个 Minecraft 版本（`26.2` Fabric、`26.3` Fabric & NeoForge、`26.4` Fabric & NeoForge）。内部 Mod ID 保持 `mmdskin`，完全兼容既有配置与存档（配置自动升级至 `schemaVersion = 7`）。
 
 ## 本次更新内容
-- **统一单仓库架构（`main`）**：合并 `26.2` / `26.3` / `26.4` 三条分支为单一共享代码库 + 版本覆盖层（`versions/<mc_version>/`），一次编译 Rust 原生库、矩阵构建全版本模组。
-- **Super Resolution 超分共存与逐顶点运动向量（实验）**：
-  - 新增 `irisMotionVectorEnabled` 设置项（默认开启），在 Iris + Super Resolution 同时生效时通过 `IrisAPI.EVENT_BUS`（`BeforePassRender`）在 `upscale` 前以 `GL_LEQUAL` 深度测试叠加写入 `motion_vectors` 的 `.rg` 通道（融合相机 + 实体 + 骨骼 + 物理变形），缓解移动/转身/摆动时的 DLSS/FSR 拖影。
-  - 拆分独立的 `SrVelocityFrameQueue`、`SrVelocityOverlayRenderer`、`SrMotionVectorBridge`、`IrisVertexLayout`、`IrisVelocityTracker` 与 Rust `iris_velocity.rs` 模块，保持标准 56B Iris 与非 SR 环境零开销。
-  - 完善光影设置说明、游戏内说明书（`/mmdguide`）与 `README.md`，明确全部触发条件与 `VBGI` 静态抖动噪点边界。
-- **界面与体验打磨**：全部模组按钮升级为无描边扁平风格 `FlatButton`，与原版/自定义界面更贴合。
-- **多人联机同步与说明书**：联机同步（实验）默认改为关闭，并在游戏内说明书补齐「联机同步」专节与侧边栏自适应高度。
-- **开源合规**：补充 `libjuice`（MPL-2.0）完整许可证文本、第三方许可说明与 `NOTICE` 并随 JAR 一并打包。
+- **纯 Rust P2P 穿透引擎（完全移除 `libjuice` C 依赖）**：
+  - 以纯 Rust `std` 实现替代原裁剪版 `libjuice` C 源码（共删除 45 个 C/H 文件、减少约 1.2 万行 C 代码），零额外重型异步依赖，同步更新 `NOTICE` 与 `THIRD_PARTY_LICENSES.md`。
+  - 双轨并存标准 RFC 8445 ICE/STUN 与多 STUN 增强打洞（支持 Observed-Source 反射、按出口 NAT 分类、LAN 发夹弯规避、端口预测/喷洒、轻量 UPnP/NAT-PMP 映射及 TCP 同时打开回落），Windows 下兼容跳过 `WSAECONNRESET (10054)` 与多网卡回环选择。
+- **多人联机稳定性与实测修复**：
+  - **断线秒清与重连零丢帧**：Fabric / NeoForge 断线钩子立即广播 `TYPE_PEER_RESET`（并在 `handleHello` 首次登记前置兜底），客户端完整清理 `lastPoseSeq` / `lastMorphSeq` / `dictHash` / 布娃娃缓存与离线 `remotePeers`，彻底修复重连后姿态帧被旧序号拦截（`Drop` 飙升）的问题。
+  - **应答端状态机与早熟验证竞态修复**：`MpPeerStateMachine#onProbeSucceeded` 支持从 `IDLE` / `RELAY_ACTIVE` / `RELAY_ONLY` / `P2P_PROBING` 直接切入 `P2P_DIRECT`（不重置 `P2P_GRACE` 宽限期），修复应答端提前验证成功后遇离场/死亡误发 `SUB_TEARDOWN` 的问题。
+  - **应答端双 STUN 预热与早到候选缓存**：进服/切服后台异步预热 STUN 列表，应答端遇冷缓存不再退回 `stuns=none`，新增 `pendingAnswers`、`pendingSignals`（上限 64 条）与 `peerGenerations` 防过期异步回调。
+- **多人布娃娃同步升级（`schemaVersion 7`）**：
+  - 联机布娃娃同步开关 `mpSyncRagdoll` 默认改为关闭（旧配置 `< 7` 自动迁移为 `false`），开启后仅在倒地瞬间发送单包 `77 B` 权威初态（坐标、朝向、速度方向向量、关节强度、物理参数与随机种子），掉落全程 0 持续带宽。
+  - 按 `(UUID, corpseSyncId)` 隔离多玩家尸体 ID、消费式读取防止二次死亡瞬移、补齐旧版 `37 B` 包兼容与 `closeEyesOnDeath` 同步，并清理遗留死字段。
+- **全面安全审计修复（23 项 + 返工加固）**：
+  - 修复 `SrVelocityOverlayRenderer` 在 Reversed-Z 深度约定下的判定错误，改为基于纯 `srProjMatrix` 判定并传入队列。
+  - 同步补齐 26.2 / 26.4 `MmdGpuDrawDevice#prepareBatch` 纹理租约泄漏与 `encoder.submit()` 异常保护、`LocalPlayerRenderContributor` 空指针与 Vivecraft VR 切换崩溃保护。
+  - 补齐 `MpSyncServerRegistry` 全包令牌桶限流、`MpP2pCrypto` 双向独立派生密钥与滑动窗口抗重放、PMX 纹理路径越界与 NTFS ADS（`:`）拦截、FBX 64 位属性数截断前校验、Bullet 越界/空指针防御、`PHYSICS_CONFIG` 原子更新等安全与并发加固。
 
 ## 构建产物
-- `MMD-GO-fabric-1.2.6-26.2.jar`
-- `MMD-GO-fabric-1.2.6-26.3.jar`
-- `MMD-GO-neoforge-1.2.6-26.3.jar`
-- `MMD-GO-fabric-1.2.6-26.4.jar`
-- `MMD-GO-neoforge-1.2.6-26.4.jar`
-- 全平台 Rust 原生动态库（`windows-x64/arm64`、`linux-x64/arm64/loongarch64/riscv64`、`android-arm64/amd64`，及可用的 `macos` 产物）
+- `MMD-GO-fabric-1.2.7-26.2.jar`（及 `-universal.jar`）
+- `MMD-GO-fabric-1.2.7-26.3.jar`（及 `-universal.jar`）
+- `MMD-GO-neoforge-1.2.7-26.3.jar`（及 `-universal.jar`）
+- `MMD-GO-fabric-1.2.7-26.4.jar`（及 `-universal.jar`）
+- `MMD-GO-neoforge-1.2.7-26.4.jar`（及 `-universal.jar`）
+- 全平台 Rust 原生动态库（`windows-x64/arm64`、`linux-x64/arm64/loongarch64/riscv64`、`macos-x64/arm64`、`android-arm64/amd64`）
