@@ -70,6 +70,8 @@ final class CorpseRecord {
     boolean autoFrozen;
     /** 达到 ragdollPhysicsKeepSeconds 后的永久冻结。 */
     boolean permanentFrozen;
+    /** 进服即死亡时保留约 1 秒本地地面塌倒物理，到点后转为永久冻结。 */
+    boolean joinDeadFreezePending;
     long lastSettleCheckMs;
     /** 缓存的打包光照（tick 里刷新，避免每帧重复查光照引擎）。 */
     int packedLight = LightCoordsUtil.FULL_BRIGHT;
@@ -159,6 +161,7 @@ final class CorpseRecord {
         this.physicsFrozen = false;
         this.autoFrozen = false;
         this.permanentFrozen = false;
+        this.joinDeadFreezePending = false;
         this.hasPrevWorldPartPos = false;
         this.mpRemoteStart = null;
         if (wasRagdollReady) {

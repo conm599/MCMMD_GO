@@ -104,6 +104,8 @@ public final class RagdollManager {
     private static final long REMOTE_RAGDOLL_WAIT_MS = 1000L;
     /** 接收端允许对端初态起点偏离本地尸体坐标的最大距离（格），防止陈旧包跨图拉扯尸体。 */
     private static final double MAX_REMOTE_RAGDOLL_START_DISTANCE = 16.0;
+    /** 进服即死亡时保留的本地物理塌倒窗口（毫秒），到点后冻结，避免半空定格或沉入空区块。 */
+    private static final long JOIN_DEAD_FREEZE_DELAY_MS = 1000L;
     /** 与协议兼容的基准身高（模型单位，modelScale=1.0 时保持 17.5f）。 */
     private static final float BASE_MP_MODEL_HEIGHT_UNITS = 17.5f;
     /** 尸体模型的 ownerId 前缀（每条尸体记录一个独立模型实例）。 */
@@ -142,6 +144,9 @@ public final class RagdollManager {
     private final RagdollDeathCamController deathCamController = new RagdollDeathCamController();
     /** 当前世界（换世界 / 断线时清空尸体）。 */
     private Level trackedLevel;
+    /** 标记当前世界内是否见过本地玩家存活；若进服即处于死亡状态则冻结其布娃娃物理，避免未收到地形区块时无限坠落重建。 */
+    private boolean localAliveObserved;
+    private boolean localJoinedDead;
     private final RagdollSharedWorldSync sharedWorldSync = new RagdollSharedWorldSync(ragdollPort);
     private final CorpseFreezeController freezeController =
             new CorpseFreezeController(nativeGateway, sharedWorldSync);
@@ -224,6 +229,10 @@ public final class RagdollManager {
         if (lastFail != null && System.currentTimeMillis() - lastFail < FAILED_RETRY_COOLDOWN_MS) {
             return false;
         }
+        Minecraft mcJoinCheck = Minecraft.getInstance();
+        if (mcJoinCheck != null && entity == mcJoinCheck.player && !localAliveObserved && entity.isDeadOrDying()) {
+            localJoinedDead = true;
+        }
 
         UUID subjectId = entity.getUUID();
         double groundWorldY = freezeController.sampleGroundY(
@@ -301,7 +310,17 @@ public final class RagdollManager {
         if (trackedLevel != minecraft.level) {
             // 换世界 / 断线：尸体全部失效
             trackedLevel = minecraft.level;
+            localAliveObserved = false;
+            localJoinedDead = false;
             clearAll();
+        }
+        if (minecraft.player != null) {
+            if (!minecraft.player.isDeadOrDying()) {
+                localAliveObserved = true;
+                localJoinedDead = false;
+            } else if (!localAliveObserved) {
+                localJoinedDead = true;
+            }
         }
         boolean worldInteractionEnabled = ConfigManager.isRagdollWorldInteractionEnabled();
         if (worldInteractionEnabled != lastWorldInteractionEnabled) {
@@ -386,6 +405,18 @@ public final class RagdollManager {
             refreshPackedLight(minecraft.level, corpse);
 
             freezeController.updateFreezeState(corpse, now);
+            if (corpse.joinDeadFreezePending
+                    && corpse.ragdollReady
+                    && !corpse.permanentFrozen
+                    && now - corpse.ragdollReadyMs >= JOIN_DEAD_FREEZE_DELAY_MS) {
+                corpse.joinDeadFreezePending = false;
+                corpse.physicsFrozen = true;
+                corpse.autoFrozen = false;
+                corpse.permanentFrozen = true;
+                nativeGateway.safeFreezeRagdoll(corpse.handle());
+                LOGGER.info("[Ragdoll] 进服即死亡物理窗口到点({} ms)，已冻结尸体: id={}",
+                        JOIN_DEAD_FREEZE_DELAY_MS, corpse.id);
+            }
 
             // 联机布娃娃单包初态同步：倒地瞬间发送方向向量/关节强度/随机物理参数；接收端收到后直接用该参数本地演算
             syncCorpseMultiplayer(minecraft, corpse, now);
@@ -579,6 +610,20 @@ public final class RagdollManager {
             params[19] = 0.0f;
         }
         corpse.hasPrevWorldPartPos = false;
+        Minecraft mc = Minecraft.getInstance();
+        boolean freezeOnJoinDead = mc != null && corpse.sourceEntity == mc.player && localJoinedDead;
+        if (freezeOnJoinDead) {
+            // 刚进世界就已经处于死亡状态时服务端可能尚未下发地形区块：
+            // 改走本地脚底地面平面（params[16]=0, params[0]=0）并清零初速度，保留 1 秒自然塌倒物理后再冻结。
+            params[0] = 0.0f;
+            params[1] = 0.0f;
+            params[2] = 0.0f;
+            params[3] = 0.0f;
+            params[16] = 0.0f;
+            params[17] = 0.0f;
+            params[18] = 0.0f;
+            params[19] = 0.0f;
+        }
         boolean ok = nativeGateway.enterRagdoll(handle, params, corpse.id);
         if (!ok) {
             LOGGER.info("[Ragdoll] 布娃娃启动失败（冷却 {} ms）: id={}", FAILED_RETRY_COOLDOWN_MS, corpse.id);
@@ -588,7 +633,12 @@ public final class RagdollManager {
         corpse.ragdollReady = true;
         corpse.hasRagdolledBefore = true;
         corpse.ragdollReadyMs = System.currentTimeMillis();
-        Minecraft mc = Minecraft.getInstance();
+        if (freezeOnJoinDead) {
+            corpse.joinDeadFreezePending = true;
+            LOGGER.info("[Ragdoll] 进服即死亡，改用本地脚底地面运行 {} ms 物理后冻结: id={}",
+                    JOIN_DEAD_FREEZE_DELAY_MS, corpse.id);
+            return true;
+        }
         if (mc != null && corpse.sourceEntity == mc.player
                 && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance().hasAnyEligibleRagdollPeer()) {
             int syncId = (int) (corpse.id & 0x7FFFFFFFL);

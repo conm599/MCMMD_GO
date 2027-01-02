@@ -141,7 +141,8 @@ public final class LocalPlayerRenderContributor {
         LivingEntityRenderState state = extractState(minecraft, player, partialTick);
         MmdRenderSnapshot extracted = state == null ? null : MmdSnapshotFactory.capture(
                 player, state, MmdRenderSnapshot.Context.FIRST_PERSON);
-        if (extracted == null || (!extracted.rendersBody() && !extracted.glowing())) {
+        if (extracted == null || (!extracted.rendersBody() && !extracted.glowing())
+                || RagdollManager.getInstance().shouldSuppressEntityRender(player)) {
             session.reset();
             return null;
         }

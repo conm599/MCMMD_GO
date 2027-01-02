@@ -272,6 +272,7 @@ public final class FirstPersonSession implements AutoCloseable {
     private boolean desktopRequested(Player player) {
         Minecraft minecraft = Minecraft.getInstance();
         return isLocalPlayer(minecraft, player)
+                && !player.isDeadOrDying()
                 && ConfigManager.isFirstPersonModelEnabled()
                 && minecraft.options.getCameraType() == CameraType.FIRST_PERSON
                 && MmdSkinRendererPlayerHelper.isUsingMmdModel(player);
