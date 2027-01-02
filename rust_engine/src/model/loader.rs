@@ -83,10 +83,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         .next()
         .map_err(|e| MmdError::PmxParse(format!("Texture error: {:?}", e)))?
     {
-        // 将相对路径与模型目录组合，并规范化路径分隔符
-        let full_path = model_dir.join(&tex_path);
-        let normalized = normalize_path(&full_path);
-        texture_paths.push(normalized);
+        // 安全校验纹理路径，防止绝对路径或 `..` 遍历读取模型目录外本地文件；
+        // 越界条目保留空字符串以维持材质 texture_index 对齐。
+        texture_paths.push(resolve_safe_texture_path(&model_dir, &tex_path));
     }
 
     // 读取材质
@@ -243,6 +242,62 @@ fn vec4_from_arr(v: [f32; 4]) -> Vec4 {
 /// 规范化路径（统一使用正斜杠，与C++版本PathUtil::Normalize一致）
 fn normalize_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// 校验 PMX 纹理相对路径不越界出 `model_dir`（拦截绝对路径、盘符、`..` 逃逸与控制字符）。
+fn resolve_safe_texture_path(model_dir: &Path, raw_tex_path: &str) -> String {
+    let trimmed = raw_tex_path.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c < ' ')
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+    {
+        if !trimmed.is_empty() {
+            log::warn!("[PMX] 拦截非法纹理路径: {}", raw_tex_path);
+        }
+        return String::new();
+    }
+    // 拦截 Windows 盘符绝对/相对路径（如 C:\... 或 C:foo）
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        log::warn!("[PMX] 拦截含盘符的纹理路径: {}", raw_tex_path);
+        return String::new();
+    }
+    let normalized_rel = trimmed.replace('\\', "/");
+    let rel_path = Path::new(&normalized_rel);
+    if rel_path.is_absolute() {
+        log::warn!("[PMX] 拦截绝对纹理路径: {}", raw_tex_path);
+        return String::new();
+    }
+    let mut depth: i32 = 0;
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    log::warn!("[PMX] 拦截目录越界纹理路径: {}", raw_tex_path);
+                    return String::new();
+                }
+            }
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::CurDir => {}
+            _ => {
+                log::warn!("[PMX] 拦截非法组件纹理路径: {}", raw_tex_path);
+                return String::new();
+            }
+        }
+    }
+    let full_path = model_dir.join(rel_path);
+    if let (Ok(canon_dir), Ok(canon_file)) = (
+        std::fs::canonicalize(model_dir),
+        std::fs::canonicalize(&full_path),
+    ) {
+        if !canon_file.starts_with(&canon_dir) {
+            log::warn!("[PMX] 拦截符号链接越界纹理路径: {}", raw_tex_path);
+            return String::new();
+        }
+    }
+    normalize_path(&full_path)
 }
 
 /// 转换 PMX Morph 到内部格式

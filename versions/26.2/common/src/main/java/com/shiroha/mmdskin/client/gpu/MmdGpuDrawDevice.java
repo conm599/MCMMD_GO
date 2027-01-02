@@ -117,111 +117,108 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         boolean irisMode = !isTargetOverride
                 && IrisCompatibility.isShaderPackActive()
                 && ConfigManager.isIrisShaderEntityCompatEnabled();
-        List<MmdDrawUniformPacker.PreparedDraw> draws = prepare(
-                orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
-        if (draws.isEmpty()) {
-            encoder.submit();
-            return;
-        }
-        draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
-        purgeTextureViews();
+        List<MmdDrawUniformPacker.PreparedDraw> draws = List.of();
+        List<MmdDrawUniformPacker.PreparedDraw> irisDraws = List.of();
+        List<MmdDrawUniformPacker.PreparedDraw> bypassDraws = List.of();
+        boolean submitted = false;
+        try {
+            draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
+            if (draws.isEmpty()) {
+                encoder.submit();
+                submitted = true;
+                return;
+            }
+            draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
+            purgeTextureViews();
 
-        // 26.3 的 uniform 全部通过 uniform buffer 绑定，必须在打开 Render Pass 之前写完。
-        //
-        // 全局视图矩阵（原 vanilla DynamicTransforms 块里的 ModelViewMat）直接写进我们自己的
-        // MmdUniforms 块，不再走 RenderSystem.getDynamicUniforms().writeTransform(...)：
-        // vanilla 的动态变换槽位是"每帧预算"，我们每帧多占一个槽位就会把 DynamicGpuData
-        // 的 per-frame 容量打爆，vanilla 会在帧内重建 transform UBO 的 ring buffer，
-        // 被换下来的旧 ring buffer 会在下一次 endFrame() 时被无 fence 等待地 close()，
-        // 而引用它的 GPU 命令还在飞行中 —— 于是 Vulkan 层 use-after-free，进程原生崩溃
-        // （没有 Java 崩溃报告）。
-        Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
-        int gpuDraws = 0;
-        int cpuDraws = 0;
-        for (int i = 0; i < draws.size(); i++) {
-            if (draws.get(i).mesh().gpuSkinning) {
-                gpuDraws++;
-            } else {
-                cpuDraws++;
-            }
-        }
-        lastFrameGpuSkinningDraws = gpuDraws;
-        lastFrameCpuSkinningDraws = cpuDraws;
-        List<MmdDrawUniformPacker.PreparedDraw> irisDraws;
-        List<MmdDrawUniformPacker.PreparedDraw> bypassDraws;
-        if (irisMode) {
-            IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
-                    nativeData, encoder, draws, uniforms, viewMatrix);
-            irisDraws = result.irisDraws();
-            bypassDraws = result.bypassDraws();
-            irisMode = result.irisMode();
-            if (!bypassDraws.isEmpty()) {
-                for (int i = 0; i < bypassDraws.size(); i++) {
-                    GpuMesh bypassMesh = bypassDraws.get(i).mesh();
-                    if (!bypassMesh.gpuSkinning) {
-                        bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
-                    }
+            Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
+            int gpuDraws = 0;
+            int cpuDraws = 0;
+            for (int i = 0; i < draws.size(); i++) {
+                if (draws.get(i).mesh().gpuSkinning) {
+                    gpuDraws++;
+                } else {
+                    cpuDraws++;
                 }
-                uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
             }
-            if (!irisMode) {
+            lastFrameGpuSkinningDraws = gpuDraws;
+            lastFrameCpuSkinningDraws = cpuDraws;
+            if (irisMode) {
+                IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
+                        nativeData, encoder, draws, uniforms, viewMatrix);
+                irisDraws = result.irisDraws();
+                bypassDraws = result.bypassDraws();
+                irisMode = result.irisMode();
+                if (!bypassDraws.isEmpty()) {
+                    for (int i = 0; i < bypassDraws.size(); i++) {
+                        GpuMesh bypassMesh = bypassDraws.get(i).mesh();
+                        if (!bypassMesh.gpuSkinning) {
+                            bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
+                        }
+                    }
+                    uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+                }
+                if (!irisMode) {
+                    irisCoordinator.resetActiveCounters();
+                    lastFrameIrisRustDraws = 0;
+                    lastFrameIrisJavaDraws = 0;
+                } else {
+                    lastFrameIrisRustDraws = result.totalIrisRustDraws();
+                    lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
+                }
+            } else {
+                if (!isTargetOverride) {
+                    irisCoordinator.clearStaticIrisCorpses();
+                }
+                uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
+                irisDraws = List.of();
+                bypassDraws = draws;
                 irisCoordinator.resetActiveCounters();
                 lastFrameIrisRustDraws = 0;
                 lastFrameIrisJavaDraws = 0;
-            } else {
-                lastFrameIrisRustDraws = result.totalIrisRustDraws();
-                lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
             }
-        } else {
             if (!isTargetOverride) {
-                irisCoordinator.clearStaticIrisCorpses();
+                lastWorldFrameHadBypassDraws = !bypassDraws.isEmpty();
             }
-            uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
-            irisDraws = List.of();
-            bypassDraws = draws;
-            irisCoordinator.resetActiveCounters();
-            lastFrameIrisRustDraws = 0;
-            lastFrameIrisJavaDraws = 0;
-        }
-        if (!isTargetOverride) {
-            lastWorldFrameHadBypassDraws = !bypassDraws.isEmpty();
-        }
 
-        // 与 vanilla 主 pass 完全一致地用 6 参重载建 pass：
-        //   createRenderPass(label, colorView, Optional.empty(), depthView, OptionalDouble.empty())
-        // 原版主 pass（LevelRenderer.lambda$addMainPass$0）就是这么建的，
-        // 走 RenderPassDescriptor 构建器会与原版在深度附件的处理上产生差异，
-        // 表现为 MMD 模型无视地形遮挡、直接盖在方块上。
-        // 在 Iris 光影激活且推迟到 renderLevel RETURN 绘制时，优先使用画水前快照的纯固体深度缓冲，
-        // 既保留固体方块遮挡，又避免水面深度把水下角色身体裁掉。
-        GpuTextureView passDepth = resolveWorldPassDepth(depth, isTargetOverride);
-        GpuTextureView fallbackView = textureView(fallback);
-        GpuSampler boundSampler = sampler();
-        try (RenderPass pass = encoder.createRenderPass(
-                () -> isTargetOverride ? "MMD inventory PiP pass" : "MMD entity pass",
-                color,
-                java.util.Optional.empty(),
-                passDepth,
-                java.util.OptionalDouble.empty())) {
-            submitState.reset();
-            RenderSystem.bindDefaultUniforms(pass);
-            if (irisMode) {
-                for (int index = 0; index < irisDraws.size(); index++) {
-                    submit(pass, irisDraws.get(index), index, fallbackView, boundSampler, true);
+            GpuTextureView passDepth = resolveWorldPassDepth(depth, isTargetOverride);
+            GpuTextureView fallbackView = textureView(fallback);
+            GpuSampler boundSampler = sampler();
+            try (RenderPass pass = encoder.createRenderPass(
+                    () -> isTargetOverride ? "MMD inventory PiP pass" : "MMD entity pass",
+                    color,
+                    java.util.Optional.empty(),
+                    passDepth,
+                    java.util.OptionalDouble.empty())) {
+                submitState.reset();
+                RenderSystem.bindDefaultUniforms(pass);
+                if (irisMode) {
+                    for (int index = 0; index < irisDraws.size(); index++) {
+                        submit(pass, irisDraws.get(index), index, fallbackView, boundSampler, true);
+                    }
+                }
+                for (int index = 0; index < bypassDraws.size(); index++) {
+                    submit(pass, bypassDraws.get(index), index, fallbackView, boundSampler, false);
+                }
+            } finally {
+                encoder.submit();
+                submitted = true;
+                closeTextureLeases(draws);
+                if (!isTargetOverride) {
+                    preTranslucentDepthValid = false;
                 }
             }
-            for (int index = 0; index < bypassDraws.size(); index++) {
-                submit(pass, bypassDraws.get(index), index, fallbackView, boundSampler, false);
+        } catch (RuntimeException exception) {
+            if (!submitted) {
+                closeTextureLeases(draws);
+                closeTextureLeases(bypassDraws);
+                try {
+                    encoder.submit();
+                } catch (RuntimeException submitFailure) {
+                    exception.addSuppressed(submitFailure);
+                }
             }
-        } finally {
-            // 26.3 的 CommandEncoder 是"记录式"的：不调用 submit()，这一帧录进去的
-            // 顶点/骨骼/uniform 上传和整个 RenderPass 都不会真正下发到 GPU。
-            // 26.3 移植时漏了这一句 → MMD 模型完全不渲染。
-            encoder.submit();
-            closeTextureLeases(draws);
-            if (!isTargetOverride) {
-                preTranslucentDepthValid = false;
-            }
+            throw exception;
         }
     }
 

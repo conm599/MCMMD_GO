@@ -452,6 +452,7 @@ void bw_rigid_body_destroy(BW_RigidBody* rb) {
 void bw_rigid_body_get_transform(BW_RigidBody* rb, float* matrix4x4) {
     if (!rb || !matrix4x4) return;
     btRigidBody* body = (btRigidBody*)rb;
+    if (!body->getMotionState()) return;
     btTransform t;
     body->getMotionState()->getWorldTransform(t);
     bt_to_mat4(t, matrix4x4);
@@ -462,12 +463,15 @@ void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4) {
     btRigidBody* body = (btRigidBody*)rb;
     btTransform t = mat4_to_bt(matrix4x4);
     body->setWorldTransform(t);
-    body->getMotionState()->setWorldTransform(t);
+    if (body->getMotionState()) {
+        body->getMotionState()->setWorldTransform(t);
+    }
 }
 
 void bw_rigid_body_get_position(BW_RigidBody* rb, float* x, float* y, float* z) {
     if (!rb) return;
     btRigidBody* body = (btRigidBody*)rb;
+    if (!body->getMotionState()) return;
     btTransform t;
     body->getMotionState()->getWorldTransform(t);
     const btVector3& o = t.getOrigin();
@@ -479,6 +483,7 @@ void bw_rigid_body_get_position(BW_RigidBody* rb, float* x, float* y, float* z) 
 void bw_rigid_body_get_rotation(BW_RigidBody* rb, float* x, float* y, float* z, float* w) {
     if (!rb) return;
     btRigidBody* body = (btRigidBody*)rb;
+    if (!body->getMotionState()) return;
     btTransform t;
     body->getMotionState()->getWorldTransform(t);
     btQuaternion q = t.getRotation();
@@ -646,19 +651,19 @@ void bw_6dof_spring_set_angular_upper_limit(BW_Constraint* c, float x, float y, 
 }
 
 void bw_6dof_spring_enable_spring(BW_Constraint* c, int index, bool on) {
-    if (!c) return;
+    if (!c || index < 0 || index >= 6) return;
     btGeneric6DofSpringConstraint* con = (btGeneric6DofSpringConstraint*)c;
     con->enableSpring(index, on);
 }
 
 void bw_6dof_spring_set_stiffness(BW_Constraint* c, int index, float stiffness) {
-    if (!c) return;
+    if (!c || index < 0 || index >= 6) return;
     btGeneric6DofSpringConstraint* con = (btGeneric6DofSpringConstraint*)c;
     con->setStiffness(index, stiffness);
 }
 
 void bw_6dof_spring_set_damping(BW_Constraint* c, int index, float damping) {
-    if (!c) return;
+    if (!c || index < 0 || index >= 6) return;
     btGeneric6DofSpringConstraint* con = (btGeneric6DofSpringConstraint*)c;
     con->setDamping(index, damping);
 }
@@ -670,7 +675,7 @@ void bw_6dof_spring_set_equilibrium_point(BW_Constraint* c) {
 }
 
 void bw_6dof_spring_set_param(BW_Constraint* c, int param, float value, int axis) {
-    if (!c) return;
+    if (!c || axis < 0 || axis >= 6) return;
     btGeneric6DofSpringConstraint* con = (btGeneric6DofSpringConstraint*)c;
     con->setParam(param, value, axis);
 }

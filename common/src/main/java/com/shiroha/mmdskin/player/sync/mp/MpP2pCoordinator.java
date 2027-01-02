@@ -146,7 +146,7 @@ public final class MpP2pCoordinator {
             }
             Session s = new Session(pending.peerId(), agentId);
             byte[] key = MpP2pCrypto.generateSessionKey();
-            s.crypto = new MpP2pCrypto(key);
+            s.crypto = new MpP2pCrypto(key, true);
             if (sessions.putIfAbsent(pending.peerId(), s) != null) {
                 NativeMpP2pBridge.destroyAgent(agentId);
                 continue;
@@ -196,7 +196,7 @@ public final class MpP2pCoordinator {
                         best != null ? best.port() : 0);
                 if (agentId <= 0L) return;
                 Session s = new Session(senderId, agentId);
-                s.crypto = new MpP2pCrypto(key);
+                s.crypto = new MpP2pCrypto(key, false);
                 sessions.put(senderId, s);
                 if (!NativeMpP2pBridge.setRemoteDescription(agentId, remoteSdp)) {
                     LOGGER.warn("[联机P2P] setRemoteDescription(OFFER) 失败，回退中转 peer={}", senderId);

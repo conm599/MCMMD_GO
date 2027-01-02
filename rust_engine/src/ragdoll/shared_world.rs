@@ -83,14 +83,14 @@ pub struct SharedRagdollWorldInner {
     pub min_world_y: f32,
     next_slot: u16,
     bedrock_body: Option<StaticTerrainBox>,
-    terrain_bodies: HashMap<[i32; 6], StaticTerrainBox>,
+    terrain_bodies: HashMap<[i64; 6], StaticTerrainBox>,
     last_bedrock_y: f32,
     entity_bodies: Vec<KinematicEntityCapsule>,
     solver_applied_tier: Option<SharedRagdollTier>,
     last_terrain_payload: Vec<f32>,
-    scratch_desired_keys: HashSet<[i32; 6]>,
-    scratch_desired_coords: Vec<([i32; 6], [f32; 6])>,
-    scratch_removed_keys: Vec<[i32; 6]>,
+    scratch_desired_keys: HashSet<[i64; 6]>,
+    scratch_desired_coords: Vec<([i64; 6], [f32; 6])>,
+    scratch_removed_keys: Vec<[i64; 6]>,
 }
 
 impl SharedRagdollWorldInner {
@@ -160,19 +160,19 @@ impl SharedRagdollWorldInner {
     }
 
     #[inline]
-    fn quantize_aabb(chunk: &[f32]) -> Option<[i32; 6]> {
+    fn quantize_aabb(chunk: &[f32]) -> Option<[i64; 6]> {
         for &v in chunk {
             if !v.is_finite() {
                 return None;
             }
         }
         Some([
-            (chunk[0] * 1000.0).round() as i32,
-            (chunk[1] * 1000.0).round() as i32,
-            (chunk[2] * 1000.0).round() as i32,
-            (chunk[3] * 1000.0).round() as i32,
-            (chunk[4] * 1000.0).round() as i32,
-            (chunk[5] * 1000.0).round() as i32,
+            (chunk[0] as f64 * 1000.0).round() as i64,
+            (chunk[1] as f64 * 1000.0).round() as i64,
+            (chunk[2] as f64 * 1000.0).round() as i64,
+            (chunk[3] as f64 * 1000.0).round() as i64,
+            (chunk[4] as f64 * 1000.0).round() as i64,
+            (chunk[5] as f64 * 1000.0).round() as i64,
         ])
     }
 
@@ -367,8 +367,8 @@ impl SharedRagdollWorldInner {
             return;
         }
 
-        for (i, eb) in self.entity_bodies.iter().enumerate() {
-            let base = i * 8;
+        for (&src_idx, eb) in valid_indices.iter().zip(self.entity_bodies.iter()) {
+            let base = src_idx * 8;
             let (cx, cy, cz) = (entities_flat[base], entities_flat[base + 1], -entities_flat[base + 2]);
             let (vx, vy, vz) = (
                 entities_flat[base + 5],

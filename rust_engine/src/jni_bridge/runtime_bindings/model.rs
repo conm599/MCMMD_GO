@@ -151,9 +151,15 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_UpdateMode
         let mut raw_handles = vec![0_i64; count];
         let mut raw_dts = vec![0.0_f32; count];
         env.get_long_array_region(&models, 0, &mut raw_handles)
-            .map_err(|e| BridgeError::InvalidData(format!("get_long_array_region failed: {e}")))?;
+            .map_err(|e| {
+                clear_pending_jni_exception(&env);
+                BridgeError::InvalidData(format!("get_long_array_region failed: {e}"))
+            })?;
         env.get_float_array_region(&delta_times, 0, &mut raw_dts)
-            .map_err(|e| BridgeError::InvalidData(format!("get_float_array_region failed: {e}")))?;
+            .map_err(|e| {
+                clear_pending_jni_exception(&env);
+                BridgeError::InvalidData(format!("get_float_array_region failed: {e}"))
+            })?;
 
         let mut parallel_batch = Vec::with_capacity(count);
         for (&raw_handle, &dt) in raw_handles.iter().zip(raw_dts.iter()) {

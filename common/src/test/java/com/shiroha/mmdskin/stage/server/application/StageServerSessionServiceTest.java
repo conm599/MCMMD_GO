@@ -56,19 +56,14 @@ class StageServerSessionServiceTest {
         service.handlePacket(platform, platform.findPlayer(memberId), encode(stopPacket));
 
         List<SentPacket> remotePackets = platform.remotePackets();
-        assertEquals(4, remotePackets.size());
+        assertEquals(2, remotePackets.size());
         assertTrue(remotePackets.stream().anyMatch(packet -> packet.targetPlayerId().equals(hostId)
-                && packet.packet().type == StagePacketType.REMOTE_STAGE_START
-                && sessionId.toString().equals(packet.packet().sessionId)));
-        assertTrue(remotePackets.stream().anyMatch(packet -> packet.targetPlayerId().equals(spectatorId)
                 && packet.packet().type == StagePacketType.REMOTE_STAGE_START
                 && sessionId.toString().equals(packet.packet().sessionId)));
         assertTrue(remotePackets.stream().anyMatch(packet -> packet.targetPlayerId().equals(hostId)
                 && packet.packet().type == StagePacketType.REMOTE_STAGE_STOP
                 && sessionId.toString().equals(packet.packet().sessionId)));
-        assertTrue(remotePackets.stream().anyMatch(packet -> packet.targetPlayerId().equals(spectatorId)
-                && packet.packet().type == StagePacketType.REMOTE_STAGE_STOP
-                && sessionId.toString().equals(packet.packet().sessionId)));
+        assertTrue(remotePackets.stream().noneMatch(packet -> packet.targetPlayerId().equals(spectatorId)));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.stage.server.application;
 
+import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.stage.domain.model.StageCameraMode;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import com.shiroha.mmdskin.stage.domain.model.StageMemberState;
@@ -36,6 +37,11 @@ public final class StageServerSessionService {
 
     public static StageServerSessionService getInstance() {
         return INSTANCE;
+    }
+
+    public synchronized void clear() {
+        sessions.clear();
+        playerSessions.clear();
     }
 
     public synchronized void handlePacket(StageServerPlatformPort platform, StageServerPlayer sender, String rawData) {
@@ -220,6 +226,10 @@ public final class StageServerSessionService {
         if (session == null || packet.descriptor == null || !packet.descriptor.isValid()) {
             return;
         }
+        if (packet.motionPackName != null && !packet.motionPackName.isEmpty()
+                && !isSafeName(packet.motionPackName)) {
+            return;
+        }
 
         UUID targetUUID = parseUUID(packet.targetPlayerId);
         if (targetUUID != null) {
@@ -251,6 +261,10 @@ public final class StageServerSessionService {
 
         UUID targetUUID = parseUUID(packet.targetPlayerId);
         if (targetUUID != null) {
+            StageServerSessionMember member = session.getMembers().get(targetUUID);
+            if (member == null || !member.getState().isAcceptedState()) {
+                return;
+            }
             if (platform.findPlayer(targetUUID) != null) {
                 platform.sendPacket(targetUUID, sender.getUuid(), packet);
             }
@@ -435,9 +449,11 @@ public final class StageServerSessionService {
                                        StageServerSession session, StagePacket packet) {
         StagePacket resolvedPacket = copyPacket(packet);
         resolvedPacket.sessionId = session.getSessionId().toString();
-        for (StageServerPlayer target : platform.getOnlinePlayers()) {
-            UUID targetUUID = target.getUuid();
-            if (!targetUUID.equals(senderUUID)) {
+        for (StageServerSessionMember member : session.getMembers().values()) {
+            UUID targetUUID = member.getUuid();
+            if (!targetUUID.equals(senderUUID)
+                    && member.getState().isActiveParticipant()
+                    && platform.findPlayer(targetUUID) != null) {
                 platform.sendPacket(targetUUID, senderUUID, resolvedPacket);
             }
         }
@@ -488,10 +504,7 @@ public final class StageServerSessionService {
     }
 
     private boolean isSafeName(String value) {
-        return value != null && !value.isEmpty()
-                && !value.contains("..")
-                && !value.contains("/")
-                && !value.contains("\\");
+        return PathConstants.isSafeEntryName(value);
     }
 
     private UUID parseUUID(String raw) {

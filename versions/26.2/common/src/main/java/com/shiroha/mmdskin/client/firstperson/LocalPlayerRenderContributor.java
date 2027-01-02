@@ -16,6 +16,8 @@ import com.shiroha.mmdskin.client.model.MmdModelInstance;
 import com.shiroha.mmdskin.client.model.ModelLease;
 import com.shiroha.mmdskin.client.model.ModelRepository;
 import com.shiroha.mmdskin.compat.iris.IrisCompatibility;
+import com.shiroha.mmdskin.compat.vr.VRDetector;
+import com.shiroha.mmdskin.compat.vr.VivecraftReflectionBridge;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
@@ -53,7 +55,12 @@ public final class LocalPlayerRenderContributor {
     public void syncEyeAnchorBeforeCamera(Minecraft minecraft, float partialTick,
                                           float deltaTicks, long nextFrameId,
                                           boolean compatibilityConflict) {
-        if (minecraft == null) {
+        if (minecraft == null || minecraft.player == null) {
+            return;
+        }
+        // VR 模式下由 Vivecraft 头显驱动相机，跳过桌面端眼位锚点预采样；
+        // 也避免 toggleVRState 早期阶段 vrdata_world_render 尚未初始化时触发 Vivecraft NPE。
+        if (VRDetector.isAvailable() && VivecraftReflectionBridge.isVRPlayer(minecraft.player)) {
             return;
         }
         float deltaSeconds = (Float.isFinite(deltaTicks) && deltaTicks >= 0.0F)
@@ -195,8 +202,15 @@ public final class LocalPlayerRenderContributor {
     private static LivingEntityRenderState extractState(Minecraft minecraft, LocalPlayer player,
                                                          float partialTick) {
         EntityRenderer renderer = minecraft.getEntityRenderDispatcher().getRenderer(player);
-        EntityRenderState state = (EntityRenderState) renderer.createRenderState(player, partialTick);
-        return state instanceof LivingEntityRenderState livingState ? livingState : null;
+        try {
+            EntityRenderState state = (EntityRenderState) renderer.createRenderState(player, partialTick);
+            return state instanceof LivingEntityRenderState livingState ? livingState : null;
+        } catch (NullPointerException e) {
+            if (VRDetector.isAvailable()) {
+                return null;
+            }
+            throw e;
+        }
     }
 
     private static PipelineVariant choosePipeline(MmdRenderSnapshot snapshot) {

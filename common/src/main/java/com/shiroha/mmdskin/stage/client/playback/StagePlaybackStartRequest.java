@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.stage.client.playback;
 
+import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 
 public record StagePlaybackStartRequest(StageDescriptor descriptor, Float startFrame,
@@ -10,11 +11,6 @@ public record StagePlaybackStartRequest(StageDescriptor descriptor, Float startF
     }
 
     private static String sanitizePackName(String packName) {
-        return packName != null && !packName.isEmpty()
-                && !packName.contains("..")
-                && !packName.contains("/")
-                && !packName.contains("\\")
-                ? packName
-                : null;
+        return PathConstants.isSafeEntryName(packName) ? packName : null;
     }
 }

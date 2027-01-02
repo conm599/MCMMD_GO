@@ -355,62 +355,73 @@ public final class MmdGpuDrawDevice implements MmdDrawDevice, ModelGpuMetricsPor
         boolean irisMode = !isTargetOverride
                 && IrisCompatibility.isShaderPackActive()
                 && ConfigManager.isIrisShaderEntityCompatEnabled();
-        List<MmdDrawUniformPacker.PreparedDraw> draws = prepare(
-                orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
-        if (draws.isEmpty()) {
-            encoder.submit();
-            return null;
-        }
-        draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
-
-        Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
-        int gpuDraws = 0;
-        int cpuDraws = 0;
-        for (int i = 0; i < draws.size(); i++) {
-            if (draws.get(i).mesh().gpuSkinning) {
-                gpuDraws++;
-            } else {
-                cpuDraws++;
-            }
-        }
-        lastFrameGpuSkinningDraws = gpuDraws;
-        lastFrameCpuSkinningDraws = cpuDraws;
-        List<MmdDrawUniformPacker.PreparedDraw> irisDraws = draws;
+        List<MmdDrawUniformPacker.PreparedDraw> draws = List.of();
         List<MmdDrawUniformPacker.PreparedDraw> bypassDraws = List.of();
-        if (irisMode) {
-            IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
-                    nativeData, encoder, draws, uniforms, viewMatrix);
-            irisDraws = result.irisDraws();
-            bypassDraws = result.bypassDraws();
-            irisMode = result.irisMode();
-            if (!bypassDraws.isEmpty()) {
-                for (int i = 0; i < bypassDraws.size(); i++) {
-                    GpuMesh bypassMesh = bypassDraws.get(i).mesh();
-                    if (!bypassMesh.gpuSkinning) {
-                        bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
-                    }
-                }
-                uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+        try {
+            draws = prepare(orderedRequests, encoder, fallback, uniforms, isTargetOverride, irisMode);
+            if (draws.isEmpty()) {
+                encoder.submit();
+                return null;
             }
-            if (!irisMode) {
+            draws.sort(MmdDrawUniformPacker.DRAW_ORDER);
+
+            Matrix4f viewMatrix = RenderSystem.getModelViewMatrixCopy();
+            int gpuDraws = 0;
+            int cpuDraws = 0;
+            for (int i = 0; i < draws.size(); i++) {
+                if (draws.get(i).mesh().gpuSkinning) {
+                    gpuDraws++;
+                } else {
+                    cpuDraws++;
+                }
+            }
+            lastFrameGpuSkinningDraws = gpuDraws;
+            lastFrameCpuSkinningDraws = cpuDraws;
+            List<MmdDrawUniformPacker.PreparedDraw> irisDraws = draws;
+            if (irisMode) {
+                IrisCorpseBatchCoordinator.Result result = irisCoordinator.prepareIrisBatch(
+                        nativeData, encoder, draws, uniforms, viewMatrix);
+                irisDraws = result.irisDraws();
+                bypassDraws = result.bypassDraws();
+                irisMode = result.irisMode();
+                if (!bypassDraws.isEmpty()) {
+                    for (int i = 0; i < bypassDraws.size(); i++) {
+                        GpuMesh bypassMesh = bypassDraws.get(i).mesh();
+                        if (!bypassMesh.gpuSkinning) {
+                            bypassMesh.ensureCpuVerticesUploaded(nativeData, encoder);
+                        }
+                    }
+                    uniformPacker.writeDrawUniforms(encoder, bypassDraws, uniforms, viewMatrix);
+                }
+                if (!irisMode) {
+                    irisCoordinator.resetActiveCounters();
+                    lastFrameIrisRustDraws = 0;
+                    lastFrameIrisJavaDraws = 0;
+                } else {
+                    lastFrameIrisRustDraws = result.totalIrisRustDraws();
+                    lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
+                }
+            } else {
+                if (!isTargetOverride) {
+                    irisCoordinator.clearStaticIrisCorpses();
+                }
+                uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
                 irisCoordinator.resetActiveCounters();
                 lastFrameIrisRustDraws = 0;
                 lastFrameIrisJavaDraws = 0;
-            } else {
-                lastFrameIrisRustDraws = result.totalIrisRustDraws();
-                lastFrameIrisJavaDraws = result.totalIrisJavaDraws();
             }
-        } else {
-            if (!isTargetOverride) {
-                irisCoordinator.clearStaticIrisCorpses();
+            encoder.submit();
+            return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
+        } catch (RuntimeException exception) {
+            closeTextureLeases(draws);
+            closeTextureLeases(bypassDraws);
+            try {
+                encoder.submit();
+            } catch (RuntimeException submitFailure) {
+                exception.addSuppressed(submitFailure);
             }
-            uniformPacker.writeDrawUniforms(encoder, draws, uniforms, viewMatrix);
-            irisCoordinator.resetActiveCounters();
-            lastFrameIrisRustDraws = 0;
-            lastFrameIrisJavaDraws = 0;
+            throw exception;
         }
-        encoder.submit();
-        return new PendingBatch(irisDraws, bypassDraws, fallbackView, boundSampler, color, depth, isTargetOverride, irisMode);
     }
 
     private void renderBatchInOwnPass(List<MmdDrawUniformPacker.PreparedDraw> draws,

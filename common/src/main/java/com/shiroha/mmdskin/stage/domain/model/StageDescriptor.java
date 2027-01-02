@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.stage.domain.model;
 
+import com.shiroha.mmdskin.config.PathConstants;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,10 +75,8 @@ public final class StageDescriptor {
     }
 
     public String resolveAudioPath(File stageDir) {
-        if (stageDir == null || !isSafeName(audioFile)) {
-            return null;
-        }
-        return new File(stageDir, audioFile).getAbsolutePath();
+        File safe = PathConstants.resolveChildSafe(stageDir, audioFile);
+        return safe != null ? safe.getAbsolutePath() : null;
     }
 
     private static boolean isOptionalSafeName(String name) {
@@ -85,9 +84,6 @@ public final class StageDescriptor {
     }
 
     private static boolean isSafeName(String name) {
-        return name != null && !name.isEmpty()
-                && !name.contains("..")
-                && !name.contains("/")
-                && !name.contains("\\");
+        return PathConstants.isSafeEntryName(name);
     }
 }

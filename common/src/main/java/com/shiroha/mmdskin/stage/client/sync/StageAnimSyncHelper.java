@@ -164,8 +164,8 @@ public final class StageAnimSyncHelper {
         try (resolved) {
             cleanupRemoteStageAnim(playerUUID);
 
-            File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
-            if (!stageDir.exists() || !stageDir.isDirectory()) {
+            File stageDir = PathConstants.resolveChildSafe(PathConstants.getStageAnimDir(), descriptor.getPackName());
+            if (stageDir == null || !stageDir.exists() || !stageDir.isDirectory()) {
                 logger.warn("[舞台同步] 本地没有舞台包: {}", descriptor.getPackName());
                 return;
             }
@@ -198,7 +198,11 @@ public final class StageAnimSyncHelper {
 
         List<Long> loadedAnims = new ArrayList<>();
 
-        String firstFile = new File(stageDir, motionFiles.get(0)).getAbsolutePath();
+        File firstTarget = PathConstants.resolveChildSafe(stageDir, motionFiles.get(0));
+        if (firstTarget == null) {
+            return 0;
+        }
+        String firstFile = firstTarget.getAbsolutePath();
         long mergedAnim = ANIMATIONS.loadAnimation(0, firstFile);
         if (mergedAnim == 0) {
             logger.warn("[舞台同步] VMD 加载失败: {}", firstFile);
@@ -207,7 +211,11 @@ public final class StageAnimSyncHelper {
         loadedAnims.add(mergedAnim);
 
         for (int i = 1; i < motionFiles.size(); i++) {
-            String filePath = new File(stageDir, motionFiles.get(i)).getAbsolutePath();
+            File target = PathConstants.resolveChildSafe(stageDir, motionFiles.get(i));
+            if (target == null) {
+                continue;
+            }
+            String filePath = target.getAbsolutePath();
             long tempAnim = ANIMATIONS.loadAnimation(0, filePath);
             if (tempAnim != 0) {
                 STAGE.mergeAnimation(mergedAnim, tempAnim);

@@ -22,20 +22,40 @@ class MpP2pCryptoAndStunTest {
     @Test
     void aesGcmRoundTripAndTamperRejection() {
         byte[] key = MpP2pCrypto.generateSessionKey();
-        MpP2pCrypto tx = new MpP2pCrypto(key);
-        MpP2pCrypto rx = new MpP2pCrypto(key);
-        MpP2pCrypto wrong = new MpP2pCrypto(MpP2pCrypto.generateSessionKey());
+        MpP2pCrypto offerer = new MpP2pCrypto(key, true);
+        MpP2pCrypto answerer = new MpP2pCrypto(key, false);
+        MpP2pCrypto wrong = new MpP2pCrypto(MpP2pCrypto.generateSessionKey(), false);
 
-        byte[] plain = "pose-frame-encrypted-test".getBytes();
-        byte[] enc = tx.encrypt(plain);
-        assertNotNull(enc);
-        assertEquals(plain.length + MpP2pCrypto.OVERHEAD_BYTES, enc.length);
-        assertArrayEquals(plain, rx.decrypt(enc));
-        assertNull(wrong.decrypt(enc), "Wrong key must fail authentication");
+        byte[] plain1 = "pose-frame-encrypted-test-1".getBytes();
+        byte[] plain2 = "pose-frame-encrypted-test-2".getBytes();
+        byte[] enc1 = offerer.encrypt(plain1);
+        byte[] enc2 = offerer.encrypt(plain2);
+        assertNotNull(enc1);
+        assertNotNull(enc2);
+        assertEquals(plain1.length + MpP2pCrypto.OVERHEAD_BYTES, enc1.length);
 
-        byte[] tampered = enc.clone();
+        // 禁止自反射与错误密钥
+        assertNull(offerer.decrypt(enc1), "Reflected frame from same direction must be rejected");
+        assertNull(wrong.decrypt(enc1), "Wrong key must fail authentication");
+
+        // 乱序接收（先 2 后 1）允许，重放拒绝
+        assertArrayEquals(plain2, answerer.decrypt(enc2));
+        assertNull(answerer.decrypt(enc2), "Replayed frame must be rejected");
+        assertArrayEquals(plain1, answerer.decrypt(enc1));
+        assertNull(answerer.decrypt(enc1), "Replayed out-of-order frame must be rejected");
+
+        // 反向通信（answerer -> offerer）独立密钥正常工作
+        byte[] reply = "pong-reply".getBytes();
+        byte[] encReply = answerer.encrypt(reply);
+        assertArrayEquals(reply, offerer.decrypt(encReply));
+        assertNull(offerer.decrypt(encReply), "Replayed reply must be rejected");
+
+        // 篡改密文与伪造高序号包不得污染抗重放窗口
+        byte[] enc3 = offerer.encrypt("pose-3".getBytes());
+        byte[] tampered = enc3.clone();
         tampered[tampered.length - 1] ^= 0x01;
-        assertNull(rx.decrypt(tampered), "Tampered frame must be rejected");
+        assertNull(answerer.decrypt(tampered), "Tampered frame must be rejected");
+        assertArrayEquals("pose-3".getBytes(), answerer.decrypt(enc3), "Valid frame must still pass after forged packet");
     }
 
     @Test

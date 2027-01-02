@@ -88,6 +88,7 @@ public final class MpSyncClientManager {
     private final Map<UUID, RemotePeer> remotePeers = new ConcurrentHashMap<>();
     private final Map<Integer, MpSyncCodec.RagdollStart> remoteRagdollStarts = new ConcurrentHashMap<>();
     private final Map<Integer, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
+    private final Map<Integer, UUID> remoteCorpseOwners = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> remotePlayerActiveCorpse = new ConcurrentHashMap<>();
     private final Map<Long, int[]> cachedRagdollBoneMaps = new ConcurrentHashMap<>();
     private final MpP2pCoordinator p2pCoordinator = new MpP2pCoordinator();
@@ -175,6 +176,7 @@ public final class MpSyncClientManager {
         remotePeers.clear();
         remoteRagdollStarts.clear();
         remoteRagdollPoses.clear();
+        remoteCorpseOwners.clear();
         remotePlayerActiveCorpse.clear();
         cachedRagdollBoneMaps.clear();
         localModelHandle = 0L;
@@ -484,20 +486,29 @@ public final class MpSyncClientManager {
             case MpSyncProtocol.TYPE_RAGDOLL_START -> {
                 MpSyncCodec.RagdollStart start = MpSyncCodec.decodeRagdollStart(data);
                 if (start != null) {
-                    remoteRagdollStarts.put(start.corpseSyncId(), start);
-                    remotePlayerActiveCorpse.put(senderId, start.corpseSyncId());
+                    int corpseId = start.corpseSyncId();
+                    UUID owner = remoteCorpseOwners.putIfAbsent(corpseId, senderId);
+                    if (owner == null || owner.equals(senderId)) {
+                        remoteRagdollStarts.put(corpseId, start);
+                        remotePlayerActiveCorpse.put(senderId, corpseId);
+                    }
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_POSE, MpSyncProtocol.TYPE_RAGDOLL_FREEZE -> {
                 MpSyncCodec.RagdollPoseFrame frame = MpSyncCodec.decodeRagdollPose(data);
                 if (frame != null) {
-                    remoteRagdollPoses.put(frame.corpseSyncId(), frame);
-                    remotePlayerActiveCorpse.put(senderId, frame.corpseSyncId());
+                    int corpseId = frame.corpseSyncId();
+                    UUID owner = remoteCorpseOwners.putIfAbsent(corpseId, senderId);
+                    if (owner == null || owner.equals(senderId)) {
+                        remoteRagdollPoses.put(corpseId, frame);
+                        remotePlayerActiveCorpse.put(senderId, corpseId);
+                    }
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_REMOVE -> {
                 Integer corpseId = MpSyncCodec.decodeRagdollRemove(data);
-                if (corpseId != null) {
+                if (corpseId != null && senderId.equals(remoteCorpseOwners.get(corpseId))) {
+                    remoteCorpseOwners.remove(corpseId, senderId);
                     remoteRagdollStarts.remove(corpseId);
                     remoteRagdollPoses.remove(corpseId);
                     remotePlayerActiveCorpse.remove(senderId, corpseId);
@@ -508,6 +519,23 @@ public final class MpSyncClientManager {
     }
 
     public void onPlayerLeave(UUID playerId) {
+        if (playerId == null) {
+            return;
+        }
+        Integer activeCorpse = remotePlayerActiveCorpse.remove(playerId);
+        if (activeCorpse != null && playerId.equals(remoteCorpseOwners.get(activeCorpse))) {
+            remoteCorpseOwners.remove(activeCorpse, playerId);
+            remoteRagdollStarts.remove(activeCorpse);
+            remoteRagdollPoses.remove(activeCorpse);
+        }
+        remoteCorpseOwners.entrySet().removeIf(entry -> {
+            if (playerId.equals(entry.getValue())) {
+                remoteRagdollStarts.remove(entry.getKey());
+                remoteRagdollPoses.remove(entry.getKey());
+                return true;
+            }
+            return false;
+        });
         RemotePeer removed = remotePeers.remove(playerId);
         if (removed != null) {
             removed.stateMachine.onDisconnect();

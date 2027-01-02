@@ -64,6 +64,8 @@ public class MmdSkinRegisterCommon {
                 (net.neoforged.neoforge.event.server.ServerStoppingEvent e) -> {
                     DEDICATED_STUN_RESPONDER.close();
                     MP_SYNC_REGISTRY.clear();
+                    ServerModelRegistry.clear();
+                    com.shiroha.mmdskin.stage.server.application.StageServerSessionService.getInstance().clear();
                 });
     }
 

@@ -83,6 +83,12 @@ pub fn set_config(config: PhysicsConfig) {
     *PHYSICS_CONFIG.write().unwrap_or_else(|e| e.into_inner()) = config;
 }
 
+/// 在持有写锁的情况下原子执行读-改-写，避免并发设置物理参数时丢写或撕裂。
+pub fn update_config<F: FnOnce(&mut PhysicsConfig)>(f: F) {
+    let mut guard = PHYSICS_CONFIG.write().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard);
+}
+
 pub fn reset_config() {
     *PHYSICS_CONFIG.write().unwrap_or_else(|e| e.into_inner()) = PhysicsConfig::default();
 }

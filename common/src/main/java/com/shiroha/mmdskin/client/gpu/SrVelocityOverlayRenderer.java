@@ -135,7 +135,7 @@ public final class SrVelocityOverlayRenderer implements AutoCloseable {
                 GL11.glViewport(0, 0, viewportW, viewportH);
                 GL11.glColorMask(true, true, false, false);
                 GL11.glEnable(GL11.GL_DEPTH_TEST);
-                GL11.glDepthFunc(GL11.GL_LEQUAL);
+                GL11.glDepthFunc(depthFuncFor(isReversedZProjection(snapshots.get(0).currMvp)));
                 GL11.glDepthMask(false);
                 GL11.glDisable(GL11.GL_BLEND);
                 GL11.glDisable(GL11.GL_CULL_FACE);
@@ -190,6 +190,19 @@ public final class SrVelocityOverlayRenderer implements AutoCloseable {
                 setEnabled(GL11.GL_SCISSOR_TEST, prevScissor);
             }
         }
+    }
+
+    static int depthFuncFor(boolean reversedZ) {
+        return reversedZ ? GL11.GL_GEQUAL : GL11.GL_LEQUAL;
+    }
+
+    /** 基于透视矩阵第 3/4 行符号判断 Reversed-Z（MC 26.2–26.4 原生近=1 远=0）与标准 Z。 */
+    static boolean isReversedZProjection(org.joml.Matrix4fc mvp) {
+        if (mvp == null) {
+            return true;
+        }
+        // 标准 GL 透视矩阵（near=-1, far=1）在 view forward=-Z 下 m32 < 0；Reversed-Z（near=1, far=0）下 m32 >= 0。
+        return mvp.m32() >= 0.0F;
     }
 
     private int resolveDepthAttachment(int depthTexId) {

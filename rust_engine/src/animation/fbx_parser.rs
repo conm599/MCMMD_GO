@@ -142,6 +142,12 @@ fn parse_node_inner<R: Read + Seek>(
         let num = reader
             .read_u64::<LittleEndian>()
             .map_err(|e| MmdError::FbxParse(format!("读取节点头失败: {}", e)))?;
+        if num > MAX_FBX_PROPERTIES as u64 {
+            return Err(MmdError::FbxParse(format!(
+                "FBX 节点属性数量超限: {}",
+                num
+            )));
+        }
         let pll = reader
             .read_u64::<LittleEndian>()
             .map_err(|e| MmdError::FbxParse(format!("读取节点头失败: {}", e)))?;

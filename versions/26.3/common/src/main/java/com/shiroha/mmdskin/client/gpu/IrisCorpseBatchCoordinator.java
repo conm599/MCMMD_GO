@@ -426,6 +426,7 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
     public void close() {
         clearStaticIrisCorpses();
         irisBatch.close();
+        srVelocityStaging = null;
     }
 
     private static GpuBufferSlice[] buildIrisDrawTransforms(

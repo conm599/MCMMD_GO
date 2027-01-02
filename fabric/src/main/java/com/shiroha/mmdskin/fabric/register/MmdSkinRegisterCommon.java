@@ -188,6 +188,8 @@ public class MmdSkinRegisterCommon {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             DEDICATED_STUN_RESPONDER.close();
             MP_SYNC_REGISTRY.clear();
+            ServerModelRegistry.clear();
+            com.shiroha.mmdskin.stage.server.application.StageServerSessionService.getInstance().clear();
         });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> {

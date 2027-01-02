@@ -264,6 +264,7 @@ public final class TextureRepository implements TextureMetricsPort, AutoCloseabl
                     synchronized (entry) {
                         if (entry.resource == null && entry.pending == null && entry.leases.get() == 0
                                 && now > entry.retryAfterMillis) {
+                            entry.retired = true;
                             entries.remove(candidate.getKey(), entry);
                         }
                     }

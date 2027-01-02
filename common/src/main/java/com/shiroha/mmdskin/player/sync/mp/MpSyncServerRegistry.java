@@ -11,6 +11,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class MpSyncServerRegistry {
     private static final double MAX_TOKENS = 45.0;
     private static final double REFILL_PER_SEC = 30.0;
+    private static final double MAX_HELLO_TOKENS = 4.0;
+    private static final double HELLO_REFILL_PER_SEC = 1.0;
+    private static final double MAX_DICT_TOKENS = 4.0;
+    private static final double DICT_REFILL_PER_SEC = 1.0;
+    private static final double MAX_SIGNAL_TOKENS = 24.0;
+    private static final double SIGNAL_REFILL_PER_SEC = 12.0;
 
     @FunctionalInterface
     public interface PacketSender {
@@ -22,25 +28,49 @@ public final class MpSyncServerRegistry {
         boolean inRange(UUID sender, UUID receiver);
     }
 
-    private static final class PeerEntry {
-        volatile MpSyncProtocol.Capabilities caps = MpSyncProtocol.Capabilities.DISABLED;
-        volatile byte[] lastBoneDict;
-        double tokens = MAX_TOKENS;
-        long lastRefillMs;
+    private static final class TokenBucket {
+        private final double maxTokens;
+        private final double refillPerSec;
+        private double tokens;
+        private long lastRefillMs;
 
-        PeerEntry(long nowMs) {
+        TokenBucket(double maxTokens, double refillPerSec, long nowMs) {
+            this.maxTokens = maxTokens;
+            this.refillPerSec = refillPerSec;
+            this.tokens = maxTokens;
             this.lastRefillMs = nowMs;
         }
 
         synchronized boolean tryConsume(long nowMs) {
             double elapsedSec = Math.max(0.0, (nowMs - lastRefillMs) / 1000.0);
-            tokens = Math.min(MAX_TOKENS, tokens + elapsedSec * REFILL_PER_SEC);
+            tokens = Math.min(maxTokens, tokens + elapsedSec * refillPerSec);
             lastRefillMs = nowMs;
             if (tokens < 1.0) {
                 return false;
             }
             tokens -= 1.0;
             return true;
+        }
+    }
+
+    private static final class PeerEntry {
+        volatile MpSyncProtocol.Capabilities caps = MpSyncProtocol.Capabilities.DISABLED;
+        volatile boolean helloReceived;
+        volatile byte[] lastBoneDict;
+        final TokenBucket highFreqBucket;
+        final TokenBucket helloBucket;
+        final TokenBucket dictBucket;
+        final TokenBucket signalBucket;
+
+        PeerEntry(long nowMs) {
+            this.highFreqBucket = new TokenBucket(MAX_TOKENS, REFILL_PER_SEC, nowMs);
+            this.helloBucket = new TokenBucket(MAX_HELLO_TOKENS, HELLO_REFILL_PER_SEC, nowMs);
+            this.dictBucket = new TokenBucket(MAX_DICT_TOKENS, DICT_REFILL_PER_SEC, nowMs);
+            this.signalBucket = new TokenBucket(MAX_SIGNAL_TOKENS, SIGNAL_REFILL_PER_SEC, nowMs);
+        }
+
+        boolean tryConsume(long nowMs) {
+            return highFreqBucket.tryConsume(nowMs);
         }
     }
 
@@ -58,7 +88,7 @@ public final class MpSyncServerRegistry {
             return;
         }
         if (type == MpSyncProtocol.TYPE_P2P_SIGNAL) {
-            handleDirectedSignal(sender, data, senderFn);
+            handleDirectedSignal(sender, data, nowMs, senderFn);
             return;
         }
         if (!MpSyncProtocol.isRelayableType(type)) {
@@ -81,6 +111,9 @@ public final class MpSyncServerRegistry {
             return;
         }
         if (type == MpSyncProtocol.TYPE_BONE_DICT) {
+            if (!entry.dictBucket.tryConsume(nowMs)) {
+                return;
+            }
             entry.lastBoneDict = data.clone();
         }
         broadcastToEligible(sender, senderCaps, type, data, inRange, senderFn);
@@ -92,8 +125,16 @@ public final class MpSyncServerRegistry {
             return;
         }
         PeerEntry entry = peers.computeIfAbsent(sender, id -> new PeerEntry(nowMs));
+        if (!entry.helloBucket.tryConsume(nowMs)) {
+            return;
+        }
+        boolean isFirstHello = !entry.helloReceived;
         MpSyncProtocol.Capabilities prev = entry.caps;
+        entry.helloReceived = true;
         entry.caps = caps;
+        if (!isFirstHello && caps.equals(prev)) {
+            return;
+        }
 
         // 广播最新 HELLO 给其他已登记玩家，让双方感知彼此开关状态
         for (Map.Entry<UUID, PeerEntry> other : peers.entrySet()) {
@@ -127,7 +168,7 @@ public final class MpSyncServerRegistry {
         }
     }
 
-    private void handleDirectedSignal(UUID sender, byte[] data, PacketSender senderFn) {
+    private void handleDirectedSignal(UUID sender, byte[] data, long nowMs, PacketSender senderFn) {
         UUID target = MpP2pCoordinator.extractSignalTarget(data);
         if (target == null || target.equals(sender)) {
             return;
@@ -135,6 +176,9 @@ public final class MpSyncServerRegistry {
         PeerEntry senderEntry = peers.get(sender);
         PeerEntry targetEntry = peers.get(target);
         if (senderEntry == null || targetEntry == null) {
+            return;
+        }
+        if (!senderEntry.signalBucket.tryConsume(nowMs)) {
             return;
         }
         if (!senderEntry.caps.canP2pWith(targetEntry.caps)) {

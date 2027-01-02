@@ -31,8 +31,6 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     debug_log: jboolean,
 ) {
     bridge_or("SetPhysicsConfig", (), || {
-        use crate::physics::config::{get_config, set_config, PhysicsConfig};
-
         let safe_fps = if physics_fps.is_finite() && physics_fps > 1.0 {
             physics_fps
         } else {
@@ -51,37 +49,26 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
             0.0
         };
 
-        let config = PhysicsConfig {
-            enabled: enabled != 0,
-            gravity_y: safe_gravity,
-            physics_fps: safe_fps,
-            max_substep_count: safe_substeps,
-            inertia_strength: safe_inertia,
-            max_linear_velocity: if max_linear_velocity.is_finite() && max_linear_velocity > 0.0 {
+        crate::physics::config::update_config(|config| {
+            config.enabled = enabled != 0;
+            config.gravity_y = safe_gravity;
+            config.physics_fps = safe_fps;
+            config.max_substep_count = safe_substeps;
+            config.inertia_strength = safe_inertia;
+            config.max_linear_velocity = if max_linear_velocity.is_finite() && max_linear_velocity > 0.0 {
                 max_linear_velocity
             } else {
                 20.0
-            },
-            max_angular_velocity: if max_angular_velocity.is_finite() && max_angular_velocity > 0.0
-            {
+            };
+            config.max_angular_velocity = if max_angular_velocity.is_finite() && max_angular_velocity > 0.0 {
                 max_angular_velocity
             } else {
                 20.0
-            },
-            joints_enabled: joints_enabled != 0,
-            kinematic_filter: kinematic_filter != 0,
-            debug_log: debug_log != 0,
-            arm_avoidance_enabled: get_config().arm_avoidance_enabled,
-            arm_avoidance_distance: get_config().arm_avoidance_distance,
-            cloth_leg_collision_enabled: get_config().cloth_leg_collision_enabled,
-            idle_stabilize_enabled: get_config().idle_stabilize_enabled,
-            global_collision_enabled: get_config().global_collision_enabled,
-            soft_solver_enabled: get_config().soft_solver_enabled,
-            ragdoll_close_eyes_on_death: get_config().ragdoll_close_eyes_on_death,
-            spring_baseline_offset: get_config().spring_baseline_offset,
-        };
-
-        set_config(config);
+            };
+            config.joints_enabled = joints_enabled != 0;
+            config.kinematic_filter = kinematic_filter != 0;
+            config.debug_log = debug_log != 0;
+        });
 
         if debug_log != 0 {
             log::info!(
@@ -103,11 +90,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     enabled: jboolean,
 ) {
     bridge_or("SetPhysicsArmAvoidanceEnabled", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.arm_avoidance_enabled = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.arm_avoidance_enabled = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -120,11 +105,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetRagdoll
     enabled: jboolean,
 ) {
     bridge_or("SetRagdollCloseEyesOnDeath", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.ragdoll_close_eyes_on_death = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.ragdoll_close_eyes_on_death = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -137,11 +120,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     enabled: jboolean,
 ) {
     bridge_or("SetPhysicsClothLegCollisionEnabled", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.cloth_leg_collision_enabled = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.cloth_leg_collision_enabled = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -154,11 +135,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     enabled: jboolean,
 ) {
     bridge_or("SetPhysicsIdleStabilizeEnabled", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.idle_stabilize_enabled = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.idle_stabilize_enabled = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -171,11 +150,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     enabled: jboolean,
 ) {
     bridge_or("SetPhysicsGlobalCollisionEnabled", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.global_collision_enabled = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.global_collision_enabled = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -188,11 +165,9 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     enabled: jboolean,
 ) {
     bridge_or("SetPhysicsSoftSolverEnabled", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.soft_solver_enabled = enabled != 0;
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.soft_solver_enabled = enabled != 0;
+        });
         Ok(())
     });
 }
@@ -205,15 +180,13 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     distance: jfloat,
 ) {
     bridge_or("SetPhysicsArmAvoidanceDistance", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.arm_avoidance_distance = if distance.is_finite() {
-            distance.clamp(-0.35, 0.80)
-        } else {
-            0.0
-        };
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.arm_avoidance_distance = if distance.is_finite() {
+                distance.clamp(-0.35, 0.80)
+            } else {
+                0.0
+            };
+        });
         Ok(())
     });
 }
@@ -226,15 +199,13 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_SetPhysics
     offset: jfloat,
 ) {
     bridge_or("SetPhysicsSpringBaselineOffset", (), || {
-        use crate::physics::config::{get_config, set_config};
-
-        let mut config = get_config();
-        config.spring_baseline_offset = if offset.is_finite() {
-            offset.clamp(-45.0, 60.0)
-        } else {
-            0.0
-        };
-        set_config(config);
+        crate::physics::config::update_config(|config| {
+            config.spring_baseline_offset = if offset.is_finite() {
+                offset.clamp(-45.0, 60.0)
+            } else {
+                0.0
+            };
+        });
         Ok(())
     });
 }

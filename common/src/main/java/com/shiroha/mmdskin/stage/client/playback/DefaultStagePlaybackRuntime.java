@@ -224,8 +224,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
         StageDescriptor effectiveDescriptor = request.descriptor().copy();
         String packName = effectiveDescriptor.getPackName();
-        File hostStageDir = new File(PathConstants.getStageAnimDir(), packName);
-        if (!hostStageDir.exists() || !hostStageDir.isDirectory()) {
+        File hostStageDir = PathConstants.resolveChildSafe(PathConstants.getStageAnimDir(), packName);
+        if (hostStageDir == null || !hostStageDir.exists() || !hostStageDir.isDirectory()) {
             LOGGER.warn("[多人舞台] 本地缺少舞台包: {}", packName);
             lastGuestFailure.set(StageGuestFeedback.missingPack(packName));
             return GuestStartResult.failed();
@@ -246,8 +246,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
         try {
             for (String motionFile : effectiveDescriptor.getMotionFiles()) {
-                File motionFileOnDisk = new File(motionStageDir, motionFile);
-                if (!motionFileOnDisk.exists() || !motionFileOnDisk.isFile()) {
+                File motionFileOnDisk = PathConstants.resolveChildSafe(motionStageDir, motionFile);
+                if (motionFileOnDisk == null || !motionFileOnDisk.exists() || !motionFileOnDisk.isFile()) {
                     LOGGER.warn("[多人舞台] 本地缺少动作文件: {}/{}", motionStageDir.getName(), motionFile);
                     missingMotionFiles.add(motionFile);
                     continue;
@@ -273,8 +273,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             }
 
             if (effectiveDescriptor.getCameraFile() != null && !effectiveDescriptor.getCameraFile().isEmpty()) {
-                File cameraFileOnDisk = new File(hostStageDir, effectiveDescriptor.getCameraFile());
-                if (!cameraFileOnDisk.exists() || !cameraFileOnDisk.isFile()) {
+                File cameraFileOnDisk = PathConstants.resolveChildSafe(hostStageDir, effectiveDescriptor.getCameraFile());
+                if (cameraFileOnDisk == null || !cameraFileOnDisk.exists() || !cameraFileOnDisk.isFile()) {
                     LOGGER.warn("[多人舞台] 本地缺少镜头文件: {}/{}", packName, effectiveDescriptor.getCameraFile());
                     missingCameraFile = effectiveDescriptor.getCameraFile();
                 } else {
@@ -427,8 +427,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         if (motionPackName == null || motionPackName.equals(hostStageDir.getName())) {
             return hostStageDir;
         }
-        File motionStageDir = new File(PathConstants.getStageAnimDir(), motionPackName);
-        if (!motionStageDir.exists() || !motionStageDir.isDirectory()) {
+        File motionStageDir = PathConstants.resolveChildSafe(PathConstants.getStageAnimDir(), motionPackName);
+        if (motionStageDir == null || !motionStageDir.exists() || !motionStageDir.isDirectory()) {
             LOGGER.warn("[多人舞台] 本地缺少自选动作包: {}", motionPackName);
             return null;
         }

@@ -23,25 +23,26 @@ public final class MpStunResponder implements AutoCloseable {
     private static final int ATTR_XOR_MAPPED_ADDRESS = 0x0020;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private DatagramSocket socket;
-    private Thread thread;
-    private int boundPort = -1;
+    private volatile DatagramSocket socket;
+    private volatile Thread thread;
+    private volatile int boundPort = -1;
 
     public int boundPort() {
         return running.get() ? boundPort : -1;
     }
 
-    public boolean start(int requestedPort) {
-        if (running.get()) {
+    public synchronized boolean start(int requestedPort) {
+        if (!running.compareAndSet(false, true)) {
             return true;
         }
         try {
-            socket = new DatagramSocket(requestedPort);
-            boundPort = socket.getLocalPort();
-            running.set(true);
-            thread = new Thread(this::serveLoop, "mmdskin-stun-responder");
-            thread.setDaemon(true);
-            thread.start();
+            DatagramSocket bound = new DatagramSocket(requestedPort);
+            socket = bound;
+            boundPort = bound.getLocalPort();
+            Thread t = new Thread(this::serveLoop, "mmdskin-stun-responder");
+            t.setDaemon(true);
+            thread = t;
+            t.start();
             LOGGER.info("[联机同步] 独立服内置微型 STUN 已启动，监听 UDP 端口 {}", boundPort);
             return true;
         } catch (SocketException e) {
@@ -55,9 +56,13 @@ public final class MpStunResponder implements AutoCloseable {
         byte[] recvBuf = new byte[512];
         byte[] magicBytes = ByteBuffer.allocate(4).putInt(STUN_MAGIC_COOKIE).array();
         while (running.get()) {
+            DatagramSocket s = socket;
+            if (s == null || s.isClosed()) {
+                break;
+            }
             try {
                 DatagramPacket packet = new DatagramPacket(recvBuf, recvBuf.length);
-                socket.receive(packet);
+                s.receive(packet);
                 if (packet.getLength() < 20) {
                     continue;
                 }
@@ -92,7 +97,7 @@ public final class MpStunResponder implements AutoCloseable {
                 }
 
                 byte[] respBytes = out.array();
-                socket.send(new DatagramPacket(respBytes, respBytes.length, clientAddr, packet.getPort()));
+                s.send(new DatagramPacket(respBytes, respBytes.length, clientAddr, packet.getPort()));
             } catch (Exception e) {
                 if (running.get()) {
                     LOGGER.debug("[联机同步] STUN 应答循环异常: {}", e.getMessage());
@@ -102,11 +107,12 @@ public final class MpStunResponder implements AutoCloseable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         running.set(false);
         boundPort = -1;
         DatagramSocket s = socket;
         socket = null;
+        thread = null;
         if (s != null) {
             s.close();
         }

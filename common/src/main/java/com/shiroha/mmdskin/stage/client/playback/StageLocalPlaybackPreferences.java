@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.stage.client.playback;
 
+import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 
 import java.io.File;
@@ -86,8 +87,8 @@ public final class StageLocalPlaybackPreferences {
             if (!isSafeName(fileName)) {
                 continue;
             }
-            File file = new File(stageDir, fileName);
-            if (file.isFile()) {
+            File file = PathConstants.resolveChildSafe(stageDir, fileName);
+            if (file != null && file.isFile()) {
                 availableSelections.add(fileName);
             }
         }
@@ -105,9 +106,6 @@ public final class StageLocalPlaybackPreferences {
     }
 
     private static boolean isSafeName(String fileName) {
-        return fileName != null && !fileName.isEmpty()
-                && !fileName.contains("..")
-                && !fileName.contains("/")
-                && !fileName.contains("\\");
+        return PathConstants.isSafeEntryName(fileName);
     }
 }
