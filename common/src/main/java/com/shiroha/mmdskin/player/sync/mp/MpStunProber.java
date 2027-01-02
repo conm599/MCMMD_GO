@@ -150,17 +150,18 @@ public final class MpStunProber {
                                 new java.util.concurrent.CountDownLatch(Math.max(1, wanted - hits.size()));
                         java.util.concurrent.CountDownLatch firstHit =
                                 new java.util.concurrent.CountDownLatch(1);
-                        List<CompletableFuture<StunEndpoint>> futures = new ArrayList<>(candidates.size());
+                        java.util.concurrent.ConcurrentLinkedQueue<StunEndpoint> collectedHits =
+                                new java.util.concurrent.ConcurrentLinkedQueue<>();
                         for (StunEndpoint c : candidates) {
-                            futures.add(CompletableFuture.supplyAsync(() -> {
+                            PROBE_EXECUTOR.execute(() -> {
                                 long rtt = probeOnce(c.host(), c.port(), PROBE_TIMEOUT_MS);
                                 if (rtt >= 0L) {
+                                    // 先入队再 countDown，确保 await 返回时必然可见已命中的节点
+                                    collectedHits.add(new StunEndpoint(c.host(), c.port(), rtt, false));
                                     firstHit.countDown();
                                     targetHits.countDown();
-                                    return new StunEndpoint(c.host(), c.port(), rtt, false);
                                 }
-                                return null;
-                            }, PROBE_EXECUTOR));
+                            });
                         }
                         try {
                             if (hits.isEmpty()) {
@@ -177,15 +178,7 @@ public final class MpStunProber {
                         } catch (InterruptedException ignored) {
                             Thread.currentThread().interrupt();
                         }
-                        List<StunEndpoint> poolHits = new ArrayList<>();
-                        for (CompletableFuture<StunEndpoint> f : futures) {
-                            if (f.isDone()) {
-                                StunEndpoint ep = f.getNow(null);
-                                if (ep != null) {
-                                    poolHits.add(ep);
-                                }
-                            }
-                        }
+                        List<StunEndpoint> poolHits = new ArrayList<>(collectedHits);
                         poolHits.sort(Comparator.comparingLong(StunEndpoint::rttMs));
                         hits.addAll(poolHits);
                     }

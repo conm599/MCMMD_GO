@@ -7,6 +7,8 @@
   - `MpRagdollSyncCoordinator` 为待认领的远端 `RagdollStart` 初态包记录接收时间戳（`PendingRagdollStart`），新增 4 秒 TTL 过期校验与上一次死亡因果校验（`receivedAtMs < corpseDeathTimeMs - 1500ms` 视为旧死亡遗留包），使用原子 `remove(playerId, pending)` 丢弃过期包以避免误删并发到达的新包；`removeRemote` 补充 `corpseSyncId` 核对；发送/应用/丢弃日志补充坐标与距离信息。
   - `RagdollManager` 在已应用远端初态（`corpse.mpRemoteStart != null`）后跳过 `trackSourceEntity` 坐标回拽，避免重新把尸体拽回原实体当前坐标。
   - `MpEndToEndSyncTest` 补充旧死亡包拒绝、4 秒 TTL 过期与新包单次消费回归断言。
+- **修复 `MpStunProber` 并发探测竞态（漏收第 2 个 STUN 节点）**：
+  - 将命中的节点改为先写入 `ConcurrentLinkedQueue` 再调用 `countDown()`，消除唤醒后 `CompletableFuture.isDone()` 尚未置位导致丢弃并发命中节点的竞态。
 - **第一人称未开「第一人称模型」同步说明补充**：
   - 在联机指南与设置选项卡（`zh_cn` / `en_us` / `ja_jp`）补充说明：玩家处于第一人称且未开启「第一人称模型」时不会发送自身姿态同步数据；同时修正联机指南中 `•` 符号单独成行的排版问题。
 - **低耦合文件拆分、跨版本去重与仓库卫生清理（零行为变更）**：
