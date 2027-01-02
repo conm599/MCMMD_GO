@@ -9,8 +9,12 @@ import com.mojang.blaze3d.textures.GpuSampler;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.shiroha.mmdskin.bridge.render.NativeDrawCommand;
 import com.shiroha.mmdskin.bridge.render.NativeRenderDataPort;
+import com.shiroha.mmdskin.compat.sr.SrMotionVectorBridge;
 import com.shiroha.mmdskin.config.ConfigManager;
 import org.joml.Matrix4f;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,6 +27,9 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
     private final Map<Long, StaticIrisCorpse> staticIrisCorpses = new HashMap<>();
     private int lastActiveIrisRustDraws;
     private int lastActiveIrisJavaDraws;
+    private ByteBuffer srVelocityStaging;
+    private final Matrix4f srProjMatrix = new Matrix4f();
+    private final Matrix4f srMvpScratch = new Matrix4f();
 
     Result prepareIrisBatch(NativeRenderDataPort nativeData,
                             CommandEncoder encoder,
@@ -40,6 +47,9 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
         boolean staticSkip = ConfigManager.isIrisStaticSkipEnabled();
         boolean motionVectorEnabled = ConfigManager.isIrisMotionVectorEnabled();
         irisBatch.setMotionVectorEnabled(motionVectorEnabled);
+        if (motionVectorEnabled) {
+            SrMotionVectorBridge.ensureInstalled();
+        }
         int interval = lod <= 0 ? (staticSkip ? 2 : 1) : (lod + 1);
         float minAreaSq = 0.0F;
         // 物理已静止冻结的布娃娃尸体各自持有一份静态 56B Iris VBO，之后每帧零 CPU 转换与上传。
@@ -312,12 +322,62 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
             irisDraws = activeIris;
         }
         boolean irisMode = !irisDraws.isEmpty();
+        if (motionVectorEnabled && SrMotionVectorBridge.isRecentlyActive() && !activeIris.isEmpty()) {
+            captureSrVelocitySnapshots(nativeData, activeIris, viewMatrix);
+        }
         return new Result(
                 irisDraws,
                 bypassDraws,
                 irisMode,
                 activeIrisRustDraws + staticIrisRustDraws,
                 activeIrisJavaDraws + staticIrisJavaDraws);
+    }
+
+    private void captureSrVelocitySnapshots(
+            NativeRenderDataPort nativeData,
+            List<MmdDrawUniformPacker.PreparedDraw> activeIris,
+            Matrix4f viewMatrix) {
+        if (!SrMotionVectorBridge.captureProjectionMatrix(srProjMatrix)) {
+            return;
+        }
+        SrVelocityFrameQueue queue = SrVelocityFrameQueue.shared();
+        queue.beginFrame();
+        java.util.HashSet<Long> seenModels = new java.util.HashSet<>(activeIris.size());
+        for (int i = 0; i < activeIris.size(); i++) {
+            MmdDrawUniformPacker.PreparedDraw draw = activeIris.get(i);
+            long modelId = draw.request().model().modelInstanceId();
+            if (!seenModels.add(modelId)) {
+                continue;
+            }
+            GpuMesh mesh = draw.mesh();
+            if (mesh == null || mesh.gpuSkinning || mesh.indexStaging == null || mesh.indexCount <= 0) {
+                continue;
+            }
+            int vertBytes = mesh.latestVertexBytes;
+            if (vertBytes < SrVelocityFrameQueue.CPU_VERTEX_STRIDE) {
+                continue;
+            }
+            if (srVelocityStaging == null || srVelocityStaging.capacity() < vertBytes) {
+                srVelocityStaging = ByteBuffer.allocateDirect(Math.max(vertBytes, 4096))
+                        .order(ByteOrder.LITTLE_ENDIAN);
+            }
+            srVelocityStaging.clear().limit(vertBytes);
+            int copied = nativeData.copyFrameVertices(draw.request().model().nativeHandle(), srVelocityStaging);
+            if (copied != vertBytes) {
+                continue;
+            }
+            srProjMatrix.mul(viewMatrix, srMvpScratch).mul(draw.modelMatrix());
+            int vertexCount = vertBytes / SrVelocityFrameQueue.CPU_VERTEX_STRIDE;
+            queue.submitModel(
+                    modelId,
+                    mesh.latestVertexRevision,
+                    srMvpScratch,
+                    srVelocityStaging,
+                    vertexCount,
+                    mesh.indexStaging,
+                    mesh.indexCount,
+                    mesh.nativeIndexType == NativeRenderDataPort.IndexType.SHORT);
+        }
     }
 
     void submitDraw(RenderPass pass,

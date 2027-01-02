@@ -51,7 +51,7 @@ final class GpuMesh implements AutoCloseable {
     private int drawCount;
     private long uploadedRevision = -1L;
     long latestVertexRevision = -1L;
-    private int latestVertexBytes = 0;
+    int latestVertexBytes = 0;
     private long latestModelHandle = -1L;
     long commandRevision = -1L;
     private long paletteRevision = -1L;
