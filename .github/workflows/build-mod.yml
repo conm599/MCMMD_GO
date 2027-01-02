@@ -728,12 +728,16 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  # ==================== Java 模组构建（轻量版：仅包含常用平台） ====================
+  # ==================== Java 模组构建（轻量版矩阵：一次原生库产出全 MC 版本） ====================
   build-java:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
     if: ${{ !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version: ['26.2', '26.3', '26.4']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -742,8 +746,9 @@ jobs:
       - name: Extract mod version
         id: version
         run: |
-          MOD_VERSION=$(grep "version = '" build.gradle | head -1 | sed "s/.*version = '//" | sed "s/'.*//")
-          echo "mod_version=$MOD_VERSION" >> $GITHUB_OUTPUT
+          BASE_VERSION=$(grep "^mod_version=" gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          MOD_VERSION="${BASE_VERSION}-${{ matrix.mc_version }}"
+          echo "mod_version=$MOD_VERSION" >> "$GITHUB_OUTPUT"
           echo "提取到模组版本: $MOD_VERSION"
 
       - name: Download Windows x64 native
@@ -776,28 +781,30 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build & test with Gradle
-        run: ./gradlew :fabric:build --no-daemon
+      - name: Build & test Fabric (${{ matrix.mc_version }})
+        run: ./gradlew :fabric:build "-Pmc_version=${{ matrix.mc_version }}" --no-daemon
 
-      - name: Upload Fabric Mod
+      - name: Upload Fabric Mod (${{ matrix.mc_version }})
         uses: actions/upload-artifact@v4
         with:
           name: MMD-GO-fabric-${{ steps.version.outputs.mod_version }}
           path: |
-            fabric/build/libs/MMD-GO-fabric-*.jar
-            !fabric/build/libs/*-dev*.jar
-            !fabric/build/libs/*-sources*.jar
+            fabric/build/${{ matrix.mc_version }}/libs/MMD-GO-fabric-*.jar
+            !fabric/build/${{ matrix.mc_version }}/libs/*-dev*.jar
+            !fabric/build/${{ matrix.mc_version }}/libs/*-sources*.jar
           if-no-files-found: error
 
-  # ==================== NeoForge 模组构建（独立任务：失败不阻塞 Fabric 发布） ====================
+  # ==================== NeoForge 模组构建（独立矩阵：26.3 / 26.4，失败不阻塞 Fabric） ====================
   build-java-neoforge:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
     if: ${{ !cancelled() && needs.prepare-natives.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # NeoForge 端在 26.3 上必须用 ModDevGradle 拉 NeoForge userdev 产物，
-    # 网络/代理不稳时可能失败。这个任务失败不阻塞 Fabric 侧发布。
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version: ['26.3', '26.4']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -806,8 +813,9 @@ jobs:
       - name: Extract mod version
         id: version
         run: |
-          MOD_VERSION=$(grep "version = '" build.gradle | head -1 | sed "s/.*version = '//" | sed "s/'.*//")
-          echo "mod_version=$MOD_VERSION" >> $GITHUB_OUTPUT
+          BASE_VERSION=$(grep "^mod_version=" gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          MOD_VERSION="${BASE_VERSION}-${{ matrix.mc_version }}"
+          echo "mod_version=$MOD_VERSION" >> "$GITHUB_OUTPUT"
           echo "提取到模组版本: $MOD_VERSION"
 
       - name: Download Windows x64 native
@@ -840,20 +848,20 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build NeoForge Mod
-        run: ./gradlew :neoforge:build --no-daemon -x test
+      - name: Build NeoForge Mod (${{ matrix.mc_version }})
+        run: ./gradlew :neoforge:build "-Pmc_version=${{ matrix.mc_version }}" --no-daemon -x test
 
-      - name: Upload NeoForge Mod
+      - name: Upload NeoForge Mod (${{ matrix.mc_version }})
         uses: actions/upload-artifact@v4
         with:
           name: MMD-GO-neoforge-${{ steps.version.outputs.mod_version }}
           path: |
-            neoforge/build/libs/MMD-GO-neoforge-*.jar
-            !neoforge/build/libs/*-dev*.jar
-            !neoforge/build/libs/*-sources*.jar
+            neoforge/build/${{ matrix.mc_version }}/libs/MMD-GO-neoforge-*.jar
+            !neoforge/build/${{ matrix.mc_version }}/libs/*-dev*.jar
+            !neoforge/build/${{ matrix.mc_version }}/libs/*-sources*.jar
           if-no-files-found: error
 
-  # ==================== Java 模组构建（通用版：包含所有平台） ====================
+  # ==================== Java 模组构建（通用版矩阵：包含所有平台原生库） ====================
   build-java-universal:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64]
     if: >-
@@ -872,6 +880,16 @@ jobs:
       }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc_version: '26.2'
+            has_neoforge: false
+          - mc_version: '26.3'
+            has_neoforge: true
+          - mc_version: '26.4'
+            has_neoforge: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -880,8 +898,9 @@ jobs:
       - name: Extract mod version
         id: version
         run: |
-          MOD_VERSION=$(grep "version = '" build.gradle | head -1 | sed "s/.*version = '//" | sed "s/'.*//")
-          echo "mod_version=$MOD_VERSION" >> $GITHUB_OUTPUT
+          BASE_VERSION=$(grep "^mod_version=" gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          MOD_VERSION="${BASE_VERSION}-${{ matrix.mc_version }}"
+          echo "mod_version=$MOD_VERSION" >> "$GITHUB_OUTPUT"
           echo "提取到模组版本: $MOD_VERSION"
 
       - name: Download all native libraries
@@ -917,20 +936,11 @@ jobs:
             fi
           done
           if [ "${missing}" -ne 0 ]; then
-            echo "Available downloaded native artifacts:"
-            find native-libs -maxdepth 3 -type f | sort || true
             exit 1
           fi
-          mkdir -p common/src/main/resources/natives/windows-x64
-          mkdir -p common/src/main/resources/natives/windows-arm64
-          mkdir -p common/src/main/resources/natives/linux-x64
-          mkdir -p common/src/main/resources/natives/linux-arm64
-          mkdir -p common/src/main/resources/natives/linux-loongarch64
-          mkdir -p common/src/main/resources/natives/linux-riscv64
-          mkdir -p common/src/main/resources/natives/macos-x64
-          mkdir -p common/src/main/resources/natives/macos-arm64
-          mkdir -p common/src/main/resources/natives/android-arm64
-          mkdir -p common/src/main/resources/natives/android-amd64
+          for p in windows-x64 windows-arm64 linux-x64 linux-arm64 linux-loongarch64 linux-riscv64 macos-x64 macos-arm64 android-arm64 android-amd64; do
+            mkdir -p "common/src/main/resources/natives/${p}"
+          done
           cp native-libs/native-windows-x64/mmd_engine.dll common/src/main/resources/natives/windows-x64/
           cp native-libs/native-windows-arm64/mmd_engine.dll common/src/main/resources/natives/windows-arm64/
           cp native-libs/native-linux-x64/libmmd_engine.so common/src/main/resources/natives/linux-x64/
@@ -954,52 +964,48 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # 单元测试已在 build-java 中完整跑过，universal 仅补充多平台原生库打包
-      - name: Build Fabric Universal Mod
-        run: ./gradlew :fabric:build --no-daemon -x test
+      - name: Build Fabric Universal Mod (${{ matrix.mc_version }})
+        run: ./gradlew :fabric:build "-Pmc_version=${{ matrix.mc_version }}" --no-daemon -x test
 
-      - name: Build NeoForge Universal Mod
-        # NeoForge 依赖 ModDevGradle 在线拉取 userdev，偶发网络波动时不阻塞 Fabric universal 产出。
+      - name: Build NeoForge Universal Mod (${{ matrix.mc_version }})
+        if: matrix.has_neoforge
         continue-on-error: true
-        run: ./gradlew :neoforge:build --no-daemon -x test
+        run: ./gradlew :neoforge:build "-Pmc_version=${{ matrix.mc_version }}" --no-daemon -x test
 
       - name: Rename JARs to universal
         run: |
-          cd fabric/build/libs
-          for f in MMD-GO-fabric-*.jar; do
+          for f in "fabric/build/${{ matrix.mc_version }}/libs"/MMD-GO-fabric-*.jar; do
             case "$f" in *-dev*|*-sources*) continue;; esac
             mv "$f" "${f%.jar}-universal.jar"
           done
-          if [ -d ../../../neoforge/build/libs ]; then
-            cd ../../../neoforge/build/libs
-            for f in MMD-GO-neoforge-*.jar; do
+          if [ -d "neoforge/build/${{ matrix.mc_version }}/libs" ]; then
+            for f in "neoforge/build/${{ matrix.mc_version }}/libs"/MMD-GO-neoforge-*.jar; do
+              [ -f "$f" ] || continue
               case "$f" in *-dev*|*-sources*) continue;; esac
               mv "$f" "${f%.jar}-universal.jar"
             done
           fi
 
-      - name: Upload Universal Fabric Mod
+      - name: Upload Universal Fabric Mod (${{ matrix.mc_version }})
         uses: actions/upload-artifact@v4
         with:
           name: MMD-GO-fabric-${{ steps.version.outputs.mod_version }}-universal
-          path: |
-            fabric/build/libs/*-universal.jar
+          path: fabric/build/${{ matrix.mc_version }}/libs/*-universal.jar
           if-no-files-found: error
 
-      - name: Upload Universal NeoForge Mod
+      - name: Upload Universal NeoForge Mod (${{ matrix.mc_version }})
+        if: matrix.has_neoforge
         uses: actions/upload-artifact@v4
         with:
           name: MMD-GO-neoforge-${{ steps.version.outputs.mod_version }}-universal
-          path: |
-            neoforge/build/libs/*-universal.jar
+          path: neoforge/build/${{ matrix.mc_version }}/libs/*-universal.jar
           if-no-files-found: ignore
 
-  # ==================== 统一发布 ====================
+  # ==================== 统一发布（一次 Release 包含 26.2/26.3/26.4 全部产物） ====================
   release:
     needs: [prepare-natives, build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-java, build-java-universal, build-java-neoforge]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # macOS runner 排队取消或失败时不阻塞 Windows/Linux/Android 与主模组包发布；其余平台仍须严格成功。
     if: >-
       ${{
         startsWith(github.ref, 'refs/tags/v')
@@ -1072,12 +1078,6 @@ jobs:
           name: MMD GO ${{ github.ref_name }}
           body_path: release-notes-generated.md
           files: |
-            # 注意：这里**不能**再额外列 `*-universal/*.jar`。
-            # 通用版 jar 的 artifact 目录名是 `MMD-GO-fabric-<version>-universal`，
-            # 已经被下面这条 `MMD-GO-fabric-*/*.jar` 匹配到了；两条都写会导致
-            # 同一个文件被上传两次，第二次 GitHub 返回 404
-            # （Failed to upload release asset ... received status code 404），
-            # 整个 release 任务就挂了。
             artifacts/MMD-GO-fabric-*/*.jar
             artifacts/MMD-GO-neoforge-*/*.jar
             artifacts/native-windows-x64/*.dll

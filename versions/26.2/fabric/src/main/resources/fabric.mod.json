@@ -1,0 +1,38 @@
+{
+	"schemaVersion": 1,
+	"id": "mmdskin",
+	"version": "${version}",
+	"name": "MMD GO",
+	"description": "A mod that replaces Minecraft entity rendering with MMD models (forked from shiroha-233/MC-MMD-rust; based on KAIMyEntity)",
+	"authors": [
+		"conm599",
+		"shiroha233",
+		"kjkjkAIStudio(原作者)",
+		"asuka-mio",
+		"Gengorou-C"
+	],
+	"contact": {
+		"homepage": "https://github.com/conm599/MCMMD_GO",
+		"sources": "https://github.com/conm599/MCMMD_GO"
+	},
+	"license": "GPL-3.0-only",
+	"icon": "icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.shiroha.mmdskin.fabric.MmdSkinFabric"
+		],
+		"client": [
+			"com.shiroha.mmdskin.fabric.MmdSkinFabricClient"
+		]
+	},
+	"mixins": [
+		"mmdskin-fabric.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=${loader_min_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

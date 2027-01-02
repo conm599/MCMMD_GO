@@ -1,0 +1,118 @@
+/** 文件职责：注册 NeoForge 客户端按键、事件钩子、网络发送器与实体渲染入口。 */
+package com.shiroha.mmdskin.neoforge.register;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.shiroha.mmdskin.client.entity.LegacyEntityMmdRenderer;
+import com.shiroha.mmdskin.mixin.neoforge.KeyMappingAccessor;
+import com.shiroha.mmdskin.neoforge.config.ModConfigScreen;
+import com.shiroha.mmdskin.neoforge.render.NeoForgeRenderAdapter;
+import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import com.shiroha.mmdskin.ui.wheel.WheelHotkeyDispatcher;
+import com.shiroha.mmdskin.util.KeyMappingUtil;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+public final class MmdSkinRegisterClient {
+    private static final Logger LOGGER = LogManager.getLogger();
+
+    /**
+     * 26.3 的按键分类不再是一个翻译键字符串，而是一个 {@link KeyMapping.Category} 对象，
+     * 它的显示名翻译键是 {@code key.category.<namespace>.<path>}。
+     *
+     * <p>NeoForge 26.3 把 {@code KeyMapping.Category.register(Identifier)} 标记成了 deprecated，
+     * 要求改用 {@link RegisterKeyMappingsEvent#registerCategory(KeyMapping.Category)}，
+     * 所以这里只 new、不 register。
+     */
+    static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(
+        Identifier.fromNamespaceAndPath("mmdskin", "main"));
+
+    static final KeyMapping KEY_CONFIG_WHEEL = new KeyMapping(
+        "key.mmdskin.config_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.KEY_LALT,
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_ACTION_WHEEL = new KeyMapping(
+        "key.mmdskin.action_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_MORPH_WHEEL = new KeyMapping(
+        "key.mmdskin.morph_wheel",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping KEY_STOP_ACTION = new KeyMapping(
+        "key.mmdskin.stop_action",
+        InputConstants.Type.KEYBOARD,
+        InputConstants.UNKNOWN.getValue(),
+        KEY_CATEGORY
+    );
+
+    static final KeyMapping[] KEY_QUICK_MODELS = new KeyMapping[4];
+
+    private static final NeoForgeClientNetworkBindings NETWORK_BINDINGS = new NeoForgeClientNetworkBindings();
+    private static final NeoForgeClientRuntimeHooks RUNTIME_HOOKS =
+        new NeoForgeClientRuntimeHooks(KEY_CONFIG_WHEEL, KEY_QUICK_MODELS);
+    private static final NeoForgeRenderAdapter RENDER_ADAPTER = new NeoForgeRenderAdapter();
+    private static final WheelHotkeyDispatcher WHEEL_HOTKEYS = WheelHotkeyDispatcher.createDefault();
+
+    static {
+        for (int i = 0; i < KEY_QUICK_MODELS.length; i++) {
+            KEY_QUICK_MODELS[i] = new KeyMapping(
+                "key.mmdskin.quick_model_" + (i + 1),
+                InputConstants.Type.KEYBOARD,
+                InputConstants.UNKNOWN.getValue(),
+                KEY_CATEGORY
+            );
+        }
+    }
+
+    private MmdSkinRegisterClient() {
+    }
+
+    public static void Register() {
+        Minecraft minecraft = Minecraft.getInstance();
+
+        KeyMappingUtil.setBoundKeyGetter(keyMapping -> {
+            if (keyMapping instanceof KeyMappingAccessor accessor) {
+                return accessor.mmd$getBoundKey();
+            }
+            return InputConstants.UNKNOWN;
+        });
+
+        ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));
+        NETWORK_BINDINGS.register(minecraft);
+        LegacyEntityMmdRenderer.scanLegacyOverrides(minecraft.gameDirectory);
+        // 游戏总线事件：客户端 tick / 连接状态 / HUD / 世界渲染阶段。
+        // （NeoForge 26.3 的 EventBusSubscriber 不再区分 MOD / GAME 总线，
+        //   这里直接用实例注册最直观。）
+        NeoForge.EVENT_BUS.register(RUNTIME_HOOKS);
+        NeoForge.EVENT_BUS.register(RENDER_ADAPTER);
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class,
+            event -> WHEEL_HOTKEYS.tick(KEY_ACTION_WHEEL, KEY_MORPH_WHEEL, KEY_STOP_ACTION));
+    }
+
+    /** 按键注册走 NeoForge 的 mod 总线事件（1.21.x 是 RegisterKeyMappingsEvent，26.x 依然有）。 */
+    public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
+        event.registerCategory(KEY_CATEGORY);
+        event.register(KEY_CONFIG_WHEEL);
+        event.register(KEY_ACTION_WHEEL);
+        event.register(KEY_MORPH_WHEEL);
+        event.register(KEY_STOP_ACTION);
+        for (KeyMapping keyQuickModel : KEY_QUICK_MODELS) {
+            event.register(keyQuickModel);
+        }
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "mc_version": "26.4",
+  "platforms": ["fabric", "neoforge"],
+  "fabric": {
+    "loader_version": "0.20.1",
+    "fabric_version": "0.169.4+26.4",
+    "cloth_config_version": "26.4.173"
+  },
+  "neoforge": {
+    "version": "26.4.0.31-beta",
+    "minecraft_version_range": "[26.4,26.5)",
+    "neoforge_version_range": "[26.4.0,)",
+    "loader_version_range": "[13,)"
+  }
+}

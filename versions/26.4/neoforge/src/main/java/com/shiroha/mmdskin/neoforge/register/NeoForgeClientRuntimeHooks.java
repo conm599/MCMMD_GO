@@ -1,0 +1,152 @@
+/** 文件职责：承接 NeoForge 客户端事件并执行运行时钩子。 */
+package com.shiroha.mmdskin.neoforge.register;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.shiroha.mmdskin.client.MmdClientRenderRuntime;
+import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.debug.client.PerformanceHud;
+import com.shiroha.mmdskin.debug.client.RapidDeathTestController;
+import com.shiroha.mmdskin.neoforge.network.MmdSkinNetworkPack;
+import com.shiroha.mmdskin.neoforge.network.MmdSkinPayload;
+import com.shiroha.mmdskin.player.ragdoll.RagdollManager;
+import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
+import com.shiroha.mmdskin.player.sync.PlayerViewpointSyncService;
+import com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager;
+import com.shiroha.mmdskin.stage.application.StageSessionService;
+import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
+import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
+import com.shiroha.mmdskin.ui.QuickModelSwitcher;
+import com.shiroha.mmdskin.ui.guide.GuideChatWelcome;
+import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
+import com.shiroha.mmdskin.ui.network.NetworkOpCode;
+import com.shiroha.mmdskin.ui.network.PlayerModelSyncManager;
+import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderHudEvent;
+
+final class NeoForgeClientRuntimeHooks {
+    private final KeyMapping keyConfigWheel;
+    private final KeyMapping[] keyQuickModels;
+
+    private boolean configWheelKeyWasDown;
+
+    NeoForgeClientRuntimeHooks(KeyMapping keyConfigWheel, KeyMapping[] keyQuickModels) {
+        this.keyConfigWheel = keyConfigWheel;
+        this.keyQuickModels = keyQuickModels;
+    }
+
+    void register(Minecraft minecraft) {
+        // NeoForge 26.3：这些是游戏总线事件，用 NeoForge.EVENT_BUS.register(实例) 注册。
+    }
+
+    @SubscribeEvent
+    public void onClientTick(ClientTickEvent.Post event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            return;
+        }
+
+        MmdClientRenderRuntime.current().tick();
+        MpSyncClientManager.getInstance().tick(minecraft);
+        StageAnimSyncHelper.tickPending();
+        PlayerViewpointSyncService.tickClient(
+                minecraft,
+                () -> minecraft.getConnection() != null && minecraft.getConnection().hasChannel(MmdSkinPayload.TYPE),
+                payload -> MmdSkinNetworkPack.sendToServer(NetworkOpCode.VIEWPOINT_SYNC, minecraft.player.getUUID(), payload));
+        RapidDeathTestController.getInstance().tick(minecraft, () -> {
+            if (minecraft.getConnection() != null && minecraft.getConnection().hasChannel(MmdSkinPayload.TYPE)) {
+                MmdSkinNetworkPack.sendToServer(NetworkOpCode.DEBUG_SELF_KILL, minecraft.player.getUUID(), 1);
+            } else if (minecraft.player.connection != null) {
+                minecraft.player.connection.sendCommand("kill @s");
+            }
+        });
+
+        if (!minecraft.player.isAlive()) {
+            MMDCameraController controller = MMDCameraController.getInstance();
+            if (controller.isInStageMode()) {
+                controller.exitStageMode();
+            }
+        }
+
+        // 26.3 把当前界面挪到了 Minecraft.gui 上（Minecraft.screen 字段已删除）。
+        if (minecraft.gui.screen() == null || minecraft.gui.screen() instanceof ConfigWheelScreen) {
+            boolean keyDown = !keyConfigWheel.isUnbound() && keyConfigWheel.isDown();
+            if (keyDown && !configWheelKeyWasDown) {
+                minecraft.gui.setScreen(new ConfigWheelScreen(keyConfigWheel));
+            }
+            configWheelKeyWasDown = keyDown;
+        } else {
+            configWheelKeyWasDown = false;
+        }
+
+        if (minecraft.gui.screen() == null) {
+            for (int i = 0; i < keyQuickModels.length; i++) {
+                if (keyQuickModels[i].isUnbound()) {
+                    continue;
+                }
+                while (keyQuickModels[i].consumeClick()) {
+                    QuickModelSwitcher.switchToSlot(i);
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerLoggedIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            return;
+        }
+        PlayerViewpointSyncService.onJoin();
+        MpSyncClientManager.getInstance().onJoin();
+        GuideChatWelcome.sendWelcome(minecraft.player);
+        if (!MmdSkinNetworkPack.canSend()) {
+            return;
+        }
+
+        String selectedModel = ModelSelectorConfig.getInstance().getPlayerModel(minecraft.player.getName().getString());
+        if (selectedModel != null
+            && !selectedModel.isEmpty()
+            && !selectedModel.equals(UIConstants.DEFAULT_MODEL_NAME)) {
+            PlayerModelSyncManager.broadcastLocalModelSelection(minecraft.player.getUUID(), selectedModel);
+        }
+        MmdSkinNetworkPack.sendToServer(NetworkOpCode.REQUEST_ALL_MODELS, minecraft.player.getUUID(), "");
+    }
+
+    @SubscribeEvent
+    public void onPlayerLoggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && !RenderSystem.isOnRenderThread()) {
+            minecraft.execute(this::handlePlayerLoggedOut);
+            return;
+        }
+        handlePlayerLoggedOut();
+    }
+
+    private void handlePlayerLoggedOut() {
+        RapidDeathTestController.getInstance().stop();
+        MMDCameraController.getInstance().exitStageMode();
+        MmdClientRenderRuntime.current().firstPerson().reset();
+        RagdollManager.getInstance().clearAll();
+        PlayerViewpointSyncService.onDisconnect();
+        MpSyncClientManager.getInstance().onDisconnect();
+        PlayerModelSyncManager.onDisconnect();
+        MmdSkinRendererPlayerHelper.onDisconnect();
+        StageSessionService.getInstance().onDisconnect();
+    }
+
+    /**
+     * 26.3 的 HUD 绘制：NeoForge 的 {@code RenderGuiEvent.Post} 在原版 HUD 画完之后触发，
+     * 对应 Fabric 端的 {@code HudElementRegistry.addLast}。
+     * 事件带的是 26.3 的 {@code GuiGraphicsExtractor}，与 common 的 PerformanceHud 匹配。
+     */
+    @SubscribeEvent
+    public void onRenderGui(RenderHudEvent.Post event) {
+        PerformanceHud.render(event.getGuiGraphics());
+    }
+
+}
