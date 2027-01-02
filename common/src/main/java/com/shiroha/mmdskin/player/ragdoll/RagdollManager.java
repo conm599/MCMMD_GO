@@ -100,6 +100,10 @@ public final class RagdollManager {
     static final int MIN_RENDERED_FRAMES = 3;
     /** 模型就绪后最多等这么久就无条件启物理（防止尸体在视野外永不启物理）。 */
     private static final long RENDER_READY_FALLBACK_MS = 2000L;
+    /** 双方均开启布娃娃同步时，接收端等待对端单包初态的最长宽限期（一旦到达立刻本地开算，避免先开算再歪掉）。 */
+    private static final long REMOTE_RAGDOLL_WAIT_MS = 1000L;
+    /** 与协议兼容的基准身高（模型单位，modelScale=1.0 时保持 17.5f）。 */
+    private static final float BASE_MP_MODEL_HEIGHT_UNITS = 17.5f;
     /** 尸体模型的 ownerId 前缀（每条尸体记录一个独立模型实例）。 */
     private static final String CORPSE_OWNER_PREFIX = "corpse:";
 
@@ -380,13 +384,21 @@ public final class RagdollManager {
 
             freezeController.updateFreezeState(corpse, now);
 
-            // 联机布娃娃同步：本地玩家尸体广播 16 段位姿（冻结发最终帧后归 0）；远端玩家尸体若有权威帧则直接覆盖渲染
+            // 联机布娃娃单包初态同步：倒地瞬间发送方向向量/关节强度/随机物理参数；接收端收到后直接用该参数本地演算
             syncCorpseMultiplayer(minecraft, corpse, now);
 
             // 死亡动画窗口结束 → 从当前姿势启物理。
             // 前置：模型至少实际渲染过 3 帧（动画已应用到骨骼，离开 T-pose）；
             // 兜底：2 秒后无条件启用，防止尸体在视野外永不启物理。
+            // 若双方都开启了布娃娃同步，宽限期内优先等对端单包初态（收到 mpRemoteStart 立刻放行开算，不干等）。
+            boolean awaitingRemoteStart = corpse.sourceEntity != minecraft.player
+                    && corpse.sourceEntity instanceof net.minecraft.world.entity.player.Player
+                    && corpse.mpRemoteStart == null
+                    && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
+                            .shouldExpectRemoteRagdoll(corpse.subjectId)
+                    && (now - corpse.readyMs < REMOTE_RAGDOLL_WAIT_MS);
             if (!corpse.mpRemoteAuthoritative
+                    && !awaitingRemoteStart
                     && corpse.renderReady && !corpse.ragdollReady
                     && corpse.readyMs > 0L
                     && (corpse.renderedFrames >= MIN_RENDERED_FRAMES
@@ -461,39 +473,75 @@ public final class RagdollManager {
         if (source != null && !source.isRemoved()) {
             params[4] = source.yBodyRot * DEGREES_TO_RADIANS;
         }
-        // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/关节强度/死亡闭眼/世界交互开关
-        boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
-        lastCloseEyesOnDeath = closeEyesOnDeath;
-        nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
-        // 重置基准重力与关节强度，保证同一具 Corpse 二次启物理或重算时完全幂等（避免 params[10] 累乘或被 0 锁死）
-        RagdollPhysicsParamsHelper.resetBaseGravity(params, GRAVITY_METERS_PER_SEC2, MODEL_SCALE);
-        params[11] = ConfigManager.getRagdollJointStrength();
-        float baseFriction = ConfigManager.getRagdollFriction();
-        float baseRestitution = ConfigManager.getRagdollRestitution();
-        float baseLinearDamping = ConfigManager.getRagdollLinearDamping();
-        float baseAngularDamping = ConfigManager.getRagdollAngularDamping();
-        float baseGravityMultiplier = ConfigManager.getRagdollGravityMultiplier();
-        if (ConfigManager.isRagdollRandomPhysicsEnabled()) {
-            RagdollPhysicsParamsHelper.applyRandomPhysicsParams(
-                    params,
-                    java.util.concurrent.ThreadLocalRandom.current(),
-                    ConfigManager.getRagdollRandomPhysicsMin(),
-                    ConfigManager.getRagdollRandomPhysicsMax(),
-                    baseFriction,
-                    baseRestitution,
-                    baseLinearDamping,
-                    baseAngularDamping,
-                    baseGravityMultiplier);
+        var remoteStart = corpse.mpRemoteStart;
+        float baseGravityY = GRAVITY_METERS_PER_SEC2 / corpse.unitToMeter;
+        float resolvedGravityMult;
+        if (remoteStart != null && remoteStart.hasPhysicsParams()) {
+            // 远端玩家倒地：直接沿用对端单包发来的速度向量、关节强度、已解析物理参数（含随机结果）与随机姿势种子，
+            // 纯本地 Bullet 顺滑演算，中途 0 网络传输。
+            corpse.x = remoteStart.worldX();
+            corpse.y = remoteStart.worldY();
+            corpse.z = remoteStart.worldZ();
+            corpse.yawDegrees = (float) Math.toDegrees(remoteStart.yawRadians());
+            corpse.centerX = corpse.x;
+            corpse.centerY = corpse.y;
+            corpse.centerZ = corpse.z;
+            params[1] = remoteStart.velX();
+            params[2] = remoteStart.velY();
+            params[3] = remoteStart.velZ();
+            params[4] = remoteStart.yawRadians();
+            params[6] = remoteStart.friction();
+            params[7] = remoteStart.restitution();
+            params[8] = remoteStart.linearDamping();
+            params[9] = remoteStart.angularDamping();
+            resolvedGravityMult = remoteStart.gravityMultiplier();
+            params[10] = baseGravityY * resolvedGravityMult;
+            params[11] = remoteStart.jointStrength();
+            params[15] = remoteStart.randomSeed();
+            Minecraft mcGround = Minecraft.getInstance();
+            if (mcGround != null && mcGround.level != null) {
+                corpse.groundWorldY = freezeController.sampleGroundY(
+                        mcGround.level, corpse.x, corpse.y, corpse.z, corpse.groundWorldY);
+                params[0] = (float) ((corpse.groundWorldY - corpse.y) / corpse.unitToMeter);
+            }
         } else {
-            RagdollPhysicsParamsHelper.applyPhysicsBaseParams(
-                    params,
-                    baseFriction,
-                    baseRestitution,
-                    baseLinearDamping,
-                    baseAngularDamping,
-                    baseGravityMultiplier);
+            // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/关节强度/死亡闭眼/世界交互开关
+            boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
+            lastCloseEyesOnDeath = closeEyesOnDeath;
+            nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
+            // 重置基准重力与关节强度，保证同一具 Corpse 二次启物理或重算时完全幂等（避免 params[10] 累乘或被 0 锁死）
+            RagdollPhysicsParamsHelper.resetBaseGravity(params, GRAVITY_METERS_PER_SEC2, MODEL_SCALE);
+            params[11] = ConfigManager.getRagdollJointStrength();
+            float baseFriction = ConfigManager.getRagdollFriction();
+            float baseRestitution = ConfigManager.getRagdollRestitution();
+            float baseLinearDamping = ConfigManager.getRagdollLinearDamping();
+            float baseAngularDamping = ConfigManager.getRagdollAngularDamping();
+            float baseGravityMultiplier = ConfigManager.getRagdollGravityMultiplier();
+            if (ConfigManager.isRagdollRandomPhysicsEnabled()) {
+                RagdollPhysicsParamsHelper.applyRandomPhysicsParams(
+                        params,
+                        java.util.concurrent.ThreadLocalRandom.current(),
+                        ConfigManager.getRagdollRandomPhysicsMin(),
+                        ConfigManager.getRagdollRandomPhysicsMax(),
+                        baseFriction,
+                        baseRestitution,
+                        baseLinearDamping,
+                        baseAngularDamping,
+                        baseGravityMultiplier);
+            } else {
+                RagdollPhysicsParamsHelper.applyPhysicsBaseParams(
+                        params,
+                        baseFriction,
+                        baseRestitution,
+                        baseLinearDamping,
+                        baseAngularDamping,
+                        baseGravityMultiplier);
+            }
+            params[15] = nextRagdollRandomSeed();
+            resolvedGravityMult = Math.abs(baseGravityY) > 1e-4f
+                    ? params[10] / baseGravityY
+                    : 1.0f;
         }
-        params[15] = nextRagdollRandomSeed();
         boolean worldInteraction = ConfigManager.isRagdollWorldInteractionEnabled();
         lastWorldInteractionEnabled = worldInteraction;
         if (worldInteraction) {
@@ -539,10 +587,15 @@ public final class RagdollManager {
                 && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance().hasAnyEligibleRagdollPeer()) {
             int syncId = (int) (corpse.id & 0x7FFFFFFFL);
             corpse.mpPublishedStart = true;
-            corpse.mpSentFrozen = false;
-            corpse.mpLastPoseSentMs = 0L;
+            corpse.mpSentFrozen = true;
+            corpse.mpLastPoseSentMs = System.currentTimeMillis();
             com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
-                    .publishLocalRagdollStart(syncId, corpse.x, corpse.y, corpse.z, params[4], 17.5f);
+                    .publishLocalRagdollStart(
+                            syncId, corpse.x, corpse.y, corpse.z,
+                            params[4], mpModelHeightUnits(corpse),
+                            params[1], params[2], params[3],
+                            params[11], params[6], params[7], params[8], params[9],
+                            resolvedGravityMult, params[15]);
         }
         LOGGER.info("[Ragdoll] 布娃娃启用: id={} 交接速度=({}, {}, {}) m/s",
                 corpse.id, params[1], params[2], params[3]);
@@ -836,61 +889,34 @@ public final class RagdollManager {
         }
     }
 
+    private static float mpModelHeightUnits(CorpseRecord corpse) {
+        return BASE_MP_MODEL_HEIGHT_UNITS * (corpse.unitToMeter / MODEL_SCALE);
+    }
+
     private void syncCorpseMultiplayer(Minecraft minecraft, CorpseRecord corpse, long now) {
+        if (corpse.sourceEntity == minecraft.player
+                || !(corpse.sourceEntity instanceof net.minecraft.world.entity.player.Player)) {
+            return;
+        }
+        // 只在启物理之前接收一次对端倒地单包初态（位置/朝向/方向向量/关节强度/随机物理值/种子）；
+        // 进入本地 Bullet 后完全本地顺滑演算，中途 0 网络同步，也不会强行拽回造成卡顿/瞬移。
+        if (corpse.ragdollReady || corpse.mpRemoteStart != null) {
+            return;
+        }
         var mp = com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance();
-        long handle = corpse.handle();
-        if (handle == 0L) {
+        var remoteStart = mp.getLatestRemoteRagdollStartForPlayer(corpse.subjectId);
+        if (remoteStart == null || corpse.mpAppliedStartId == remoteStart.corpseSyncId()) {
             return;
         }
-        if (corpse.sourceEntity == minecraft.player) {
-            if (!corpse.ragdollReady || !mp.hasAnyEligibleRagdollPeer()) {
-                return;
-            }
-            int syncId = (int) (corpse.id & 0x7FFFFFFFL);
-            if (!corpse.mpPublishedStart) {
-                corpse.mpPublishedStart = true;
-                mp.publishLocalRagdollStart(
-                        syncId, corpse.x, corpse.y, corpse.z,
-                        corpse.yawDegrees * DEGREES_TO_RADIANS, 17.5f);
-            }
-            if (corpse.physicsFrozen) {
-                if (!corpse.mpSentFrozen) {
-                    corpse.mpSentFrozen = true;
-                    mp.publishLocalRagdollPose(syncId, handle, (corpse.mpSyncSeq++) & 0xFFFF, true);
-                }
-                return;
-            }
-            if (now - corpse.mpLastPoseSentMs >= 66L) {
-                corpse.mpLastPoseSentMs = now;
-                mp.publishLocalRagdollPose(syncId, handle, (corpse.mpSyncSeq++) & 0xFFFF, false);
-            }
-            return;
-        }
-        if (corpse.sourceEntity instanceof net.minecraft.world.entity.player.Player) {
-            var remoteFrame = mp.getLatestRemoteRagdollPoseForPlayer(corpse.subjectId);
-            if (remoteFrame != null && (!corpse.mpRemoteAuthoritative
-                    || !corpse.physicsFrozen
-                    || (corpse.mpLastRemoteSeq < 0
-                        || com.shiroha.mmdskin.player.sync.mp.MpSyncCodec.isSeqNewer(remoteFrame.seq(), corpse.mpLastRemoteSeq)))) {
-                if (corpse.mpRemoteAuthoritative
-                        && corpse.mpLastRemoteSeq == remoteFrame.seq()
-                        && !remoteFrame.frozen()) {
-                    return;
-                }
-                if (!corpse.mpRemoteAuthoritative && corpse.ragdollReady) {
-                    nativeGateway.disableRagdoll(handle, corpse.id);
-                    corpse.ragdollReady = false;
-                }
-                if (mp.applyRemoteRagdollPose(handle, remoteFrame)) {
-                    corpse.mpRemoteAuthoritative = true;
-                    corpse.mpLastRemoteSeq = remoteFrame.seq();
-                    if (remoteFrame.frozen()) {
-                        corpse.physicsFrozen = true;
-                        corpse.permanentFrozen = true;
-                    }
-                }
-            }
-        }
+        corpse.mpRemoteStart = remoteStart;
+        corpse.mpAppliedStartId = remoteStart.corpseSyncId();
+        corpse.x = remoteStart.worldX();
+        corpse.y = remoteStart.worldY();
+        corpse.z = remoteStart.worldZ();
+        corpse.yawDegrees = (float) Math.toDegrees(remoteStart.yawRadians());
+        corpse.centerX = corpse.x;
+        corpse.centerY = corpse.y;
+        corpse.centerZ = corpse.z;
     }
 
     private void releaseCorpse(CorpseRecord corpse) {

@@ -856,12 +856,12 @@ public final class SettingsSchema {
                                         "基于动态骨名字典与 Smallest-Three 四元数增量压缩传输，对方缺失的骨名自动忽略。")
                                 .rigorousDepends("未生效"),
                         SettingItem.bool("mpSyncRagdoll", "同步死亡布娃娃",
-                                "倒地后的身体姿势两边保持一致，定格后自动停发省流量。",
-                                null, true, true, false, true,
+                                "默认关闭（纯本地计算渲染）；开启后仅在倒地瞬间发一次方向与物理参数，之后本地顺滑演算。",
+                                null, true, true, false, false,
                                 d -> d.mpSyncEnabled, "未开启",
                                 d -> d.mpSyncRagdoll, (d, v) -> d.mpSyncRagdoll = v)
-                                .rigorous("同步 16 段死亡布娃娃",
-                                        "单端物理权威模拟并广播 16 段刚体位姿，冻结后发最终帧并将带宽降至 0。")
+                                .rigorous("同步死亡布娃娃初态",
+                                        "默认关闭（纯本地物理、零网络传输）；开启后仅在倒地瞬间单包发送坐标/朝向/速度向量/关节强度与已解析随机物理参数，掉落全程 0 持续带宽。")
                                 .rigorousDepends("未生效"),
                         SettingItem.bool("mpSyncMorphs", "同步实时表情",
                                 "将正在变化的面部表情权重一起同步给附近的联机玩家。",

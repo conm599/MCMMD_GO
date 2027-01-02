@@ -422,7 +422,7 @@ public final class ConfigManager {
     }
 
     public static boolean isMpSyncRagdoll() {
-        return provider == null || provider.isMpSyncRagdoll();
+        return provider != null && provider.isMpSyncRagdoll();
     }
 
     public static boolean isMpSyncMorphs() {

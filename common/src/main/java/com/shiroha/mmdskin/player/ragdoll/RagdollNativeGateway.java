@@ -64,12 +64,19 @@ final class RagdollNativeGateway {
         if (!Float.isFinite(offset[0]) || !Float.isFinite(offset[1]) || !Float.isFinite(offset[2])) {
             return;
         }
+        applyLocalCenterOffset(corpse, offset[0], offset[1], offset[2]);
+    }
+
+    static void applyLocalCenterOffset(CorpseRecord corpse, float localX, float localY, float localZ) {
+        if (!Float.isFinite(localX) || !Float.isFinite(localY) || !Float.isFinite(localZ)) {
+            return;
+        }
         double rad = -Math.toRadians(corpse.yawDegrees);
         double cos = Math.cos(rad);
         double sin = Math.sin(rad);
-        double sx = offset[0] * corpse.unitToMeter;
-        double sy = offset[1] * corpse.unitToMeter;
-        double sz = offset[2] * corpse.unitToMeter;
+        double sx = localX * corpse.unitToMeter;
+        double sy = localY * corpse.unitToMeter;
+        double sz = localZ * corpse.unitToMeter;
         corpse.centerX = corpse.x + sx * cos + sz * sin;
         corpse.centerY = corpse.y + sy;
         corpse.centerZ = corpse.z - sx * sin + sz * cos;

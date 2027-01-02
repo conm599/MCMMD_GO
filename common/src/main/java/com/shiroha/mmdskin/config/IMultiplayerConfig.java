@@ -26,9 +26,9 @@ public interface IMultiplayerConfig {
         return true;
     }
 
-    /** 是否同步死亡布娃娃 16 段姿态。 */
+    /** 是否同步死亡布娃娃 16 段姿态（默认关闭：关闭时死亡布娃娃纯本地计算与渲染，不走网络传输）。 */
     default boolean isMpSyncRagdoll() {
-        return true;
+        return false;
     }
 
     /** 是否同步实时表情 Morph 权重。 */

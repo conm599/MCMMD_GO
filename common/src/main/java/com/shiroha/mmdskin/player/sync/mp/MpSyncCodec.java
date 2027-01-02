@@ -43,7 +43,19 @@ public final class MpSyncCodec {
     }
 
     public record RagdollStart(int corpseSyncId, double worldX, double worldY, double worldZ,
-                               float yawRadians, float modelHeightUnits) {
+                               float yawRadians, float modelHeightUnits,
+                               boolean hasPhysicsParams,
+                               float velX, float velY, float velZ,
+                               float jointStrength,
+                               float friction, float restitution,
+                               float linearDamping, float angularDamping,
+                               float gravityMultiplier,
+                               float randomSeed) {
+        public RagdollStart(int corpseSyncId, double worldX, double worldY, double worldZ,
+                            float yawRadians, float modelHeightUnits) {
+            this(corpseSyncId, worldX, worldY, worldZ, yawRadians, modelHeightUnits,
+                    false, 0.0f, 0.0f, 0.0f, 0.0f, 0.70f, 0.04f, 0.22f, 0.55f, 1.0f, 0.0f);
+        }
     }
 
     public record RagdollBodyPose(int bodyIndex, float px, float py, float pz,
@@ -378,7 +390,8 @@ public final class MpSyncCodec {
     // ==================== 编解码：Ragdoll (16 段) ====================
 
     public static byte[] encodeRagdollStart(RagdollStart start) {
-        ByteBuffer buf = ByteBuffer.allocate(40).order(ByteOrder.BIG_ENDIAN);
+        ByteBuffer buf = ByteBuffer.allocate(start.hasPhysicsParams() ? 77 : 37)
+                .order(ByteOrder.BIG_ENDIAN);
         buf.put(MpSyncProtocol.TYPE_RAGDOLL_START);
         buf.putInt(start.corpseSyncId());
         buf.putDouble(start.worldX());
@@ -386,6 +399,18 @@ public final class MpSyncCodec {
         buf.putDouble(start.worldZ());
         buf.putFloat(start.yawRadians());
         buf.putFloat(start.modelHeightUnits());
+        if (start.hasPhysicsParams()) {
+            buf.putFloat(start.velX());
+            buf.putFloat(start.velY());
+            buf.putFloat(start.velZ());
+            buf.putFloat(start.jointStrength());
+            buf.putFloat(start.friction());
+            buf.putFloat(start.restitution());
+            buf.putFloat(start.linearDamping());
+            buf.putFloat(start.angularDamping());
+            buf.putFloat(start.gravityMultiplier());
+            buf.putFloat(start.randomSeed());
+        }
         return Arrays.copyOf(buf.array(), buf.position());
     }
 
@@ -405,7 +430,39 @@ public final class MpSyncCodec {
                 || !Float.isFinite(yaw) || !Float.isFinite(height)) {
             return null;
         }
-        return new RagdollStart(corpseId, x, y, z, yaw, height);
+        if (data.length >= 77) {
+            float vx = buf.getFloat();
+            float vy = buf.getFloat();
+            float vz = buf.getFloat();
+            float jointStrength = buf.getFloat();
+            float friction = buf.getFloat();
+            float restitution = buf.getFloat();
+            float linearDamping = buf.getFloat();
+            float angularDamping = buf.getFloat();
+            float gravityMultiplier = buf.getFloat();
+            float randomSeed = buf.getFloat();
+            if (!Float.isFinite(vx) || !Float.isFinite(vy) || !Float.isFinite(vz)
+                    || !Float.isFinite(jointStrength) || !Float.isFinite(friction)
+                    || !Float.isFinite(restitution) || !Float.isFinite(linearDamping)
+                    || !Float.isFinite(angularDamping) || !Float.isFinite(gravityMultiplier)
+                    || !Float.isFinite(randomSeed)) {
+                return null;
+            }
+            return new RagdollStart(
+                    corpseId, x, y, z, yaw, Math.clamp(height, 2.0f, 120.0f),
+                    true,
+                    Math.clamp(vx, -30.0f, 30.0f),
+                    Math.clamp(vy, -30.0f, 30.0f),
+                    Math.clamp(vz, -30.0f, 30.0f),
+                    Math.clamp(jointStrength, 0.05f, 5.0f),
+                    Math.clamp(friction, 0.0f, 2.0f),
+                    Math.clamp(restitution, 0.0f, 1.0f),
+                    Math.clamp(linearDamping, 0.0f, 0.99f),
+                    Math.clamp(angularDamping, 0.0f, 0.99f),
+                    Math.clamp(gravityMultiplier, 0.0f, 3.0f),
+                    Math.max(0.0f, randomSeed));
+        }
+        return new RagdollStart(corpseId, x, y, z, yaw, Math.clamp(height, 2.0f, 120.0f));
     }
 
     public static byte[] encodeRagdollPose(RagdollPoseFrame frame) {

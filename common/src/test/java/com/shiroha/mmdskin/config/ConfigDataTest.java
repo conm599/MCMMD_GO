@@ -500,6 +500,27 @@ class ConfigDataTest {
         assertEquals(1.20f, new IRagdollConfig() {}.getRagdollJointStrength());
     }
 
+    @Test
+    void shouldDefaultAndMigrateMpSyncRagdollToDisabled(@TempDir Path tempDir) throws IOException {
+        assertFalse(new ConfigData().mpSyncRagdoll);
+        assertFalse(new IMultiplayerConfig() {}.isMpSyncRagdoll());
+
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile,
+                "{\"schemaVersion\": 6, \"mpSyncEnabled\": true, \"mpSyncRagdoll\": true}",
+                StandardCharsets.UTF_8);
+
+        ConfigData migrated = ConfigData.load(tempDir);
+        assertEquals(ConfigData.CURRENT_SCHEMA_VERSION, migrated.schemaVersion);
+        assertTrue(migrated.mpSyncEnabled);
+        assertFalse(migrated.mpSyncRagdoll);
+
+        // 迁移到 v7 之后若用户手动重新开启，下次读取应保留用户选择
+        migrated.mpSyncRagdoll = true;
+        migrated.save(tempDir);
+        assertTrue(ConfigData.load(tempDir).mpSyncRagdoll);
+    }
+
     private static void invokeNormalize(ConfigData data) throws Exception {
         Method method = ConfigData.class.getDeclaredMethod("normalize");
         method.setAccessible(true);

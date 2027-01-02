@@ -83,6 +83,9 @@ final class CorpseRecord {
     boolean mpPublishedStart;
     boolean mpRemoteAuthoritative;
     int mpLastRemoteSeq = -1;
+    int mpAppliedStartId = -1;
+    boolean mpPendingPoseFlush;
+    com.shiroha.mmdskin.player.sync.mp.MpSyncCodec.RagdollStart mpRemoteStart;
     /** 尸体模型实例（异步加载完成后填充）。 */
     MmdModelInstance model;
     /** 尸体模型租约（常驻持有，防止被模型池回收）。 */
@@ -164,6 +167,9 @@ final class CorpseRecord {
         this.autoFrozen = false;
         this.permanentFrozen = false;
         this.hasPrevWorldPartPos = false;
+        this.mpPendingPoseFlush = false;
+        this.mpAppliedStartId = -1;
+        this.mpRemoteStart = null;
         if (wasRagdollReady) {
             double driftX = this.centerX - this.x;
             double driftZ = this.centerZ - this.z;
@@ -197,6 +203,10 @@ final class CorpseRecord {
      *（26.3 移植期踩过的坑）。
      */
     boolean shouldAdvance() {
+        if (mpPendingPoseFlush) {
+            // 远端权威冻结帧刚下发：必须再推进 1 帧把最终姿态写进骨骼和网格，再停止推进
+            return true;
+        }
         if (!ragdollReady && !physicsFrozen) {
             // 布娃娃还没就绪：必须继续推进，骨骼要从绑定姿势（T-pose）走出来。
             return true;

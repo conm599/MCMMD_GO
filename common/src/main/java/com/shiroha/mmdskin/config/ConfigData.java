@@ -19,7 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public class ConfigData {
-    public static final int CURRENT_SCHEMA_VERSION = 6;
+    public static final int CURRENT_SCHEMA_VERSION = 7;
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -171,7 +171,7 @@ public class ConfigData {
     public boolean mpSyncEnabled = false;
     public boolean mpP2pEnabled = true;
     public boolean mpSyncCustomBones = true;
-    public boolean mpSyncRagdoll = true;
+    public boolean mpSyncRagdoll = false;
     public boolean mpSyncMorphs = true;
     public int mpMaxP2pPeers = 12;
     public int mpP2pGraceSeconds = 120;
@@ -538,7 +538,7 @@ public class ConfigData {
             if (!root.has("mpSyncEnabled")) { root.addProperty("mpSyncEnabled", false); changed = true; }
             if (!root.has("mpP2pEnabled")) { root.addProperty("mpP2pEnabled", true); changed = true; }
             if (!root.has("mpSyncCustomBones")) { root.addProperty("mpSyncCustomBones", true); changed = true; }
-            if (!root.has("mpSyncRagdoll")) { root.addProperty("mpSyncRagdoll", true); changed = true; }
+            if (!root.has("mpSyncRagdoll")) { root.addProperty("mpSyncRagdoll", false); changed = true; }
             if (!root.has("mpSyncMorphs")) { root.addProperty("mpSyncMorphs", true); changed = true; }
             if (!root.has("mpMaxP2pPeers")) { root.addProperty("mpMaxP2pPeers", 12); changed = true; }
             if (!root.has("mpP2pGraceSeconds")) { root.addProperty("mpP2pGraceSeconds", 120); changed = true; }
@@ -549,6 +549,10 @@ public class ConfigData {
         if (previousVersion < 6) {
             if (!root.has("mpSmoothingEnabled")) { root.addProperty("mpSmoothingEnabled", true); changed = true; }
             if (!root.has("mpSyncMaxChunks")) { root.addProperty("mpSyncMaxChunks", 12); changed = true; }
+        }
+        if (previousVersion < 7) {
+            root.addProperty("mpSyncRagdoll", false);
+            changed = true;
         }
         changed |= root.remove("autoDownloadNearbyModels") != null;
         changed |= root.remove("autoDownloadRadius") != null;

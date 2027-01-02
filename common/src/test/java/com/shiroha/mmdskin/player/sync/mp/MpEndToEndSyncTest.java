@@ -142,4 +142,85 @@ class MpEndToEndSyncTest {
         assertEquals(1.0f, jumpCur[5], 1e-4f);
         assertEquals(0.0f, jumpCur[7], 1e-4f);
     }
+
+    @Test
+    void ragdollSyncDisabledBlocksRelayAndDefaultExpectations() {
+        MpSyncServerRegistry server = new MpSyncServerRegistry();
+        List<byte[]> guestInbox = new ArrayList<>();
+        MpSyncServerRegistry.PacketSender router = (to, from, data) -> {
+            if (GUEST.equals(to)) guestInbox.add(data);
+        };
+
+        // 双方均启用总开关但关闭布娃娃同步（新默认值）→ 服务器绝不转发任何布娃娃包
+        MpSyncProtocol.Capabilities localOnlyRagdoll = new MpSyncProtocol.Capabilities(
+                MpSyncProtocol.PROTOCOL_VERSION,
+                MpSyncProtocol.buildFlags(true, true, false, true, true),
+                17.5f, 15, 12);
+        server.handlePacket(HOST, MpSyncCodec.encodeHello(localOnlyRagdoll), 1000L, (a, b) -> true, router);
+        server.handlePacket(GUEST, MpSyncCodec.encodeHello(localOnlyRagdoll), 1000L, (a, b) -> true, router);
+        guestInbox.clear();
+
+        server.handlePacket(HOST, MpSyncCodec.encodeRagdollStart(
+                new MpSyncCodec.RagdollStart(7, 1.0, 64.0, 2.0, 0.5f, 17.5f)), 1100L, (a, b) -> true, router);
+        server.handlePacket(HOST, MpSyncCodec.encodeRagdollPose(
+                new MpSyncCodec.RagdollPoseFrame(7, 1, false, List.of(
+                        new MpSyncCodec.RagdollBodyPose(0, 0f, 0f, 0f, 0f, 0f, 0f, 1f)))),
+                1166L, (a, b) -> true, router);
+        server.handlePacket(HOST, MpSyncCodec.encodeRagdollRemove(7), 2000L, (a, b) -> true, router);
+
+        assertTrue(guestInbox.isEmpty(), "Server must not relay ragdoll packets when mpSyncRagdoll is off");
+        assertFalse(MpSyncClientManager.getInstance().shouldExpectRemoteRagdoll(HOST));
+        assertFalse(MpSyncClientManager.getInstance().hasAnyEligibleRagdollPeer());
+    }
+
+    @Test
+    void ragdollStartSinglePacketRoundTripsPhysicsAndClampsMaliciousValues() {
+        MpSyncCodec.RagdollStart full = new MpSyncCodec.RagdollStart(
+                42, 12.5, 64.0, -8.25, 1.25f, 19.25f,
+                true, 3.5f, 1.2f, -2.1f,
+                1.85f, 0.62f, 0.08f, 0.28f, 0.61f, 1.07f, 12345.0f);
+        byte[] encoded = MpSyncCodec.encodeRagdollStart(full);
+        assertEquals(77, encoded.length);
+        MpSyncCodec.RagdollStart decoded = MpSyncCodec.decodeRagdollStart(encoded);
+        assertNotNull(decoded);
+        assertTrue(decoded.hasPhysicsParams());
+        assertEquals(42, decoded.corpseSyncId());
+        assertEquals(12.5, decoded.worldX(), 1e-6);
+        assertEquals(3.5f, decoded.velX(), 1e-5f);
+        assertEquals(1.2f, decoded.velY(), 1e-5f);
+        assertEquals(-2.1f, decoded.velZ(), 1e-5f);
+        assertEquals(1.85f, decoded.jointStrength(), 1e-5f);
+        assertEquals(0.62f, decoded.friction(), 1e-5f);
+        assertEquals(0.08f, decoded.restitution(), 1e-5f);
+        assertEquals(0.28f, decoded.linearDamping(), 1e-5f);
+        assertEquals(0.61f, decoded.angularDamping(), 1e-5f);
+        assertEquals(1.07f, decoded.gravityMultiplier(), 1e-5f);
+        assertEquals(12345.0f, decoded.randomSeed(), 1e-3f);
+
+        // 畸形极端参数必须被钳制到安全范围；NaN 必须被拒绝
+        MpSyncCodec.RagdollStart extreme = new MpSyncCodec.RagdollStart(
+                43, 0.0, 64.0, 0.0, 0.0f, 500.0f,
+                true, 999.0f, -999.0f, 50.0f,
+                99.0f, -5.0f, 5.0f, 2.0f, -1.0f, 99.0f, -10.0f);
+        MpSyncCodec.RagdollStart clamped = MpSyncCodec.decodeRagdollStart(MpSyncCodec.encodeRagdollStart(extreme));
+        assertNotNull(clamped);
+        assertEquals(120.0f, clamped.modelHeightUnits(), 1e-5f);
+        assertEquals(30.0f, clamped.velX(), 1e-5f);
+        assertEquals(-30.0f, clamped.velY(), 1e-5f);
+        assertEquals(5.0f, clamped.jointStrength(), 1e-5f);
+        assertEquals(0.0f, clamped.friction(), 1e-5f);
+        assertEquals(1.0f, clamped.restitution(), 1e-5f);
+        assertEquals(0.99f, clamped.linearDamping(), 1e-5f);
+        assertEquals(0.0f, clamped.angularDamping(), 1e-5f);
+        assertEquals(3.0f, clamped.gravityMultiplier(), 1e-5f);
+        assertEquals(0.0f, clamped.randomSeed(), 1e-5f);
+
+        // 兼容旧版 37 字节包（hasPhysicsParams = false）
+        MpSyncCodec.RagdollStart legacy = new MpSyncCodec.RagdollStart(44, 1.0, 2.0, 3.0, 0.5f, 17.5f);
+        byte[] legacyBytes = MpSyncCodec.encodeRagdollStart(legacy);
+        assertEquals(37, legacyBytes.length);
+        MpSyncCodec.RagdollStart legacyDecoded = MpSyncCodec.decodeRagdollStart(legacyBytes);
+        assertNotNull(legacyDecoded);
+        assertFalse(legacyDecoded.hasPhysicsParams());
+    }
 }
