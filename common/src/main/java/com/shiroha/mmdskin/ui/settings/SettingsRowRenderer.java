@@ -5,7 +5,7 @@ import com.shiroha.mmdskin.client.entity.MobReplacementTargets;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
-import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen.MobTarget;
+import com.shiroha.mmdskin.ui.settings.MmdSettingsScreenBase.MobTarget;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.EnumOption;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.ItemType;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.SettingItem;

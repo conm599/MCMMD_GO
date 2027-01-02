@@ -1,4 +1,4 @@
-/* 文件职责：协调 libjuice P2P 建连、MC 服务端定向信令交换、AES-256-GCM 帧加密、Ping/Pong RTT 与防抖保活。 */
+/* 文件职责：协调纯 Rust P2P 建连、MC 服务端定向信令交换、AES-256-GCM 帧加密、Ping/Pong RTT 与防抖保活。 */
 package com.shiroha.mmdskin.player.sync.mp;
 
 import com.shiroha.mmdskin.bridge.NativeMpP2pBridge;
@@ -17,7 +17,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * 客户端 P2P 网状直连协调器（基于裁剪版 {@code libjuice} + JDK 内置 AES-256-GCM）。
+ * 客户端 P2P 网状直连协调器（基于纯 Rust {@code mp_p2p} 引擎 + JDK 内置 AES-256-GCM）。
  *
  * <p>信令走 MC 服务端定向转发（{@link MpSyncProtocol#TYPE_P2P_SIGNAL}），永不向无关玩家暴露候选地址。
  */

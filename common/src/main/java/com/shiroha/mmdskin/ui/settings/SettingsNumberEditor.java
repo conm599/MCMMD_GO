@@ -3,7 +3,7 @@ package com.shiroha.mmdskin.ui.settings;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.config.ConfigData;
-import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen.NumberParseResult;
+import com.shiroha.mmdskin.ui.settings.MmdSettingsScreenBase.NumberParseResult;
 import com.shiroha.mmdskin.ui.settings.SettingsSchema.SettingItem;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;

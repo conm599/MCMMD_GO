@@ -262,6 +262,24 @@ class MpEndToEndSyncTest {
             assertEquals(null, mgr.getRemoteRagdollPose(HOST, 1));
             assertNotNull(mgr.getRemoteRagdollPose(GUEST, 1));
             assertEquals(20.0, mgr.pollRemoteRagdollStartUnchecked(GUEST).worldX(), 1e-6);
+
+            // 过期/上一轮死亡遗留的初态包必须丢弃，不得抢消费到新尸体
+            mgr.storeRemoteRagdollStart(HOST, startA, 10_000L);
+            // 死亡发生在 12_000L，但 startA 在 10_000L（早于 1.5s 容差）到达 -> 视为上一轮死亡旧包并清理
+            assertEquals(null, mgr.pollRemoteRagdollStartForDeathUnchecked(HOST, 12_000L, 12_050L));
+            assertEquals(null, mgr.peekRemoteRagdollStartUnchecked(HOST));
+
+            // 超过 4s TTL 同样必须丢弃
+            mgr.storeRemoteRagdollStart(HOST, startA, 10_000L);
+            assertEquals(null, mgr.pollRemoteRagdollStartForDeathUnchecked(HOST, 11_000L, 14_500L));
+            assertEquals(null, mgr.peekRemoteRagdollStartUnchecked(HOST));
+
+            // 新鲜且与当前死亡因果匹配的包可被正常消费一次
+            mgr.storeRemoteRagdollStart(HOST, startB, 20_120L);
+            MpSyncCodec.RagdollStart matched = mgr.pollRemoteRagdollStartForDeathUnchecked(HOST, 20_000L, 20_150L);
+            assertNotNull(matched);
+            assertEquals(20.0, matched.worldX(), 1e-6);
+            assertEquals(null, mgr.pollRemoteRagdollStartForDeathUnchecked(HOST, 20_000L, 20_200L));
         } finally {
             mgr.onDisconnect();
         }

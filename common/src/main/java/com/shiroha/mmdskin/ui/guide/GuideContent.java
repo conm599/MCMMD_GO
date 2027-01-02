@@ -143,7 +143,7 @@ public final class GuideContent {
                             new Entry("mp_enable",
                                     "gui.mmdskin.guide.mp_enable.title", "开启条件与实验性说明",
                                     "gui.mmdskin.guide.mp_enable.body",
-                                    "联机同步目前标记为实验性并默认关闭。请在「模组设置 → 联机设置」中手动开启「开启联机姿态同步」，且双方玩家都开启、服务器也安装了本模组时才会生效；任一方未满足时不会影响普通游玩。"),
+                                    "联机同步目前标记为实验性并默认关闭。请在「模组设置 → 联机设置」中手动开启「开启联机姿态同步」，且双方玩家都开启、服务器也安装了本模组时才会生效；任一方未满足时不会影响普通游玩。\n【第一人称前提】如果有玩家处于第一人称视角且未开启「第一人称模型显示」（默认关闭），高级联机姿态同步不会对该端启用发包，而是改让对方播放本地动画（避免卡成 A-Pose）；如需同步第一人称动作，请开启「第一人称模型显示」或切换至第三人称。"),
                             new Entry("mp_privacy",
                                     "gui.mmdskin.guide.mp_privacy.title", "同步内容与 P2P / 中转机制",
                                     "gui.mmdskin.guide.mp_privacy.body",

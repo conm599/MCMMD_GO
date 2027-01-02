@@ -1,4 +1,4 @@
-/* 文件职责：封装裁剪版 libjuice P2P ICE Agent 的 JNI 调用，提供旧原生库降级与紧凑事件解码。 */
+/* 文件职责：封装纯 Rust P2P ICE Agent 的 JNI 调用，提供旧原生库降级与紧凑事件解码。 */
 package com.shiroha.mmdskin.bridge;
 
 import java.nio.ByteBuffer;
@@ -11,7 +11,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * 裁剪版 {@code libjuice}（-DNO_SERVER, MPL-2.0）安全 Java 封装。
+ * 纯 Rust {@code mp_p2p} 穿透引擎的安全 Java 封装。
  */
 public final class NativeMpP2pBridge {
     private static final Logger LOGGER = LogManager.getLogger();

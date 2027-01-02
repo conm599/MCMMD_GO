@@ -1,4 +1,4 @@
-/* 文件职责：使用 JDK 内置 AES-256-GCM 与 HMAC-SHA256 双向密钥派生及滑动窗口抗重放保护裁剪掉 DTLS 的 libjuice UDP 数据包。 */
+/* 文件职责：使用 JDK 内置 AES-256-GCM 与 HMAC-SHA256 双向密钥派生及滑动窗口抗重放保护 P2P UDP 数据包。 */
 package com.shiroha.mmdskin.player.sync.mp;
 
 import java.nio.ByteBuffer;

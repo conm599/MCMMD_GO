@@ -2,7 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 // 文件职责：把 CPU 或 palette GPU 蒙皮后的 MMD 顶点转换到实体渲染空间。
-// MC 26.3 规范：uniform 全部改为 std140 uniform block，include 语法为 #include <minecraft:xxx.glsl>。
+// MC 26.4 规范：uniform 全部改为 std140 uniform block，include 语法为 #include <minecraft:xxx.glsl>。
 
 #include <minecraft:light.glsl>
 #include <minecraft:fog.glsl>

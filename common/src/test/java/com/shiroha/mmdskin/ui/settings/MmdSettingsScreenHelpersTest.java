@@ -1,8 +1,8 @@
 /* 文件职责：验证 MmdSettingsScreen 纯静态矩形命中、裁剪交集、数值解析、滑块换算与符号格式化逻辑。 */
 package com.shiroha.mmdskin.ui.settings;
 
-import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen.NumberParseResult;
-import com.shiroha.mmdskin.ui.settings.MmdSettingsScreen.NumberParseStatus;
+import com.shiroha.mmdskin.ui.settings.MmdSettingsScreenBase.NumberParseResult;
+import com.shiroha.mmdskin.ui.settings.MmdSettingsScreenBase.NumberParseStatus;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;

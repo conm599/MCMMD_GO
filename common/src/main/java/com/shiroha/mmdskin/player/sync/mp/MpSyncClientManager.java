@@ -24,9 +24,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * 第一阶段（服务端中转闭环）客户端联机同步管理器。
- *
- * <p>第二阶段接入 {@code libjuice} P2P 时只需在本类的发送分流点切向直连通道，上层协议/字典/压缩/状态机无需改动。
+ * 客户端联机同步协调管理器，负责能力握手、姿态/表情/布娃娃分发与 P2P/中转切换。
  */
 public final class MpSyncClientManager {
     private static final org.apache.logging.log4j.Logger LOGGER =
@@ -38,22 +36,7 @@ public final class MpSyncClientManager {
     // 超时必须显著大于关键帧间隔（3×1.5s），避免发送端静止无增量包时每 0.6s 误清覆盖闪烁回初始姿态
     private static final long REMOTE_POSE_TIMEOUT_MS = 4_500L;
     private static final long HELLO_HEARTBEAT_MS = 5_000L;
-    // 渲染帧指数平滑响应系数（18/s → ~90% 收敛耗时 ~125ms，60/120/144 FPS 下消除 15Hz 阶梯卡顿）
-    private static final float SMOOTH_RESPONSE_PER_SEC = 18.0f;
-    // 单帧大角度跳变阈值（|dot| < 0.20 即 > ~157°）直接瞬切，防止瞬移/切模型拉扯穿模
-    private static final float SNAP_QUAT_ABS_DOT = 0.20f;
-
-    /** 与 rust_engine::ragdoll::spec::BODY_PARTS 顺序严格一致的 16 段主骨候选名。 */
-    private static final String[][] RAGDOLL_BODY_BONE_CANDIDATES = {
-            {"センター", "腰", "下半身"},
-            {"上半身"},
-            {"上半身2", "上半身3"},
-            {"頭"},
-            {"左腕"}, {"左ひじ", "左肘"}, {"左手首"},
-            {"右腕"}, {"右ひじ", "右肘"}, {"右手首"},
-            {"左足"}, {"左ひざ", "左膝"}, {"左足首"},
-            {"右足"}, {"右ひざ", "右膝"}, {"右足首"}
-    };
+    // 远端平滑插值参数见 MpPoseSmoother；布娃娃同步状态与缓冲见 MpRagdollSyncCoordinator。
 
     private static final Set<String> TRANSLATABLE_BONES = Set.of(
             "全ての親", "センター", "グルーブ", "腰", "下半身",
@@ -87,17 +70,9 @@ public final class MpSyncClientManager {
         }
     }
 
-    private record RemoteCorpseKey(UUID owner, int corpseSyncId) {}
-
     private final Map<UUID, RemotePeer> remotePeers = new ConcurrentHashMap<>();
-    private final Map<UUID, MpSyncCodec.RagdollStart> pendingRemoteRagdollStarts = new ConcurrentHashMap<>();
-    private final Map<RemoteCorpseKey, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
-    private final Map<UUID, Integer> remotePlayerActiveCorpse = new ConcurrentHashMap<>();
-    private final Map<Long, int[]> cachedRagdollBoneMaps = new ConcurrentHashMap<>();
-    private final Object ragdollScratchLock = new Object();
-    private final float[] ragdollPoseFlatBuf = new float[MpSyncProtocol.RAGDOLL_BODY_COUNT * 7];
-    private final int[] ragdollApplyIdx = new int[MpSyncProtocol.RAGDOLL_BODY_COUNT];
-    private final float[] ragdollApplyPoses7 = new float[MpSyncProtocol.RAGDOLL_BODY_COUNT * 7];
+    private final MpRagdollSyncCoordinator ragdollSync = new MpRagdollSyncCoordinator(
+            this::isTransportAvailable, this::sendRaw, MpSyncClientManager::parseBoneNames);
     private final MpP2pCoordinator p2pCoordinator = new MpP2pCoordinator();
     private final MpP2pCoordinator.Callback p2pCallback = new MpP2pCoordinator.Callback() {
         @Override
@@ -211,10 +186,7 @@ public final class MpSyncClientManager {
         p2pCoordinator.setGameServerStun(null, 0);
         currentServerHost = null;
         remotePeers.clear();
-        pendingRemoteRagdollStarts.clear();
-        remoteRagdollPoses.clear();
-        remotePlayerActiveCorpse.clear();
-        cachedRagdollBoneMaps.clear();
+        ragdollSync.clearAll();
         localModelHandle = 0L;
         localDictNames = List.of();
         localBoneIndices = new int[0];
@@ -361,8 +333,7 @@ public final class MpSyncClientManager {
                 || !ConfigManager.isMpSyncCustomBones()) {
             return;
         }
-        float clampedDt = Float.isFinite(deltaSeconds) ? Math.clamp(deltaSeconds, 0.0f, 0.1f) : 0.0f;
-        float alpha = clampedDt <= 0.0f ? 1.0f : (float) (1.0 - Math.exp(-SMOOTH_RESPONSE_PER_SEC * clampedDt));
+        float alpha = MpPoseSmoother.computeAlpha(deltaSeconds);
         for (RemotePeer peer : remotePeers.values()) {
             if (!peer.hasActiveBoneOverride || peer.mergedBonePoses.isEmpty() || !peer.caps.customBones()) {
                 continue;
@@ -405,55 +376,7 @@ public final class MpSyncClientManager {
     }
 
     static void smoothPose8InPlace(float[] current, float[] target, float alpha) {
-        if (alpha >= 0.999f) {
-            System.arraycopy(target, 0, current, 0, 8);
-            return;
-        }
-        // 根骨平移线性插值
-        if (target[3] > 0.5f && current[3] > 0.5f) {
-            current[0] += (target[0] - current[0]) * alpha;
-            current[1] += (target[1] - current[1]) * alpha;
-            current[2] += (target[2] - current[2]) * alpha;
-        } else {
-            current[0] = target[0];
-            current[1] = target[1];
-            current[2] = target[2];
-        }
-        current[3] = target[3];
-
-        // 最短路径四元数 nlerp（点积为负时翻转符号避免绕远路旋转）
-        float qx = target[4], qy = target[5], qz = target[6], qw = target[7];
-        float dot = current[4] * qx + current[5] * qy + current[6] * qz + current[7] * qw;
-        if (Math.abs(dot) < SNAP_QUAT_ABS_DOT) {
-            current[4] = qx;
-            current[5] = qy;
-            current[6] = qz;
-            current[7] = qw;
-            return;
-        }
-        if (dot < 0.0f) {
-            qx = -qx;
-            qy = -qy;
-            qz = -qz;
-            qw = -qw;
-        }
-        float rx = current[4] + (qx - current[4]) * alpha;
-        float ry = current[5] + (qy - current[5]) * alpha;
-        float rz = current[6] + (qz - current[6]) * alpha;
-        float rw = current[7] + (qw - current[7]) * alpha;
-        float lenSq = rx * rx + ry * ry + rz * rz + rw * rw;
-        if (lenSq > 1e-8f && Float.isFinite(lenSq)) {
-            float invLen = (float) (1.0 / Math.sqrt(lenSq));
-            current[4] = rx * invLen;
-            current[5] = ry * invLen;
-            current[6] = rz * invLen;
-            current[7] = rw * invLen;
-        } else {
-            current[4] = qx;
-            current[5] = qy;
-            current[6] = qz;
-            current[7] = qw;
-        }
+        MpPoseSmoother.smoothPose8InPlace(current, target, alpha);
     }
 
     private static long resolveActiveFirstPersonHandle() {
@@ -590,37 +513,31 @@ public final class MpSyncClientManager {
     }
 
     void storeRemoteRagdollStart(UUID senderId, MpSyncCodec.RagdollStart start) {
-        if (senderId == null || start == null) {
-            return;
-        }
-        pendingRemoteRagdollStarts.put(senderId, start);
-        remotePlayerActiveCorpse.put(senderId, start.corpseSyncId());
+        ragdollSync.storeRemoteStart(senderId, start);
+    }
+
+    void storeRemoteRagdollStart(UUID senderId, MpSyncCodec.RagdollStart start, long receivedAtMs) {
+        ragdollSync.storeRemoteStart(senderId, start, receivedAtMs);
     }
 
     void storeRemoteRagdollPose(UUID senderId, MpSyncCodec.RagdollPoseFrame frame) {
-        if (senderId == null || frame == null) {
-            return;
-        }
-        remoteRagdollPoses.put(new RemoteCorpseKey(senderId, frame.corpseSyncId()), frame);
-        remotePlayerActiveCorpse.put(senderId, frame.corpseSyncId());
+        ragdollSync.storeRemotePose(senderId, frame);
     }
 
     void removeRemoteRagdoll(UUID senderId, int corpseId) {
-        if (senderId == null) {
-            return;
-        }
-        pendingRemoteRagdollStarts.computeIfPresent(senderId,
-                (id, existing) -> existing.corpseSyncId() == corpseId ? null : existing);
-        remoteRagdollPoses.remove(new RemoteCorpseKey(senderId, corpseId));
-        remotePlayerActiveCorpse.remove(senderId, corpseId);
+        ragdollSync.removeRemote(senderId, corpseId);
     }
 
     MpSyncCodec.RagdollStart pollRemoteRagdollStartUnchecked(UUID playerId) {
-        return playerId == null ? null : pendingRemoteRagdollStarts.remove(playerId);
+        return ragdollSync.pollRemoteStartUnchecked(playerId);
+    }
+
+    MpSyncCodec.RagdollStart pollRemoteRagdollStartForDeathUnchecked(UUID playerId, long corpseDeathTimeMs, long nowMs) {
+        return ragdollSync.pollRemoteStartForDeath(playerId, corpseDeathTimeMs, nowMs);
     }
 
     MpSyncCodec.RagdollStart peekRemoteRagdollStartUnchecked(UUID playerId) {
-        return playerId == null ? null : pendingRemoteRagdollStarts.get(playerId);
+        return ragdollSync.peekRemoteStartUnchecked(playerId);
     }
 
     public void onPlayerLeave(UUID playerId) {
@@ -654,9 +571,7 @@ public final class MpSyncClientManager {
     }
 
     private void clearRemoteRagdollState(UUID playerId) {
-        pendingRemoteRagdollStarts.remove(playerId);
-        remotePlayerActiveCorpse.remove(playerId);
-        remoteRagdollPoses.keySet().removeIf(key -> playerId.equals(key.owner()));
+        ragdollSync.clearRemoteState(playerId);
     }
 
     private static void resetPeerSequenceAndDict(RemotePeer peer) {
@@ -673,34 +588,12 @@ public final class MpSyncClientManager {
 
     /** 发送本地 16 段布娃娃快照（由 RagdollManager 调用）。 */
     public void publishLocalRagdollPose(int corpseSyncId, long modelHandle, int seq, boolean frozen) {
-        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
-            return;
-        }
-        List<MpSyncCodec.RagdollBodyPose> bodies;
-        synchronized (ragdollScratchLock) {
-            int mask = NativeMpSyncBridge.getRagdollBodyPoses(modelHandle, ragdollPoseFlatBuf);
-            if (mask == 0) {
-                return;
-            }
-            bodies = new ArrayList<>(MpSyncProtocol.RAGDOLL_BODY_COUNT);
-            for (int i = 0; i < MpSyncProtocol.RAGDOLL_BODY_COUNT; i++) {
-                if ((mask & (1 << i)) == 0) continue;
-                int base = i * 7;
-                bodies.add(new MpSyncCodec.RagdollBodyPose(
-                        i, ragdollPoseFlatBuf[base], ragdollPoseFlatBuf[base + 1], ragdollPoseFlatBuf[base + 2],
-                        ragdollPoseFlatBuf[base + 3], ragdollPoseFlatBuf[base + 4], ragdollPoseFlatBuf[base + 5], ragdollPoseFlatBuf[base + 6]));
-            }
-        }
-        sendRaw(MpSyncCodec.encodeRagdollPose(new MpSyncCodec.RagdollPoseFrame(corpseSyncId, seq, frozen, bodies)));
+        ragdollSync.publishLocalPose(corpseSyncId, modelHandle, seq, frozen);
     }
 
     public void publishLocalRagdollStart(int corpseSyncId, double x, double y, double z,
                                          float yawRadians, float modelHeightUnits) {
-        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
-            return;
-        }
-        sendRaw(MpSyncCodec.encodeRagdollStart(
-                new MpSyncCodec.RagdollStart(corpseSyncId, x, y, z, yawRadians, modelHeightUnits)));
+        ragdollSync.publishLocalStart(corpseSyncId, x, y, z, yawRadians, modelHeightUnits);
     }
 
     /** 倒地瞬间单包发送：权威坐标/朝向 + 速度方向向量 + 关节强度/随机物理参数与种子（掉落全程 0 持续流量）。 */
@@ -712,39 +605,21 @@ public final class MpSyncClientManager {
                                          float linearDamping, float angularDamping,
                                          float gravityMultiplier,
                                          float randomSeed) {
-        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
-            return;
-        }
-        byte[] encoded = MpSyncCodec.encodeRagdollStart(new MpSyncCodec.RagdollStart(
-                corpseSyncId, x, y, z, yawRadians, modelHeightUnits,
-                true, velX, velY, velZ,
-                jointStrength, friction, restitution, linearDamping, angularDamping,
-                gravityMultiplier, randomSeed));
-        sendRaw(encoded);
-        LOGGER.info("[Ragdoll] 发送倒地初态包: syncId={} bytes={} hasPhysics=true", corpseSyncId, encoded.length);
+        ragdollSync.publishLocalStart(corpseSyncId, x, y, z, yawRadians, modelHeightUnits,
+                velX, velY, velZ, jointStrength, friction, restitution,
+                linearDamping, angularDamping, gravityMultiplier, randomSeed);
     }
 
     public void publishLocalRagdollRemove(int corpseSyncId) {
-        if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled()) {
-            return;
-        }
-        sendRaw(MpSyncCodec.encodeRagdollRemove(corpseSyncId));
+        ragdollSync.publishLocalRemove(corpseSyncId);
     }
 
     public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(UUID ownerId, int corpseSyncId) {
-        if (ownerId == null) {
-            return null;
-        }
-        return remoteRagdollPoses.get(new RemoteCorpseKey(ownerId, corpseSyncId));
+        return ragdollSync.getRemotePose(ownerId, corpseSyncId);
     }
 
     public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(int corpseSyncId) {
-        for (Map.Entry<RemoteCorpseKey, MpSyncCodec.RagdollPoseFrame> entry : remoteRagdollPoses.entrySet()) {
-            if (entry.getKey().corpseSyncId() == corpseSyncId) {
-                return entry.getValue();
-            }
-        }
-        return null;
+        return ragdollSync.getRemotePose(corpseSyncId);
     }
 
     /** 消费式读取指定远端玩家待认领的权威布娃娃初态包（认领即移除，防止二次死亡复用上次死亡坐标）。 */
@@ -757,6 +632,20 @@ public final class MpSyncClientManager {
             return null;
         }
         return pollRemoteRagdollStartUnchecked(playerId);
+    }
+
+    /** 消费式读取与当前尸体死亡时刻匹配的远端布娃娃初态包（自动丢弃过期或上一轮死亡遗留的旧包）。 */
+    public MpSyncCodec.RagdollStart consumeRemoteRagdollStartForPlayer(UUID playerId,
+                                                                       long corpseDeathTimeMs,
+                                                                       long nowMs) {
+        if (playerId == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return null;
+        }
+        RemotePeer peer = remotePeers.get(playerId);
+        if (peer == null || !peer.caps.ragdoll()) {
+            return null;
+        }
+        return pollRemoteRagdollStartForDeathUnchecked(playerId, corpseDeathTimeMs, nowMs);
     }
 
     /** 查询指定远端玩家当前最新的权威布娃娃起点（只读视图，不消费）。 */
@@ -789,8 +678,7 @@ public final class MpSyncClientManager {
         if (peer == null || !peer.caps.ragdoll()) {
             return null;
         }
-        Integer corpseId = remotePlayerActiveCorpse.get(playerId);
-        return corpseId == null ? null : remoteRagdollPoses.get(new RemoteCorpseKey(playerId, corpseId));
+        return ragdollSync.getActiveRemotePose(playerId);
     }
 
     /** 将远端 16 段权威布娃娃位姿映射到指定尸体模型上（不创建本地 Bullet 世界）。 */
@@ -801,61 +689,11 @@ public final class MpSyncClientManager {
     /** 将远端 16 段权威布娃娃位姿按缩放比映射到指定尸体模型上（避免双端 modelScale 不同造成肢体错位）。 */
     public boolean applyRemoteRagdollPose(long targetModelHandle, MpSyncCodec.RagdollPoseFrame frame,
                                           float posScaleRatio) {
-        if (targetModelHandle <= 0L || frame == null || frame.bodies().isEmpty()) {
-            return false;
-        }
-        float scale = Float.isFinite(posScaleRatio) && posScaleRatio > 0.0f
-                ? Math.clamp(posScaleRatio, 0.25f, 4.0f)
-                : 1.0f;
-        int[] boneMap = cachedRagdollBoneMaps.computeIfAbsent(targetModelHandle, this::buildRagdollBoneMap);
-        synchronized (ragdollScratchLock) {
-            int count = 0;
-            for (MpSyncCodec.RagdollBodyPose b : frame.bodies()) {
-                int bi = b.bodyIndex();
-                if (bi < 0 || bi >= boneMap.length || boneMap[bi] < 0 || count >= ragdollApplyIdx.length) {
-                    continue;
-                }
-                ragdollApplyIdx[count] = boneMap[bi];
-                int base = count * 7;
-                ragdollApplyPoses7[base] = b.px() * scale;
-                ragdollApplyPoses7[base + 1] = b.py() * scale;
-                ragdollApplyPoses7[base + 2] = b.pz() * scale;
-                ragdollApplyPoses7[base + 3] = b.qx();
-                ragdollApplyPoses7[base + 4] = b.qy();
-                ragdollApplyPoses7[base + 5] = b.qz();
-                ragdollApplyPoses7[base + 6] = b.qw();
-                count++;
-            }
-            if (count == 0) {
-                return false;
-            }
-            NativeMpSyncBridge.setRemoteRagdollBodyPoses(targetModelHandle, ragdollApplyIdx, ragdollApplyPoses7, count);
-            return true;
-        }
+        return ragdollSync.applyRemotePose(targetModelHandle, frame, posScaleRatio);
     }
 
     public void clearCachedRagdollBoneMap(long targetModelHandle) {
-        if (targetModelHandle > 0L) {
-            cachedRagdollBoneMaps.remove(targetModelHandle);
-            NativeMpSyncBridge.clearRemoteRagdollBodyPoses(targetModelHandle);
-        }
-    }
-
-    private int[] buildRagdollBoneMap(long modelHandle) {
-        List<String> names = parseBoneNames(modelHandle);
-        int[] map = new int[RAGDOLL_BODY_BONE_CANDIDATES.length];
-        for (int part = 0; part < RAGDOLL_BODY_BONE_CANDIDATES.length; part++) {
-            int found = -1;
-            for (String candidate : RAGDOLL_BODY_BONE_CANDIDATES[part]) {
-                int idx = names.indexOf(candidate);
-                if (idx >= 0) {
-                    found = idx;
-                    break;
-                }
-            }
-            map[part] = found;
-        }
-        return map;
+        ragdollSync.clearCachedBoneMap(targetModelHandle);
     }
 
     public boolean hasAnyEligibleRagdollPeer() {
@@ -1081,7 +919,7 @@ public final class MpSyncClientManager {
         Set<String> seen = new HashSet<>();
 
         // 优先收录标准核心主骨（16 段布娃娃基础骨）
-        for (String[] candidates : RAGDOLL_BODY_BONE_CANDIDATES) {
+        for (String[] candidates : MpRagdollSyncCoordinator.RAGDOLL_BODY_BONE_CANDIDATES) {
             for (String c : candidates) {
                 int idx = allNames.indexOf(c);
                 if (idx >= 0 && seen.add(c)) {

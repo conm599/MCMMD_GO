@@ -372,6 +372,7 @@ public final class RagdollManager {
             // 一旦进入过布娃娃，后续重载绝不能再把坐标强行拽回原实体当前坐标。
             if (!corpse.ragdollReady
                     && !corpse.hasRagdolledBefore
+                    && corpse.mpRemoteStart == null
                     && corpse.sourceEntity != null && !corpse.sourceEntity.isRemoved()
                     && !(corpse.sourceEntity instanceof net.minecraft.client.player.LocalPlayer
                             && minecraft.player != corpse.sourceEntity)) {
@@ -907,7 +908,7 @@ public final class RagdollManager {
             return;
         }
         var mp = com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance();
-        var remoteStart = mp.consumeRemoteRagdollStartForPlayer(corpse.subjectId);
+        var remoteStart = mp.consumeRemoteRagdollStartForPlayer(corpse.subjectId, corpse.deathTimeMs, now);
         if (remoteStart == null) {
             return;
         }
@@ -917,8 +918,9 @@ public final class RagdollManager {
         double maxDistSq = MAX_REMOTE_RAGDOLL_START_DISTANCE * MAX_REMOTE_RAGDOLL_START_DISTANCE;
         if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)
                 || (dx * dx + dy * dy + dz * dz) > maxDistSq) {
-            LOGGER.debug("[Ragdoll] 丢弃过远或异常的远端初态包: id={} player={} startId={}",
-                    corpse.id, corpse.subjectId, remoteStart.corpseSyncId());
+            LOGGER.info("[Ragdoll] 丢弃过远或异常的远端初态包: id={} player={} startId={} dist={}",
+                    corpse.id, corpse.subjectId, remoteStart.corpseSyncId(),
+                    String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(dx * dx + dy * dy + dz * dz)));
             return;
         }
         corpse.mpRemoteStart = remoteStart;
@@ -929,8 +931,11 @@ public final class RagdollManager {
         corpse.centerX = corpse.x;
         corpse.centerY = corpse.y;
         corpse.centerZ = corpse.z;
-        LOGGER.info("[Ragdoll] 应用远端布娃娃初态: id={} player={} startId={} hasPhysics={}",
-                corpse.id, corpse.subjectId, remoteStart.corpseSyncId(), remoteStart.hasPhysicsParams());
+        LOGGER.info("[Ragdoll] 应用远端布娃娃初态: id={} player={} startId={} hasPhysics={} pos=({}, {}, {})",
+                corpse.id, corpse.subjectId, remoteStart.corpseSyncId(), remoteStart.hasPhysicsParams(),
+                String.format(java.util.Locale.ROOT, "%.2f", corpse.x),
+                String.format(java.util.Locale.ROOT, "%.2f", corpse.y),
+                String.format(java.util.Locale.ROOT, "%.2f", corpse.z));
     }
 
     private void releaseCorpse(CorpseRecord corpse) {
