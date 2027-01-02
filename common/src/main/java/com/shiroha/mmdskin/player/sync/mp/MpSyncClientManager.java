@@ -29,6 +29,8 @@ import net.minecraft.world.entity.player.Player;
  * <p>第二阶段接入 {@code libjuice} P2P 时只需在本类的发送分流点切向直连通道，上层协议/字典/压缩/状态机无需改动。
  */
 public final class MpSyncClientManager {
+    private static final org.apache.logging.log4j.Logger LOGGER =
+            org.apache.logging.log4j.LogManager.getLogger();
     private static final MpSyncClientManager INSTANCE = new MpSyncClientManager();
     private static final Gson GSON = new Gson();
     private static final Type STRING_LIST_TYPE = new TypeToken<List<String>>() {}.getType();
@@ -101,7 +103,7 @@ public final class MpSyncClientManager {
         @Override
         public void onDirectVerified(UUID peerId, long nowMs) {
             RemotePeer peer = remotePeers.get(peerId);
-            if (peer != null) {
+            if (peer != null && buildLocalCapabilities().canP2pWith(peer.caps)) {
                 peer.stateMachine.onProbeSucceeded(nowMs);
             }
         }
@@ -159,6 +161,9 @@ public final class MpSyncClientManager {
 
     public void setGameServerStun(String host, int port) {
         this.p2pCoordinator.setGameServerStun(host, port);
+        if (isTransportAvailable()) {
+            this.p2pCoordinator.warmUpStunAsync();
+        }
     }
 
     public void onJoin() {
@@ -168,6 +173,7 @@ public final class MpSyncClientManager {
         localModelHandle = 0L;
         MpSyncMetrics.getInstance().setServerSupported(isTransportAvailable());
         sendHelloIfNeeded(System.currentTimeMillis(), true);
+        p2pCoordinator.warmUpStunAsync();
     }
 
     public void onDisconnect() {
@@ -186,6 +192,9 @@ public final class MpSyncClientManager {
         localModelHandle = 0L;
         localDictNames = List.of();
         localBoneIndices = new int[0];
+        localDictHash = 0;
+        localPoseSeq = 0;
+        localMorphSeq = 0;
         hasPrevLocalPose = false;
         lastSentCaps = null;
         MpSyncMetrics.getInstance().reset();
@@ -236,7 +245,11 @@ public final class MpSyncClientManager {
                 activeP2pSlots = Math.max(0, activeP2pSlots - 1);
             }
             if (action == MpPeerStateMachine.Action.START_P2P_PROBE) {
-                p2pCoordinator.startProbe(mc.player.getUUID(), peer.playerId);
+                if (p2pCoordinator.isSessionVerified(peer.playerId) && bothP2p) {
+                    peer.stateMachine.onProbeSucceeded(nowMs);
+                } else {
+                    p2pCoordinator.startProbe(mc.player.getUUID(), peer.playerId);
+                }
             } else if (action == MpPeerStateMachine.Action.SEND_KEEPALIVE) {
                 p2pCoordinator.sendKeepalive(peer.playerId);
             } else if (action == MpPeerStateMachine.Action.TEARDOWN_P2P) {
@@ -453,24 +466,22 @@ public final class MpSyncClientManager {
                 MpSyncProtocol.Capabilities caps = MpSyncCodec.decodeHello(data);
                 if (caps != null) {
                     RemotePeer peer = remotePeers.computeIfAbsent(senderId, RemotePeer::new);
+                    MpSyncProtocol.Capabilities prevCaps = peer.caps;
                     peer.caps = caps;
                     if (!caps.syncEnabled()) {
-                        peer.stateMachine.onDisconnect();
-                        clearRemoteOverride(mc, peer);
-                    } else if (localDictNames.size() > 0 && buildLocalCapabilities().canSyncBonesWith(caps)) {
-                        sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
+                        resetPeerSession(mc, peer);
+                    } else {
+                        if (!prevCaps.syncEnabled()) {
+                            resetPeerSequenceAndDict(peer);
+                        }
+                        if (localDictNames.size() > 0 && buildLocalCapabilities().canSyncBonesWith(caps)) {
+                            sendRaw(MpSyncCodec.encodeBoneDict(localDictNames));
+                        }
                     }
                 }
             }
             case MpSyncProtocol.TYPE_P2P_SIGNAL -> p2pCoordinator.handleSignal(senderId, data, p2pCallback);
-            case MpSyncProtocol.TYPE_PEER_RESET -> {
-                RemotePeer peer = remotePeers.get(senderId);
-                if (peer != null) {
-                    peer.stateMachine.onDisconnect();
-                    p2pCoordinator.teardown(senderId, false);
-                    clearRemoteOverride(mc, peer);
-                }
-            }
+            case MpSyncProtocol.TYPE_PEER_RESET -> resetAndRemovePeer(mc, senderId);
             case MpSyncProtocol.TYPE_BONE_DICT -> {
                 MpSyncCodec.BoneDict dict = MpSyncCodec.decodeBoneDict(data);
                 if (dict != null) {
@@ -556,18 +567,48 @@ public final class MpSyncClientManager {
         if (playerId == null) {
             return;
         }
-        pendingRemoteRagdollStarts.remove(playerId);
-        remotePlayerActiveCorpse.remove(playerId);
-        remoteRagdollPoses.keySet().removeIf(key -> playerId.equals(key.owner()));
+        resetAndRemovePeer(Minecraft.getInstance(), playerId);
+    }
+
+    private void resetAndRemovePeer(Minecraft mc, UUID playerId) {
+        clearRemoteRagdollState(playerId);
         RemotePeer removed = remotePeers.remove(playerId);
+        p2pCoordinator.teardown(playerId, false);
         if (removed != null) {
             removed.stateMachine.onDisconnect();
-            p2pCoordinator.teardown(playerId, false);
-            Minecraft mc = Minecraft.getInstance();
+            resetPeerSequenceAndDict(removed);
             if (mc != null) {
                 clearRemoteOverride(mc, removed);
             }
         }
+    }
+
+    private void resetPeerSession(Minecraft mc, RemotePeer peer) {
+        clearRemoteRagdollState(peer.playerId);
+        peer.stateMachine.onDisconnect();
+        p2pCoordinator.teardown(peer.playerId, false);
+        resetPeerSequenceAndDict(peer);
+        if (mc != null) {
+            clearRemoteOverride(mc, peer);
+        }
+    }
+
+    private void clearRemoteRagdollState(UUID playerId) {
+        pendingRemoteRagdollStarts.remove(playerId);
+        remotePlayerActiveCorpse.remove(playerId);
+        remoteRagdollPoses.keySet().removeIf(key -> playerId.equals(key.owner()));
+    }
+
+    private static void resetPeerSequenceAndDict(RemotePeer peer) {
+        peer.lastPoseSeq = -1;
+        peer.lastMorphSeq = -1;
+        peer.lastPoseReceivedMs = 0L;
+        peer.dictHash = 0;
+        peer.dictNames = List.of();
+        peer.cachedTargetModelHandle = 0L;
+        peer.mappedBoneIndices = new int[0];
+        peer.morphNameToIndex = Map.of();
+        peer.visibleOutOfRange = false;
     }
 
     /** 发送本地 16 段布娃娃快照（由 RagdollManager 调用）。 */
@@ -614,11 +655,13 @@ public final class MpSyncClientManager {
         if (!isTransportAvailable() || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
             return;
         }
-        sendRaw(MpSyncCodec.encodeRagdollStart(new MpSyncCodec.RagdollStart(
+        byte[] encoded = MpSyncCodec.encodeRagdollStart(new MpSyncCodec.RagdollStart(
                 corpseSyncId, x, y, z, yawRadians, modelHeightUnits,
                 true, velX, velY, velZ,
                 jointStrength, friction, restitution, linearDamping, angularDamping,
-                gravityMultiplier, randomSeed)));
+                gravityMultiplier, randomSeed));
+        sendRaw(encoded);
+        LOGGER.info("[Ragdoll] 发送倒地初态包: syncId={} bytes={} hasPhysics=true", corpseSyncId, encoded.length);
     }
 
     public void publishLocalRagdollRemove(int corpseSyncId) {

@@ -242,10 +242,19 @@ public class MmdSkinRegisterCommon {
 
     private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player && player.level().getServer() != null) {
+            MinecraftServer server = player.level().getServer();
+            UUID playerId = player.getUUID();
             resetPlayerViewpointAttributes(player);
-            ServerModelRegistry.onPlayerLeave(player.getUUID());
-            MP_SYNC_REGISTRY.onPlayerLeave(player.getUUID());
-            NeoForgeStageSessionRegistry.getInstance().onPlayerDisconnect(player.level().getServer(), player);
+            ServerModelRegistry.onPlayerLeave(playerId);
+            MP_SYNC_REGISTRY.onPlayerLeave(
+                    playerId,
+                    (targetId, fromId, bytes) -> {
+                        ServerPlayer target = server.getPlayerList().getPlayer(targetId);
+                        if (target != null && !target.hasDisconnected()) {
+                            PacketDistributor.sendToPlayer(target, new MmdMpSyncPayload(fromId, bytes));
+                        }
+                    });
+            NeoForgeStageSessionRegistry.getInstance().onPlayerDisconnect(server, player);
         }
     }
 

@@ -62,13 +62,31 @@ public final class MpP2pCoordinator {
 
     private final MpStunProber stunProber = new MpStunProber();
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> peerGenerations = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentLinkedQueue<PendingProbe> pendingProbes =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.concurrent.ConcurrentLinkedQueue<PendingAnswer> pendingAnswers =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private volatile Consumer<byte[]> signalSender;
     private volatile String serverHost;
     private volatile int serverStunPort;
 
-    private record PendingProbe(UUID peerId, String stunHost, int stunPort) {}
+    private static final int MULTI_STUN_COUNT = 2;
+
+    private record PendingProbe(UUID peerId, long generation, List<MpStunProber.StunEndpoint> stuns) {}
+    private record PendingAnswer(UUID peerId, long generation, byte[] key, String remoteSdp,
+                                 List<MpStunProber.StunEndpoint> stuns) {}
+    private static final int MAX_BUFFERED_CANDIDATES = 64;
+    private static final class PendingSignals {
+        final long generation;
+        final java.util.List<String> candidates = new java.util.ArrayList<>();
+        boolean gatherDone;
+
+        PendingSignals(long generation) {
+            this.generation = generation;
+        }
+    }
+    private final Map<UUID, PendingSignals> pendingSignals = new ConcurrentHashMap<>();
 
     public void bindSignalSender(Consumer<byte[]> sender) {
         this.signalSender = sender;
@@ -78,6 +96,36 @@ public final class MpP2pCoordinator {
         this.serverHost = host;
         this.serverStunPort = port;
         this.stunProber.invalidate();
+    }
+
+    /** 进服或切服后在后台预热最快 STUN 列表，避免应答端收到 OFFER 时因冷缓存退回 stuns=none。 */
+    public void warmUpStunAsync() {
+        if (!ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpP2pEnabled()) {
+            return;
+        }
+        stunProber.probeTopAsync(
+                serverHost,
+                serverStunPort,
+                ConfigManager.getMpCustomStunServers(),
+                IMultiplayerConfig.DEFAULT_DOMESTIC_STUN_SERVERS,
+                MULTI_STUN_COUNT
+        );
+    }
+
+    public boolean isSessionVerified(UUID peerId) {
+        if (peerId == null) {
+            return false;
+        }
+        Session s = sessions.get(peerId);
+        return s != null && s.verified;
+    }
+
+    private long currentGeneration(UUID peerId) {
+        return peerGenerations.getOrDefault(peerId, 0L);
+    }
+
+    private long bumpGeneration(UUID peerId) {
+        return peerGenerations.merge(peerId, 1L, Long::sum);
     }
 
     public int averageRttMs() {
@@ -106,7 +154,7 @@ public final class MpP2pCoordinator {
 
     public void sendKeepalive(UUID peerId) {
         Session s = sessions.get(peerId);
-        if (s != null && s.crypto != null) {
+        if (s != null && s.crypto != null && s.iceConnected) {
             sendPing(s);
         }
     }
@@ -122,25 +170,53 @@ public final class MpP2pCoordinator {
         if (localId.compareTo(peerId) >= 0) {
             return;
         }
-        stunProber.probeBestAsync(
+        long gen = currentGeneration(peerId);
+        stunProber.probeTopAsync(
                 serverHost,
                 serverStunPort,
                 ConfigManager.getMpCustomStunServers(),
-                IMultiplayerConfig.DEFAULT_DOMESTIC_STUN_SERVERS
-        ).thenAccept(endpoint -> {
-            String host = endpoint != null ? endpoint.host() : null;
-            int port = endpoint != null ? endpoint.port() : 0;
-            pendingProbes.offer(new PendingProbe(peerId, host, port));
-        });
+                IMultiplayerConfig.DEFAULT_DOMESTIC_STUN_SERVERS,
+                MULTI_STUN_COUNT
+        ).thenAccept(endpoints -> pendingProbes.offer(
+                new PendingProbe(peerId, gen, endpoints != null ? endpoints : List.of())));
     }
 
-    private void startPendingProbes() {
+    private static long createAgentForStuns(List<MpStunProber.StunEndpoint> stuns) {
+        if (stuns == null || stuns.isEmpty()) {
+            return NativeMpP2pBridge.createAgent(null, 0);
+        }
+        String[] hosts = new String[stuns.size()];
+        int[] ports = new int[stuns.size()];
+        for (int i = 0; i < stuns.size(); i++) {
+            MpStunProber.StunEndpoint ep = stuns.get(i);
+            hosts[i] = ep.host();
+            ports[i] = ep.port();
+        }
+        return NativeMpP2pBridge.createAgentWithStuns(hosts, ports);
+    }
+
+    private static String formatStunSummary(List<MpStunProber.StunEndpoint> stuns) {
+        if (stuns == null || stuns.isEmpty()) {
+            return "none";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < stuns.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(stuns.get(i).host()).append(':').append(stuns.get(i).port());
+        }
+        return sb.toString();
+    }
+
+    private void startPendingProbes(Callback callback) {
         PendingProbe pending;
         while ((pending = pendingProbes.poll()) != null) {
+            if (pending.generation() != currentGeneration(pending.peerId())) {
+                continue;
+            }
             if (sessions.containsKey(pending.peerId())) {
                 continue;
             }
-            long agentId = NativeMpP2pBridge.createAgent(pending.stunHost(), pending.stunPort());
+            long agentId = createAgentForStuns(pending.stuns());
             if (agentId <= 0L) {
                 continue;
             }
@@ -162,8 +238,53 @@ public final class MpP2pCoordinator {
             System.arraycopy(sdpBytes, 0, body, MpP2pCrypto.KEY_BYTES, sdpBytes.length);
             sendSignal(pending.peerId(), SUB_OFFER, body);
             NativeMpP2pBridge.gatherCandidates(agentId);
-            LOGGER.info("[联机P2P] 已向 {} 发起 OFFER (stun={}:{})",
-                    pending.peerId(), pending.stunHost(), pending.stunPort());
+            LOGGER.info("[联机P2P] 已向 {} 发起 OFFER (stuns={})",
+                    pending.peerId(), formatStunSummary(pending.stuns()));
+        }
+
+        PendingAnswer answer;
+        while ((answer = pendingAnswers.poll()) != null) {
+            if (answer.generation() != currentGeneration(answer.peerId())) {
+                continue;
+            }
+            if (!ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpP2pEnabled()) {
+                continue;
+            }
+            completeAnswer(answer.peerId(), answer.key(), answer.remoteSdp(), answer.stuns(), callback);
+        }
+    }
+
+    private void completeAnswer(UUID senderId, byte[] key, String remoteSdp,
+                                List<MpStunProber.StunEndpoint> stuns, Callback callback) {
+        long agentId = createAgentForStuns(stuns);
+        if (agentId <= 0L) return;
+        Session s = new Session(senderId, agentId);
+        s.crypto = new MpP2pCrypto(key, false);
+        Session prev = sessions.put(senderId, s);
+        if (prev != null) {
+            NativeMpP2pBridge.destroyAgent(prev.agentId);
+        }
+        if (!NativeMpP2pBridge.setRemoteDescription(agentId, remoteSdp)) {
+            LOGGER.warn("[联机P2P] setRemoteDescription(OFFER) 失败，回退中转 peer={}", senderId);
+            teardown(senderId, true);
+            callback.onDirectFailed(senderId, System.currentTimeMillis());
+            return;
+        }
+        PendingSignals buffered = pendingSignals.remove(senderId);
+        if (buffered != null && buffered.generation == currentGeneration(senderId)) {
+            for (String cand : buffered.candidates) {
+                NativeMpP2pBridge.addRemoteCandidate(agentId, cand);
+            }
+            if (buffered.gatherDone) {
+                NativeMpP2pBridge.setRemoteGatheringDone(agentId);
+            }
+        }
+        String answerSdp = NativeMpP2pBridge.getLocalDescription(agentId);
+        if (answerSdp != null && !answerSdp.isEmpty()) {
+            sendSignal(senderId, SUB_ANSWER, answerSdp.getBytes(StandardCharsets.UTF_8));
+            NativeMpP2pBridge.gatherCandidates(agentId);
+            LOGGER.info("[联机P2P] 已向 {} 回复 ANSWER (stuns={})",
+                    senderId, formatStunSummary(stuns));
         }
     }
 
@@ -190,25 +311,22 @@ public final class MpP2pCoordinator {
                 String remoteSdp = new String(body, MpP2pCrypto.KEY_BYTES,
                         body.length - MpP2pCrypto.KEY_BYTES, StandardCharsets.UTF_8);
                 teardown(senderId, false);
-                MpStunProber.StunEndpoint best = stunProber.getCachedBest(System.currentTimeMillis());
-                long agentId = NativeMpP2pBridge.createAgent(
-                        best != null ? best.host() : null,
-                        best != null ? best.port() : 0);
-                if (agentId <= 0L) return;
-                Session s = new Session(senderId, agentId);
-                s.crypto = new MpP2pCrypto(key, false);
-                sessions.put(senderId, s);
-                if (!NativeMpP2pBridge.setRemoteDescription(agentId, remoteSdp)) {
-                    LOGGER.warn("[联机P2P] setRemoteDescription(OFFER) 失败，回退中转 peer={}", senderId);
-                    teardown(senderId, true);
-                    callback.onDirectFailed(senderId, System.currentTimeMillis());
-                    return;
-                }
-                String answerSdp = NativeMpP2pBridge.getLocalDescription(agentId);
-                if (answerSdp != null && !answerSdp.isEmpty()) {
-                    sendSignal(senderId, SUB_ANSWER, answerSdp.getBytes(StandardCharsets.UTF_8));
-                    NativeMpP2pBridge.gatherCandidates(agentId);
-                    LOGGER.info("[联机P2P] 已向 {} 回复 ANSWER", senderId);
+                long gen = currentGeneration(senderId);
+                List<MpStunProber.StunEndpoint> stuns =
+                        stunProber.getCachedTop(System.currentTimeMillis(), MULTI_STUN_COUNT);
+                if (!stuns.isEmpty()) {
+                    completeAnswer(senderId, key, remoteSdp, stuns, callback);
+                } else {
+                    pendingSignals.put(senderId, new PendingSignals(gen));
+                    stunProber.probeTopAsync(
+                            serverHost,
+                            serverStunPort,
+                            ConfigManager.getMpCustomStunServers(),
+                            IMultiplayerConfig.DEFAULT_DOMESTIC_STUN_SERVERS,
+                            MULTI_STUN_COUNT
+                    ).thenAccept(endpoints -> pendingAnswers.offer(
+                            new PendingAnswer(senderId, gen, key, remoteSdp,
+                                    endpoints != null ? endpoints : List.of())));
                 }
             }
             case SUB_ANSWER -> {
@@ -225,14 +343,26 @@ public final class MpP2pCoordinator {
             }
             case SUB_CANDIDATE -> {
                 Session s = sessions.get(senderId);
+                String cand = new String(body, StandardCharsets.UTF_8);
                 if (s != null) {
-                    NativeMpP2pBridge.addRemoteCandidate(s.agentId, new String(body, StandardCharsets.UTF_8));
+                    NativeMpP2pBridge.addRemoteCandidate(s.agentId, cand);
+                } else {
+                    PendingSignals buf = pendingSignals.get(senderId);
+                    if (buf != null && buf.generation == currentGeneration(senderId)
+                            && buf.candidates.size() < MAX_BUFFERED_CANDIDATES) {
+                        buf.candidates.add(cand);
+                    }
                 }
             }
             case SUB_GATHER_DONE -> {
                 Session s = sessions.get(senderId);
                 if (s != null) {
                     NativeMpP2pBridge.setRemoteGatheringDone(s.agentId);
+                } else {
+                    PendingSignals buf = pendingSignals.get(senderId);
+                    if (buf != null && buf.generation == currentGeneration(senderId)) {
+                        buf.gatherDone = true;
+                    }
                 }
             }
             case SUB_TEARDOWN -> {
@@ -245,7 +375,7 @@ public final class MpP2pCoordinator {
     }
 
     public void poll(long nowMs, Callback callback) {
-        startPendingProbes();
+        startPendingProbes(callback);
         if (sessions.isEmpty()) {
             return;
         }
@@ -341,6 +471,13 @@ public final class MpP2pCoordinator {
     }
 
     public void teardown(UUID peerId, boolean notifyRemote) {
+        if (peerId == null) {
+            return;
+        }
+        bumpGeneration(peerId);
+        pendingProbes.removeIf(p -> peerId.equals(p.peerId()));
+        pendingAnswers.removeIf(a -> peerId.equals(a.peerId()));
+        pendingSignals.remove(peerId);
         Session removed = sessions.remove(peerId);
         if (removed != null) {
             if (notifyRemote) {
@@ -352,10 +489,13 @@ public final class MpP2pCoordinator {
 
     public void clear() {
         pendingProbes.clear();
+        pendingAnswers.clear();
+        pendingSignals.clear();
         for (UUID peerId : sessions.keySet()) {
             teardown(peerId, false);
         }
         sessions.clear();
+        peerGenerations.clear();
     }
 
     private void sendSignal(UUID targetId, byte subType, byte[] body) {

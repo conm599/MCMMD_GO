@@ -16,6 +16,7 @@ import org.apache.logging.log4j.Logger;
 public final class NativeMpP2pBridge {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final AtomicBoolean LINK_FAILED = new AtomicBoolean(false);
+    private static final AtomicBoolean MULTI_STUN_LINK_FAILED = new AtomicBoolean(false);
 
     public static final int STATE_DISCONNECTED = 0;
     public static final int STATE_GATHERING = 1;
@@ -47,6 +48,46 @@ public final class NativeMpP2pBridge {
         } catch (UnsatisfiedLinkError e) {
             markLinkFailed("P2pCreateAgent", e);
             return 0L;
+        }
+    }
+
+    /** 使用多个 STUN 服务器创建 P2P Agent；旧版原生库缺少新符号时自动平滑回退到单 STUN。 */
+    public static long createAgentWithStuns(String[] stunHosts, int[] stunPorts) {
+        if (LINK_FAILED.get()) {
+            return 0L;
+        }
+        if (stunHosts == null || stunPorts == null) {
+            return createAgent(null, 0);
+        }
+        int n = Math.min(Math.min(stunHosts.length, stunPorts.length), 4);
+        List<String> validHosts = new ArrayList<>(n);
+        List<Integer> validPorts = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            String h = stunHosts[i];
+            int p = stunPorts[i];
+            if (h != null && !h.isBlank() && p > 0 && p <= 65535) {
+                validHosts.add(h.trim());
+                validPorts.add(p);
+            }
+        }
+        if (validHosts.isEmpty()) {
+            return createAgent(null, 0);
+        }
+        if (validHosts.size() == 1 || MULTI_STUN_LINK_FAILED.get()) {
+            return createAgent(validHosts.get(0), validPorts.get(0));
+        }
+        String[] hostsArr = validHosts.toArray(new String[0]);
+        int[] portsArr = new int[validPorts.size()];
+        for (int i = 0; i < validPorts.size(); i++) {
+            portsArr[i] = validPorts.get(i);
+        }
+        try {
+            return NativeBindings.P2pCreateAgentWithStuns(hostsArr, portsArr);
+        } catch (UnsatisfiedLinkError e) {
+            if (MULTI_STUN_LINK_FAILED.compareAndSet(false, true)) {
+                LOGGER.warn("[联机P2P] 当前原生库缺少 P2pCreateAgentWithStuns，自动回退单 STUN 模式", e);
+            }
+            return createAgent(hostsArr[0], portsArr[0]);
         }
     }
 

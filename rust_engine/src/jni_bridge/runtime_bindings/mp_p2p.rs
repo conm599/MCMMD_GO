@@ -1,4 +1,4 @@
-// 负责裁剪版 libjuice P2P ICE Agent 的轻量 JNI 入口（事件采用拉取队列避免 C 线程直调 JVM）。
+// 负责纯 Rust P2P 穿透引擎（ICE/STUN + EasyTier 双轨增强）的轻量 JNI 入口（事件采用拉取队列避免后台线程直调 JVM）。
 
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_P2pCreateAgent(
@@ -15,6 +15,57 @@ pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_P2pCreateA
         };
         let port = u16::try_from(stun_port.clamp(0, 65535)).unwrap_or(0);
         Ok(crate::mp_p2p::create_agent(host.as_deref(), port) as jlong)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_bridge_NativeBindings_P2pCreateAgentWithStuns(
+    mut env: JNIEnv,
+    _class: JClass,
+    stun_hosts: jni::objects::JObjectArray,
+    stun_ports: jni::objects::JIntArray,
+) -> jlong {
+    bridge_or("P2pCreateAgentWithStuns", 0, || {
+        if stun_hosts.is_null() || stun_ports.is_null() {
+            return Ok(crate::mp_p2p::create_agent(None, 0) as jlong);
+        }
+        let host_len = env.get_array_length(&stun_hosts).map_err(|e| {
+            clear_pending_jni_exception(&env);
+            BridgeError::InvalidData(format!("P2pCreateAgentWithStuns: host len failed: {e}"))
+        })?;
+        let port_len = env.get_array_length(&stun_ports).map_err(|e| {
+            clear_pending_jni_exception(&env);
+            BridgeError::InvalidData(format!("P2pCreateAgentWithStuns: port len failed: {e}"))
+        })?;
+        let count = host_len.min(port_len).clamp(0, 4) as usize;
+        if count == 0 {
+            return Ok(crate::mp_p2p::create_agent(None, 0) as jlong);
+        }
+        let mut raw_ports = vec![0i32; count];
+        env.get_int_array_region(&stun_ports, 0, &mut raw_ports)
+            .map_err(|e| {
+                clear_pending_jni_exception(&env);
+                BridgeError::InvalidData(format!("P2pCreateAgentWithStuns: read ports failed: {e}"))
+            })?;
+        let mut owned: Vec<(String, u16)> = Vec::with_capacity(count);
+        for (i, &p) in raw_ports.iter().enumerate() {
+            let obj = env.get_object_array_element(&stun_hosts, i as i32).map_err(|e| {
+                clear_pending_jni_exception(&env);
+                BridgeError::InvalidData(format!("P2pCreateAgentWithStuns: read host[{i}] failed: {e}"))
+            })?;
+            if obj.is_null() {
+                continue;
+            }
+            let jstr = JString::from(obj);
+            let host = read_jstring_checked(&mut env, &jstr, "P2pCreateAgentWithStuns")?;
+            let trimmed = host.trim();
+            let port = u16::try_from(p.clamp(0, 65535)).unwrap_or(0);
+            if !trimmed.is_empty() && port > 0 {
+                owned.push((trimmed.to_owned(), port));
+            }
+        }
+        let refs: Vec<(&str, u16)> = owned.iter().map(|(h, p)| (h.as_str(), *p)).collect();
+        Ok(crate::mp_p2p::create_agent_with_stuns(&refs) as jlong)
     })
 }
 

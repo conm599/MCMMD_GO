@@ -34,9 +34,10 @@ public final class MpStunProber {
         return t;
     });
 
-    private volatile StunEndpoint cachedEndpoint;
+    private volatile List<StunEndpoint> cachedEndpoints = List.of();
     private volatile long cacheExpiresAtMs;
-    private CompletableFuture<StunEndpoint> inflightProbe;
+    private final java.util.concurrent.atomic.AtomicLong cacheGeneration = new java.util.concurrent.atomic.AtomicLong();
+    private CompletableFuture<List<StunEndpoint>> inflightProbe;
 
     public static List<StunEndpoint> parseServerList(String csv) {
         if (csv == null || csv.isBlank()) {
@@ -64,91 +65,185 @@ public final class MpStunProber {
     }
 
     public StunEndpoint getCachedBest(long nowMs) {
-        return nowMs < cacheExpiresAtMs ? cachedEndpoint : null;
+        List<StunEndpoint> top = getCachedTop(nowMs, 1);
+        return top.isEmpty() ? null : top.get(0);
+    }
+
+    public List<StunEndpoint> getCachedTop(long nowMs, int maxCount) {
+        if (nowMs >= cacheExpiresAtMs || maxCount <= 0) {
+            return List.of();
+        }
+        List<StunEndpoint> current = cachedEndpoints;
+        if (current.isEmpty()) {
+            return List.of();
+        }
+        return current.size() <= maxCount ? current : List.copyOf(current.subList(0, maxCount));
     }
 
     public void invalidate() {
-        cachedEndpoint = null;
-        cacheExpiresAtMs = 0L;
+        synchronized (this) {
+            cacheGeneration.incrementAndGet();
+            cachedEndpoints = List.of();
+            cacheExpiresAtMs = 0L;
+            inflightProbe = null;
+        }
     }
 
     /** 异步并发探活：优先尝试独立 MC 服自带 STUN，不可用时自动轮询自定义/国内默认池。 */
     public CompletableFuture<StunEndpoint> probeBestAsync(
             String gameServerHost, int gameServerStunPort, String customCsv, String defaultCsv) {
+        return probeTopAsync(gameServerHost, gameServerStunPort, customCsv, defaultCsv, 2)
+                .thenApply(list -> list.isEmpty() ? null : list.get(0));
+    }
+
+    /**
+     * 异步并发探活并返回最多 {@code maxCount} 个最快且优先不同主机的 STUN 节点，
+     * 供原生引擎单 socket 多 STUN 精确区分 Cone / Symmetric NAT。
+     */
+    public CompletableFuture<List<StunEndpoint>> probeTopAsync(
+            String gameServerHost, int gameServerStunPort, String customCsv, String defaultCsv, int maxCount) {
+        int wanted = Math.max(1, Math.min(maxCount, 4));
         long now = System.currentTimeMillis();
-        StunEndpoint cached = getCachedBest(now);
-        if (cached != null) {
+        List<StunEndpoint> cached = getCachedTop(now, wanted);
+        if (!cached.isEmpty() && cached.size() >= Math.min(wanted, 2)) {
+            return CompletableFuture.completedFuture(cached);
+        }
+        if (wanted == 1 && !cached.isEmpty()) {
             return CompletableFuture.completedFuture(cached);
         }
         synchronized (this) {
-            cached = getCachedBest(System.currentTimeMillis());
-            if (cached != null) {
+            cached = getCachedTop(System.currentTimeMillis(), wanted);
+            if (!cached.isEmpty() && (wanted == 1 || cached.size() >= Math.min(wanted, 2))) {
                 return CompletableFuture.completedFuture(cached);
             }
             if (inflightProbe != null) {
-                return inflightProbe;
+                return inflightProbe.thenApply(list ->
+                        list.size() <= wanted ? list : List.copyOf(list.subList(0, wanted)));
             }
-            CompletableFuture<StunEndpoint> future = CompletableFuture.supplyAsync(() -> {
+            final long probeGen = cacheGeneration.get();
+            CompletableFuture<List<StunEndpoint>> future = CompletableFuture.supplyAsync(() -> {
                 try {
-                    // 优先级 1：如果独立 MC 服务端声明了自带 STUN 端口，最优先探测（零外部依赖）
+                    List<StunEndpoint> hits = new ArrayList<>();
+                    // 优先级 1：如果独立 MC 服务端声明了自带 STUN 端口，最优先纳入结果
                     if (gameServerHost != null && !gameServerHost.isBlank() && gameServerStunPort > 0) {
                         long rtt = probeOnce(gameServerHost, gameServerStunPort, PROBE_TIMEOUT_MS);
                         if (rtt >= 0L) {
-                            StunEndpoint ep = new StunEndpoint(gameServerHost, gameServerStunPort, rtt, true);
-                            cache(ep);
-                            return ep;
+                            hits.add(new StunEndpoint(gameServerHost.trim(), gameServerStunPort, rtt, true));
+                            if (wanted == 1) {
+                                List<StunEndpoint> single = List.copyOf(hits);
+                                cache(single);
+                                return single;
+                            }
                         }
                     }
 
-                    // 优先级 2：自定义 STUN + 国内默认实测池并发探活；拿到首个可用响应后最多再等 180ms 择优即返回，避免被超时节点拖慢
+                    // 优先级 2：自定义 STUN + 国内默认实测池并发探活；拿到首个响应后短暂择优以凑足不同主机
                     List<StunEndpoint> candidates = new ArrayList<>();
                     candidates.addAll(parseServerList(customCsv));
                     candidates.addAll(parseServerList(defaultCsv));
-                    if (candidates.isEmpty()) {
-                        return null;
-                    }
-                    java.util.concurrent.CountDownLatch firstHit = new java.util.concurrent.CountDownLatch(1);
-                    List<CompletableFuture<StunEndpoint>> futures = new ArrayList<>(candidates.size());
-                    for (StunEndpoint c : candidates) {
-                        futures.add(CompletableFuture.supplyAsync(() -> {
-                            long rtt = probeOnce(c.host(), c.port(), PROBE_TIMEOUT_MS);
-                            if (rtt >= 0L) {
-                                firstHit.countDown();
-                                return new StunEndpoint(c.host(), c.port(), rtt, false);
-                            }
-                            return null;
-                        }, PROBE_EXECUTOR));
-                    }
-                    try {
-                        if (firstHit.await(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                            Thread.sleep(180L);
+                    if (!candidates.isEmpty()) {
+                        java.util.concurrent.CountDownLatch targetHits =
+                                new java.util.concurrent.CountDownLatch(Math.max(1, wanted - hits.size()));
+                        java.util.concurrent.CountDownLatch firstHit =
+                                new java.util.concurrent.CountDownLatch(1);
+                        List<CompletableFuture<StunEndpoint>> futures = new ArrayList<>(candidates.size());
+                        for (StunEndpoint c : candidates) {
+                            futures.add(CompletableFuture.supplyAsync(() -> {
+                                long rtt = probeOnce(c.host(), c.port(), PROBE_TIMEOUT_MS);
+                                if (rtt >= 0L) {
+                                    firstHit.countDown();
+                                    targetHits.countDown();
+                                    return new StunEndpoint(c.host(), c.port(), rtt, false);
+                                }
+                                return null;
+                            }, PROBE_EXECUTOR));
                         }
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
+                        try {
+                            if (hits.isEmpty()) {
+                                if (firstHit.await(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                                    long graceMs = wanted >= 2 ? 260L : 180L;
+                                    targetHits.await(graceMs, TimeUnit.MILLISECONDS);
+                                    if (wanted == 1) {
+                                        Thread.sleep(60L);
+                                    }
+                                }
+                            } else {
+                                targetHits.await(350L, TimeUnit.MILLISECONDS);
+                            }
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                        List<StunEndpoint> poolHits = new ArrayList<>();
+                        for (CompletableFuture<StunEndpoint> f : futures) {
+                            if (f.isDone()) {
+                                StunEndpoint ep = f.getNow(null);
+                                if (ep != null) {
+                                    poolHits.add(ep);
+                                }
+                            }
+                        }
+                        poolHits.sort(Comparator.comparingLong(StunEndpoint::rttMs));
+                        hits.addAll(poolHits);
                     }
-                    StunEndpoint best = futures.stream()
-                            .filter(CompletableFuture::isDone)
-                            .map(f -> f.getNow(null))
-                            .filter(e -> e != null)
-                            .min(Comparator.comparingLong(StunEndpoint::rttMs))
-                            .orElse(null);
-                    if (best != null) {
-                        cache(best);
+
+                    List<StunEndpoint> selected = selectDistinctEndpoints(hits, wanted);
+                    if (!selected.isEmpty() && cacheGeneration.get() == probeGen) {
+                        cache(selected);
                     }
-                    return best;
+                    return selected;
                 } finally {
                     synchronized (MpStunProber.this) {
-                        inflightProbe = null;
+                        if (cacheGeneration.get() == probeGen) {
+                            inflightProbe = null;
+                        }
                     }
                 }
             }, PROBE_EXECUTOR);
             inflightProbe = future;
-            return future;
+            return future.thenApply(list ->
+                    list.size() <= wanted ? list : List.copyOf(list.subList(0, wanted)));
         }
     }
 
-    private void cache(StunEndpoint endpoint) {
-        this.cachedEndpoint = endpoint;
+    /** 优先挑选不同 host 的最快节点；不足时再允许同 host 不同 port 补足。 */
+    static List<StunEndpoint> selectDistinctEndpoints(List<StunEndpoint> ordered, int maxCount) {
+        if (ordered == null || ordered.isEmpty() || maxCount <= 0) {
+            return List.of();
+        }
+        List<StunEndpoint> result = new ArrayList<>(Math.min(ordered.size(), maxCount));
+        java.util.Set<String> seenHostPort = new java.util.HashSet<>();
+        java.util.Set<String> seenHosts = new java.util.HashSet<>();
+        for (StunEndpoint ep : ordered) {
+            if (ep == null || ep.host() == null || ep.host().isBlank() || ep.port() <= 0) {
+                continue;
+            }
+            String hostKey = ep.host().trim().toLowerCase(java.util.Locale.ROOT);
+            String hpKey = hostKey + ":" + ep.port();
+            if (seenHosts.add(hostKey)) {
+                seenHostPort.add(hpKey);
+                result.add(ep);
+                if (result.size() >= maxCount) {
+                    return List.copyOf(result);
+                }
+            }
+        }
+        for (StunEndpoint ep : ordered) {
+            if (ep == null || ep.host() == null || ep.host().isBlank() || ep.port() <= 0) {
+                continue;
+            }
+            String hpKey = ep.host().trim().toLowerCase(java.util.Locale.ROOT) + ":" + ep.port();
+            if (seenHostPort.add(hpKey)) {
+                result.add(ep);
+                if (result.size() >= maxCount) {
+                    break;
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private void cache(List<StunEndpoint> endpoints) {
+        this.cachedEndpoints = List.copyOf(endpoints);
         this.cacheExpiresAtMs = System.currentTimeMillis() + CACHE_TTL_MS;
     }
 

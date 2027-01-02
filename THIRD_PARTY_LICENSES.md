@@ -28,7 +28,6 @@
 | 库名 | 版本 / 来源 | 许可证 | 仓库地址 | 说明 |
 |------|-------------|--------|----------|------|
 | Bullet3 | vendored (`deps/bullet3`) | zlib | https://github.com/bulletphysics/bullet3 | 刚体物理与布娃娃求解后端 |
-| libjuice | vendored (`deps/libjuice`) | MPL-2.0 | https://github.com/paullouisageneau/libjuice | P2P / ICE / STUN 联机打洞（已移除服务端/示例/测试并以 `NO_SERVER` 编译；完整源码与 MPL-2.0 许可文本位于本仓库 `rust_engine/deps/libjuice/` 及分发 JAR 的 `META-INF/licenses/libjuice_MPL-2.0_LICENSE`，按 MPL-2.0 §3.3 与 GPL-3.0-only 兼容组合） |
 | glam | 0.29 | MIT 或 Apache-2.0 | https://github.com/bitshifter/glam-rs | 3D 向量/矩阵/四元数数学库 |
 | mmd (mmd-rs) | vendored (`deps/mmd-rs`) | BSD-2-Clause | https://github.com/aankor/mmd-rs | PMX/PMD 格式解析 |
 | jni | 0.21 | MIT 或 Apache-2.0 | https://github.com/jni-rs/jni-rs | Rust-Java JNI 桥接 |
@@ -57,3 +56,4 @@
 | Saba | MIT | https://github.com/benikabocha/saba | 物理系统架构与坐标系约定 |
 | nphysics | Apache-2.0 | https://github.com/dimforge/nphysics | 骨骼层次结构设计 |
 | mdanceio | MIT | https://github.com/ReaNAiveD/mdanceio | 动画系统架构 |
+| EasyTier | LGPL-3.0 | https://github.com/EasyTier/EasyTier | P2P 增强型 UDP 打洞策略参考（`src/mp_p2p/easytier.rs`：按出口 NAT 分类、Observed-Source 反射、LAN 发夹弯规避、`BothEasySym` 中点预测 socket 数组与 `SymToCone` 端口喷洒） |

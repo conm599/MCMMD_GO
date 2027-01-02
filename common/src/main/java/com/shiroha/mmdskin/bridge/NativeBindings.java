@@ -251,6 +251,8 @@ final class NativeBindings {
 
     static native long P2pCreateAgent(String stunHost, int stunPort);
 
+    static native long P2pCreateAgentWithStuns(String[] stunHosts, int[] stunPorts);
+
     static native void P2pDestroyAgent(long agentId);
 
     static native String P2pGetLocalDescription(long agentId);

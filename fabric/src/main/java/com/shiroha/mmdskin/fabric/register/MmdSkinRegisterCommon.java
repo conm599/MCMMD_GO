@@ -193,9 +193,17 @@ public class MmdSkinRegisterCommon {
         });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> {
+                    UUID playerId = handler.getPlayer().getUUID();
                     resetPlayerViewpointAttributes(handler.getPlayer());
-                    ServerModelRegistry.onPlayerLeave(handler.getPlayer().getUUID());
-                    MP_SYNC_REGISTRY.onPlayerLeave(handler.getPlayer().getUUID());
+                    ServerModelRegistry.onPlayerLeave(playerId);
+                    server.execute(() -> MP_SYNC_REGISTRY.onPlayerLeave(
+                            playerId,
+                            (targetId, fromId, bytes) -> {
+                                ServerPlayer target = server.getPlayerList().getPlayer(targetId);
+                                if (target != null && !target.hasDisconnected()) {
+                                    ServerPlayNetworking.send(target, new MmdMpSyncPayload(fromId, bytes));
+                                }
+                            }));
                     FabricStageSessionRegistry.getInstance().onPlayerDisconnect(server, handler.getPlayer());
                 });
     }

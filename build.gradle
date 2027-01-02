@@ -207,7 +207,6 @@ def rustBuildInputs = fileTree(rustEngineDir) {
 	include 'src/**'
 	include 'bullet_wrapper/**'
 	include 'deps/bullet3/src/**'
-	include 'deps/libjuice/**'
 	exclude 'target/**'
 }
 

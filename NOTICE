@@ -12,20 +12,6 @@ zlib 许可
 https://github.com/bulletphysics/bullet3
 
 ================================================================================
-libjuice（ICE / STUN / P2P 打洞库，以 NO_SERVER 裁剪并静态编入 mmd_engine）
-================================================================================
-Copyright (c) 2020-2022 Paul-Louis Ageneau
-Mozilla Public License Version 2.0 (MPL-2.0) 许可
-上游仓库：https://github.com/paullouisageneau/libjuice
-受覆盖源码与裁剪说明（MPL-2.0 第 3.2 条）：
-  本分发包内嵌的 libjuice 仅保留客户端/打洞核心源码，已移除独立服务端、示例与测试文件，
-  并以 NO_SERVER 模式编译；所有原始 MPL-2.0 版权声明与文件头均完整保留。
-  完整 MPL-2.0 许可证文本见本仓库 rust_engine/deps/libjuice/LICENSE 或分发 JAR 内的
-  META-INF/licenses/libjuice_MPL-2.0_LICENSE；对应源码可在公开仓库获取：
-  https://github.com/conm599/MCMMD_GO （目录：rust_engine/deps/libjuice/）。
-  与本项目主许可证 GPL-3.0-only 按 MPL-2.0 第 3.3 条兼容组合分发。
-
-================================================================================
 JLayer（MP3 音频解码，Java 内嵌分发）
 ================================================================================
 javazoom:jlayer:1.0.1
@@ -111,6 +97,12 @@ mdanceio - Rust MMD WASM 实现
 版权所有 2023 NAiveD
 MIT 许可
 https://github.com/ReaNAiveD/mdanceio
+
+================================================================================
+EasyTier（NAT 分类与对称打洞算法设计参考）
+================================================================================
+LGPL-3.0 许可
+https://github.com/EasyTier/EasyTier
 
 ================================================================================
 格式规范

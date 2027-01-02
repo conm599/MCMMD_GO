@@ -137,9 +137,14 @@ public final class MpSyncServerRegistry {
         }
 
         // 广播最新 HELLO 给其他已登记玩家，让双方感知彼此开关状态
+        byte[] initialReset = isFirstHello ? MpSyncCodec.encodePeerReset() : null;
         for (Map.Entry<UUID, PeerEntry> other : peers.entrySet()) {
             UUID otherId = other.getKey();
             if (otherId.equals(sender)) continue;
+            // 新会话首次登记时先下发一次 PEER_RESET 兜底，防止异常掉线后重连残留旧姿态序号丢帧
+            if (initialReset != null) {
+                senderFn.send(otherId, sender, initialReset);
+            }
             senderFn.send(otherId, sender, data);
             // 同时把其他人的 HELLO 回推给刚上报的玩家
             byte[] otherHello = MpSyncCodec.encodeHello(other.getValue().caps);
@@ -226,8 +231,21 @@ public final class MpSyncServerRegistry {
     }
 
     public void onPlayerLeave(UUID playerId) {
-        if (playerId != null) {
-            peers.remove(playerId);
+        onPlayerLeave(playerId, null);
+    }
+
+    public void onPlayerLeave(UUID playerId, PacketSender senderFn) {
+        if (playerId == null) {
+            return;
+        }
+        peers.remove(playerId);
+        if (senderFn != null) {
+            byte[] reset = MpSyncCodec.encodePeerReset();
+            for (UUID otherId : peers.keySet()) {
+                if (!otherId.equals(playerId)) {
+                    senderFn.send(otherId, playerId, reset);
+                }
+            }
         }
     }
 

@@ -159,8 +159,12 @@ public final class MpPeerStateMachine {
     }
 
     public void onProbeSucceeded(long nowMs) {
-        if (state == State.P2P_PROBING) {
+        if (state == State.P2P_PROBING
+                || state == State.IDLE
+                || state == State.RELAY_ACTIVE
+                || state == State.RELAY_ONLY) {
             state = State.P2P_DIRECT;
+            probeStartedAtMs = 0L;
             consecutiveProbeFailures = 0;
             retryAfterMs = 0L;
             lastKeepaliveSentMs = nowMs;

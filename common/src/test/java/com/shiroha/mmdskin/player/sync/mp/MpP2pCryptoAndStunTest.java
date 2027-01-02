@@ -76,6 +76,31 @@ class MpP2pCryptoAndStunTest {
     }
 
     @Test
+    void stunProberSelectsDistinctHostsAndProbesTwoEndpoints() throws Exception {
+        List<MpStunProber.StunEndpoint> ordered = List.of(
+                new MpStunProber.StunEndpoint("stun-a.example", 3478, 10, false),
+                new MpStunProber.StunEndpoint("STUN-A.example", 3479, 12, false),
+                new MpStunProber.StunEndpoint("stun-b.example", 3478, 25, false),
+                new MpStunProber.StunEndpoint("stun-c.example", 3478, 40, false));
+        List<MpStunProber.StunEndpoint> top2 = MpStunProber.selectDistinctEndpoints(ordered, 2);
+        assertEquals(2, top2.size());
+        assertEquals("stun-a.example", top2.get(0).host());
+        assertEquals("stun-b.example", top2.get(1).host());
+
+        try (MpStunResponder r1 = new MpStunResponder();
+             MpStunResponder r2 = new MpStunResponder()) {
+            assertTrue(r1.start(0));
+            assertTrue(r2.start(0));
+            MpStunProber prober = new MpStunProber();
+            String csv = "127.0.0.1:" + r1.boundPort() + ",127.0.0.1:" + r2.boundPort();
+            List<MpStunProber.StunEndpoint> probed = prober.probeTopAsync(null, 0, csv, "", 2).get();
+            assertEquals(2, probed.size());
+            assertEquals(2, prober.getCachedTop(System.currentTimeMillis(), 2).size());
+            assertNotNull(prober.getCachedBest(System.currentTimeMillis()));
+        }
+    }
+
+    @Test
     void directedP2pSignalIsPrivateAndBlocksWhenP2pDisabled() {
         MpSyncServerRegistry registry = new MpSyncServerRegistry();
         record Msg(UUID to, UUID from, byte type) {}

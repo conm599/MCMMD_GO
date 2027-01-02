@@ -90,10 +90,6 @@ jar {
 	from("${rootProject.projectDir}/THIRD_PARTY_LICENSES.md") {
 		rename { "THIRD_PARTY_LICENSES_${base.archivesName.get()}.md" }
 	}
-	from("${rootProject.projectDir}/rust_engine/deps/libjuice/LICENSE") {
-		into 'META-INF/licenses'
-		rename { 'libjuice_MPL-2.0_LICENSE' }
-	}
 }
 
 sourceSets {

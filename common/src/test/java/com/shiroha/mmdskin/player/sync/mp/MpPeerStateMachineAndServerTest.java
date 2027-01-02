@@ -147,4 +147,75 @@ class MpPeerStateMachineAndServerTest {
         registry.handlePacket(PLAYER_A, MpSyncCodec.encodeHello(MpSyncProtocol.Capabilities.DISABLED), 1400L, (a, b) -> true, sink);
         assertTrue(sent.stream().anyMatch(s -> s.to.equals(PLAYER_B) && s.type == MpSyncProtocol.TYPE_PEER_RESET));
     }
+
+    @Test
+    void probeSucceededAcceptsAnswererEarlyVerificationWithoutBreakingGraceTimer() {
+        // IDLE → 提前验证成功直接进 P2P_DIRECT
+        MpPeerStateMachine smIdle = new MpPeerStateMachine();
+        smIdle.onProbeSucceeded(1_000L);
+        assertEquals(MpPeerStateMachine.State.P2P_DIRECT, smIdle.state());
+        assertTrue(smIdle.shouldUseDirectP2pForData());
+
+        // RELAY_ACTIVE → 提前验证成功直接进 P2P_DIRECT
+        MpPeerStateMachine smRelay = new MpPeerStateMachine();
+        smRelay.update(1_000L, true, true, true, 0, 12, 120);
+        assertEquals(MpPeerStateMachine.State.RELAY_ACTIVE, smRelay.state());
+        smRelay.onProbeSucceeded(1_050L);
+        assertEquals(MpPeerStateMachine.State.P2P_DIRECT, smRelay.state());
+
+        // RELAY_ONLY（如应答端先前等待 OFFER 超时退避）→ 收到验证成功也恢复直连并清零退避
+        MpPeerStateMachine smBackoff = new MpPeerStateMachine();
+        smBackoff.update(1_000L, true, true, true, 0, 12, 120);
+        smBackoff.update(1_050L, true, true, true, 0, 12, 120);
+        smBackoff.update(6_000L, true, true, true, 0, 12, 120);
+        assertEquals(MpPeerStateMachine.State.RELAY_ONLY, smBackoff.state());
+        smBackoff.onProbeSucceeded(6_500L);
+        assertEquals(MpPeerStateMachine.State.P2P_DIRECT, smBackoff.state());
+
+        // 离开范围进入 P2P_GRACE 后，迟到的 onProbeSucceeded 不应重置宽限期计时
+        smBackoff.update(10_000L, true, true, false, 1, 12, 120);
+        assertEquals(MpPeerStateMachine.State.P2P_GRACE, smBackoff.state());
+        smBackoff.onProbeSucceeded(50_000L);
+        assertEquals(MpPeerStateMachine.State.P2P_GRACE, smBackoff.state());
+        assertEquals(MpPeerStateMachine.Action.TEARDOWN_P2P,
+                smBackoff.update(130_001L, true, true, false, 1, 12, 120));
+    }
+
+    @Test
+    void serverRegistryBroadcastsPeerResetOnLeaveAndFirstHelloRejoin() {
+        MpSyncServerRegistry registry = new MpSyncServerRegistry();
+        record Sent(UUID to, UUID from, byte type) {}
+        List<Sent> sent = new ArrayList<>();
+        MpSyncServerRegistry.PacketSender sink =
+                (to, from, data) -> sent.add(new Sent(to, from, MpSyncProtocol.peekType(data)));
+
+        MpSyncProtocol.Capabilities allOn = new MpSyncProtocol.Capabilities(
+                MpSyncProtocol.PROTOCOL_VERSION,
+                MpSyncProtocol.buildFlags(true, true, true, true, true),
+                17.5f, 15, 12);
+
+        registry.handlePacket(PLAYER_A, MpSyncCodec.encodeHello(allOn), 1000L, (a, b) -> true, sink);
+        registry.handlePacket(PLAYER_B, MpSyncCodec.encodeHello(allOn), 1000L, (a, b) -> true, sink);
+
+        // B 首次登记时必须先向 A 发 PEER_RESET 再发 HELLO，防止异常掉线残留旧序号
+        int bResetIdx = -1;
+        int bHelloIdx = -1;
+        for (int i = 0; i < sent.size(); i++) {
+            Sent s = sent.get(i);
+            if (s.to.equals(PLAYER_A) && s.from.equals(PLAYER_B)) {
+                if (s.type == MpSyncProtocol.TYPE_PEER_RESET && bResetIdx < 0) bResetIdx = i;
+                if (s.type == MpSyncProtocol.TYPE_HELLO && bHelloIdx < 0) bHelloIdx = i;
+            }
+        }
+        assertTrue(bResetIdx >= 0 && bHelloIdx > bResetIdx,
+                "Rejoining/new peer HELLO must be preceded by PEER_RESET");
+
+        // B 断线离开 → 立即向 A 广播 PEER_RESET
+        sent.clear();
+        registry.onPlayerLeave(PLAYER_B, sink);
+        assertEquals(1, sent.size());
+        assertEquals(PLAYER_A, sent.get(0).to);
+        assertEquals(PLAYER_B, sent.get(0).from);
+        assertEquals(MpSyncProtocol.TYPE_PEER_RESET, sent.get(0).type);
+    }
 }

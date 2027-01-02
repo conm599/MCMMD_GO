@@ -109,50 +109,7 @@ fn main() {
         println!("cargo:rustc-link-lib=stdc++");
     }
 
-    // 编译裁剪版 libjuice（纯 C99，开启 NO_SERVER 剔除内建服务端，零外部依赖）
-    let juice_dir = "deps/libjuice";
-    let mut juice_files: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(format!("{}/src", juice_dir)).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "c") {
-            let name = path.file_name().unwrap().to_string_lossy();
-            if name != "server.c" {
-                juice_files.push(path.to_string_lossy().into_owned());
-            }
-        }
-    }
-    let mut juice_build = cc::Build::new();
-    juice_build
-        .include(format!("{}/include", juice_dir))
-        .include(format!("{}/include/juice", juice_dir))
-        .include(format!("{}/src", juice_dir))
-        .define("JUICE_STATIC", None)
-        .define("NO_SERVER", None)
-        .warnings(false)
-        .opt_level(3);
-    if target.contains("windows") {
-        juice_build.define("WIN32_LEAN_AND_MEAN", None);
-        if target.contains("msvc") {
-            juice_build.flag("/std:c11");
-        }
-    } else {
-        juice_build.flag("-std=gnu99");
-        juice_build.define("_GNU_SOURCE", None);
-    }
-    for file in &juice_files {
-        juice_build.file(file);
-    }
-    juice_build.compile("juice_static");
-    println!("cargo:rustc-link-lib=static=juice_static");
-    if target.contains("windows") {
-        println!("cargo:rustc-link-lib=ws2_32");
-        println!("cargo:rustc-link-lib=bcrypt");
-    } else if !target.contains("android") {
-        println!("cargo:rustc-link-lib=pthread");
-    }
-
     // 重新编译条件
     println!("cargo:rerun-if-changed={wrapper_dir}");
     println!("cargo:rerun-if-changed={bullet3_dir}");
-    println!("cargo:rerun-if-changed={juice_dir}");
 }

@@ -929,6 +929,8 @@ public final class RagdollManager {
         corpse.centerX = corpse.x;
         corpse.centerY = corpse.y;
         corpse.centerZ = corpse.z;
+        LOGGER.info("[Ragdoll] 应用远端布娃娃初态: id={} player={} startId={} hasPhysics={}",
+                corpse.id, corpse.subjectId, remoteStart.corpseSyncId(), remoteStart.hasPhysicsParams());
     }
 
     private void releaseCorpse(CorpseRecord corpse) {
