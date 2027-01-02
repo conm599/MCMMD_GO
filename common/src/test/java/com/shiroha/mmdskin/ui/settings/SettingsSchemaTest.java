@@ -124,6 +124,6 @@ class SettingsSchemaTest {
         motionVec.set(data, Boolean.FALSE);
         assertFalse(data.irisMotionVectorEnabled);
         assertTrue(motionVec.matchesSearch("运动向量", true));
-        assertTrue(motionVec.matchesSearch("at_velocity", false));
+        assertTrue(motionVec.matchesSearch("motion_vectors", false));
     }
 }

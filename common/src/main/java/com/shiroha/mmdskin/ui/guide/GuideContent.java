@@ -128,9 +128,9 @@ public final class GuideContent {
                                     "gui.mmdskin.guide.pf_shader.body",
                                     "开启 Iris 光影后若模型发暗、泛白或掉帧，可在「光影兼容」页签切换是否走 Iris 实体管线，并按需调整 Iris 抽样 LOD。大部分情况下符合预期。"),
                             new Entry("pf_sr",
-                                    "gui.mmdskin.guide.pf_sr.title", "Super Resolution（超分辨率）搭配提示",
+                                    "gui.mmdskin.guide.pf_sr.title", "Super Resolution（超分辨率）与运动向量说明",
                                     "gui.mmdskin.guide.pf_sr.body",
-                                    "与 Super Resolution 模组共存时，请使用自带 superresolution.json 适配的光影包（如 Sundial Lite），切勿对未适配光影强开「启用未适配光影兼容模式」（实测 MakeUp 会直接白屏）。\n若模型在光影下变成折面/马赛克小人儿，请在光影设置 →「法线」中开启「实体顶点TBN」（Entity vertex TBN），恢复平滑曲面法线。")
+                                    "与 Super Resolution 模组共存时，请使用自带 superresolution.json 适配的光影包（如 Sundial Lite），切勿对未适配光影强开「启用未适配光影兼容模式」（实测 MakeUp 会直接白屏）。\n若模型在光影下变成折面/马赛克小人儿，请在光影设置 →「法线」中开启「实体顶点TBN」（Entity vertex TBN），恢复平滑曲面法线。\n\n角色运动向量（默认开启）会在以下条件全部满足时自动叠加写入 SR 的 motion_vectors 贴图（.rg 通道 + 深度测试遮挡），绕过部分 SR 版本的空 Mixin 与光影未读 at_velocity 的限制：\n1. 已开启 Iris 光影，并在「光影兼容」中打开「让角色吃光影效果」与「输出角色运动向量」；\n2. 已安装 Super Resolution，且当前光影包支持 superresolution.json 并正在触发超分 upscale；\n3. 仅作用于活动中的 CPU 蒙皮 MMD 角色（不含冻结尸体、GPU 蒙皮与 GUI 预览；连续帧间隔 <= 3 帧）。\n注意：运动向量解决的是角色移动/转身/摆动时的 DLSS/FSR 拖影；角色完全静止时速度为 0，暗部细密黑点颗粒一般来自光影自带的 VBGI/阴影时间抖动噪点。")
                     )),
             new Section(
                     "multiplayer",

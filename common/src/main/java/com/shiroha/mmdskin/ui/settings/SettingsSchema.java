@@ -954,13 +954,13 @@ public final class SettingsSchema {
                                 .rigorous("光影时走 Iris 实体管线", "目前支持 Fabric 端；开启后角色接入 Iris gbuffers_entities（自动停用卡通渲染与描边）。")
                                 .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降。搭配 Super Resolution 时请选用自带适配的光影包（如 Sundial Lite，勿对未适配光影强开兼容模式以防白屏），并在光影设置 →「法线」开启「实体顶点TBN」以避免折面着色。"),
                         SettingItem.bool("irisMotionVectorEnabled", "输出角色运动向量",
-                                "配合 Super Resolution 或光影的 DLSS/FSR 提供逐顶点速度，减少角色移动残影。",
-                                "仅在运行环境提供 at_velocity 顶点格式（68B）时生效；当前 Sundial Lite v1.3.0 等未读取该属性的光影暂时不会有画面变化。",
+                                "开启光影与 Super Resolution 超分时自动向 DLSS/FSR 叠加角色逐顶点真实速度，减少移动拖影。",
+                                "生效条件：① 已启用 Iris 光影与「让角色吃光影效果」；② 安装 Super Resolution 且光影支持 superresolution.json 并正在触发超分（如 Sundial Lite）；③ 仅作用于活动中的 CPU 蒙皮 MMD 角色（不含冻结尸体/GUI）。静止时速度为 0，无法消除光影自带抖动噪点。",
                                 false, true, false, true,
                                 d -> d.irisShaderEntityCompatEnabled, "未开启",
                                 d -> d.irisMotionVectorEnabled, (d, v) -> d.irisMotionVectorEnabled = v)
-                                .rigorous("Iris 逐顶点运动向量", "检测到 at_velocity / irisExt_velocity 属性（stride >= 68B）时写入逐顶点帧间速度向量；关闭后强制清零，不影响标准 56B 管线。")
-                                .rigorousWarning("需超分模组（如 Super Resolution）启用 iris_velocity_ext 且光影包读取 at_velocity；当前 Sundial Lite v1.3.0 与 SR 26.3 实验分支暂未消费该属性，暂无画面差异属正常现象。")
+                                .rigorous("Iris 逐顶点运动向量", "在 SR 调用 upscale 前通过 IrisAPI BeforePassRender 将活动 MMD 角色的 (相机+实体+骨骼+物理) 屏幕空间速度以 LEQUAL 深度测试写入 motion_vectors 的 .rg 通道；关闭或未触发 SR 时自动跳过（零开销）。")
+                                .rigorousWarning("生效条件：需同时开启 Iris 光影、本页「光影时走 Iris 实体管线」、本开关（默认开），且 Super Resolution 正对支持 superresolution.json 的光影执行 upscale（不含 GPU 蒙皮、冻结尸体与 GUI 预览；连续断帧 >3 帧自动重置基线）。静止时真实速度为 0，不消除光影 VBGI 等 1-spp 静态抖动噪点。若未来 SR 启用 68B at_velocity 管线，Rust 引擎也会自动协同输出。")
                                 .rigorousDepends("未生效"),
                         SettingItem.bool("irisSuppressVanillaShadow", "隐藏方块影子",
                                 "开光影时不要显示史蒂夫的方块人影。", null,

@@ -49,7 +49,7 @@
 | **模型与动画** | 支持 `.pmx` / `.pmd` / `.vrm` 模型（VRM 自动提取内嵌贴图）与 `.vmd` / `.fbx` / `.vpd` 动作、表情、镜头和姿态；支持多层动画混合、自定义动作/表情轮盘与模型专属 `animations.json` 映射。 |
 | **实时物理与布娃娃** | 内置 `Bullet3` 引擎驱动头发、衣物、配饰实时物理，支持防穿模（身体全局碰撞 / 手臂自动避让 / 裙摆防腿穿模）、标准兼容与柔顺消抖双求解器，适配 30 / 60 / 120 FPS；支持**死亡布娃娃**（可开启世界物理交互、水流/爆炸/堆叠推挤、静止冻结与随机物理区间）及**灵魂出窍**自由飞行视角。 |
 | **渲染与性能优化** | 48 骨骼 palette 顶点着色器 **GPU 蒙皮**（不可用时自动回退 CPU）；内置**自研双模式设置 UI**（普通 / 高级一键切换、`低/中/高/最高` 全局质量预设、搜索、实时侧视预览）；提供 `[实验]` 视锥体剔除、远距 LOD 预设、同屏高精度模型上限、静态尸体常驻显存 VBO。 |
-| **Iris 光影兼容（测试/实验性）** | 支持在开启 Iris 光影时将 MMD 实体纳入光影渲染管线；使用 **Rust `rayon` 按模型批量展开 56B 退化四边形与切线**，配合局部空间复用与懒上传机制降低 CPU 和显存带宽开销（当前实验阶段仅限 Fabric 端实机重点验证）。 |
+| **Iris 光影兼容（测试/实验性）** | 支持在开启 Iris 光影时将 MMD 实体纳入光影渲染管线；使用 **Rust `rayon` 按模型批量展开 56B 退化四边形与切线**，配合局部空间复用与懒上传机制降低 CPU 和显存带宽开销。已内置 **Super Resolution 逐顶点运动向量叠加**（`irisMotionVectorEnabled`，默认开启），在 SR upscale 前按深度测试写入 `motion_vectors` 的 `.rg` 通道以减少移动拖影。 |
 | **玩法与本地定制** | 第一人称模型显示（三角形级头部掩码与手动脖子切割平面、眼锚点对齐、头部运动跟随）、**原版生物模型替换**、**本地指定玩家模型**（纯客户端生效）、**场景模型放置** 与 **多人舞台联机共舞**。 |
 | **VR 模式 / Vivecraft 联动（暂不支持）** | 目前无法继续适配与优化（暂无实机 VR 环境且上游接口变动频繁），暂不保证显示与交互稳定性，仅保留既有兼容代码。 |
 
@@ -126,6 +126,17 @@
 
 常用槽位名：`idle`、`walk`、`sprint`、`sneak`、`air`、`swim`、`crawl`、`sleep`、`die`、`ride`、`onHorse`、`elytraFly`、`onClimbable` / `onClimbableUp` / `onClimbableDown`、`lieDown`、`swingLeft` / `swingRight`、`itemLeft` / `itemRight`、`ridden`、`driven`。
 
+### Iris 光影与 Super Resolution 运动向量
+
+在「模组设置 → 光影兼容」中可控制「输出角色运动向量」（`irisMotionVectorEnabled`，默认开启，标记为 `[实验]`）。与 Super Resolution 模组共存时，建议搭配自带 `superresolution.json` 的光影包（如 `Sundial Lite`），**不要**对未适配光影强开兼容模式（如 `MakeUp` 会直接白屏）；若模型呈折面/马赛克着色，请在光影设置 →「法线」开启「实体顶点TBN」（`ENTITY_VERTEX_TBN`）。
+
+**运动向量在以下条件全部满足时才会自动开启并写入：**
+1. 已安装并开启 Iris 光影，且在「光影兼容」中同时打开 **「让角色吃光影效果」**（`irisShaderEntityCompatEnabled`）与 **「输出角色运动向量」**（`irisMotionVectorEnabled`）；
+2. 已安装 **Super Resolution**，且当前光影包带有有效的 `superresolution.json` 配置、正在实际触发 `upscale` 阶段（`IrisAPI.EVENT_BUS` 收到对应 `BeforePassRender` 事件，1.5 秒内未触发则自动休眠跳过，零额外开销）；
+3. 仅作用于当前帧**活动中的 CPU 蒙皮 MMD 角色**（不包含冻结尸体、GPU 蒙皮及 GUI 预览；连续帧间隔 `<= 3` 帧，首帧/断帧/瞬移自动重置基线）。
+
+**作用边界说明**：运动向量叠加速度为 `(prevUv - currUv) * upscaleRatio`（融合相机 + 实体 + 骨骼 + 物理变形），以 `GL_LEQUAL` 深度测试仅覆盖 `.rg` 通道，主要缓解角色**跑动、转身、挥手、摆动**时的 DLSS/FSR 拖影。角色**完全静止**时真实速度为 `0`，暗部细密黑点颗粒通常来自光影自身的时间抖动（如 `Sundial Lite` 默认开启的 `VBGI`）。若未来 Super Resolution 启用 68B `at_velocity` 顶点管线，Rust 引擎 `iris_velocity.rs` 也会自动协同输出。
+
 ### 死亡布娃娃与灵魂出窍
 
 在「模组设置 → 布娃娃系统」中可调整：
@@ -171,7 +182,9 @@ cargo build --release --locked
 
 # 构建 Fabric 与 NeoForge 模组（会自动触发 Rust Release 构建并打包原生库）
 cd ..
-./gradlew :fabric:build :neoforge:build
+./gradlew :fabric:build :neoforge:build -Pmc_version=26.3
+# 单仓库 main 分支同时支持 26.2（Fabric）、26.3 与 26.4（Fabric + NeoForge）
+# 切换目标版本只需改动 -Pmc_version=26.2 / 26.3 / 26.4
 ```
 
 产物输出至 `fabric/build/libs/` 与 `neoforge/build/libs/`。
