@@ -61,6 +61,8 @@ pub struct MmdModel {
     pub(crate) uv_morph_active: bool,
     /// render_data 静态缓存（indices 校验 / should_outline / submesh_centers / static tri UV）
     pub(crate) render_data_cache: Mutex<Option<Arc<crate::jni_bridge::render_data::StaticRenderCache>>>,
+    /// Super Resolution `iris_velocity_ext`（68B+ 顶点格式）懒初始化逐顶点速度状态
+    pub(crate) iris_velocity_state: Mutex<Option<crate::jni_bridge::render_data::IrisVelocityState>>,
 
     // 子系统
     pub bone_manager: BoneManager,
@@ -254,6 +256,7 @@ impl MmdModel {
             uvs_raw_dirty: true,
             uv_morph_active: false,
             render_data_cache: Mutex::new(None),
+            iris_velocity_state: Mutex::new(None),
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
             animation_layer_manager: AnimationLayerManager::new(4), // 默认4层

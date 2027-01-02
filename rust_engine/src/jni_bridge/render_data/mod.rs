@@ -11,11 +11,13 @@ use std::sync::Arc;
 use super::{BridgeError, BridgeResult};
 
 mod iris_quads;
+mod iris_velocity;
 #[cfg(test)]
 mod tests;
 
 pub use iris_quads::{copy_iris_quads, copy_iris_quads_batch};
 pub(crate) use iris_quads::StaticTriUvData;
+pub(crate) use iris_velocity::IrisVelocityState;
 use iris_quads::compute_static_tri_uv;
 
 pub const ABI_VERSION: i32 = 4;

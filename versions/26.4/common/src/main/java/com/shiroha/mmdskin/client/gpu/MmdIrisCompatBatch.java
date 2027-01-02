@@ -9,7 +9,6 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.shiroha.mmdskin.bridge.render.NativeDrawCommand;
@@ -27,14 +26,13 @@ import org.joml.Matrix4f;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 final class MmdIrisCompatBatch implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final AtomicBoolean WARNED_IRIS_STRIDE = new AtomicBoolean(false);
-    static final int IRIS_ENTITY_VERTEX_BYTES = 56;
+    static final int IRIS_ENTITY_VERTEX_BYTES = IrisVertexLayout.DEFAULT_ENTITY_STRIDE;
     private static final int CPU_VERTEX_BYTES = NativeRenderDataPort.INTERLEAVED_VERTEX_STRIDE; // 28
 
+    private final IrisVertexLayout vertexLayout;
     private final int vertexStride;
     private GpuBuffer vertexBuffer;
     private ByteBuffer staging;
@@ -69,27 +67,12 @@ final class MmdIrisCompatBatch implements AutoCloseable {
     private float lastTransformedAlpha = -1.0F;
 
     MmdIrisCompatBatch() {
-        this.vertexStride = resolveIrisEntityStride();
+        this.vertexLayout = IrisVertexLayout.resolve();
+        this.vertexStride = vertexLayout.vertexStride();
     }
 
-    private static int resolveIrisEntityStride() {
-        try {
-            Class<?> irisFormats = Class.forName("net.irisshaders.iris.vertices.IrisVertexFormats");
-            Object entityFormat = irisFormats.getField("ENTITY").get(null);
-            if (entityFormat instanceof VertexFormat vf) {
-                int size = vf.getVertexSize();
-                if (size >= 36) {
-                    return size;
-                }
-            }
-        } catch (ClassNotFoundException ignored) {
-            // 未安装 Iris，静默回退默认步长，避免打印误导性堆栈告警
-        } catch (ReflectiveOperationException e) {
-            if (WARNED_IRIS_STRIDE.compareAndSet(false, true)) {
-                LOGGER.warn("读取 IrisVertexFormats.ENTITY 顶点步长失败，回退默认值 {} 字节", IRIS_ENTITY_VERTEX_BYTES, e);
-            }
-        }
-        return IRIS_ENTITY_VERTEX_BYTES;
+    IrisVertexLayout vertexLayout() {
+        return vertexLayout;
     }
 
     void resetFrame() {
@@ -606,6 +589,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
         staging.put(dstOff + 33, nyCache[v]);
         staging.put(dstOff + 34, nzCache[v]);
         staging.put(dstOff + 35, (byte) 0);
+        int writtenEnd = 36;
         if (writeIrisExt) {
             staging.putLong(dstOff + 36, 0L);
             staging.putFloat(dstOff + 44, midU);
@@ -614,6 +598,17 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             staging.put(dstOff + 53, tanY);
             staging.put(dstOff + 54, tanZ);
             staging.put(dstOff + 55, (byte) 127);
+            writtenEnd = IRIS_ENTITY_VERTEX_BYTES;
+        }
+        if (vertexLayout.hasVelocity()) {
+            int velOff = dstOff + vertexLayout.velocityOffset();
+            staging.putFloat(velOff, 0.0F);
+            staging.putFloat(velOff + 4, 0.0F);
+            staging.putFloat(velOff + 8, 0.0F);
+            writtenEnd = Math.max(writtenEnd, vertexLayout.velocityOffset() + IrisVertexLayout.VELOCITY_BYTES);
+        }
+        for (int b = writtenEnd; b < vertexStride; b++) {
+            staging.put(dstOff + b, (byte) 0);
         }
     }
 

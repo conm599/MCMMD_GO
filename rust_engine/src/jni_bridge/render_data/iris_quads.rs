@@ -5,7 +5,8 @@ use rayon::prelude::*;
 
 use super::super::{BridgeError, BridgeResult};
 use super::{
-    checked_size, put_f32, put_i32, put_u16, put_u64, quantize_normal, static_render_cache,
+    checked_size, iris_velocity, put_f32, put_i32, put_u16, put_u64, quantize_normal,
+    static_render_cache,
 };
 
 /// 将 CPU 蒙皮后的 MMD 三角形并行展开为 Iris 实体管线所需的退化四边形（支持 36B / 56B+）。
@@ -138,7 +139,12 @@ pub fn copy_iris_quads_batch(
     let max_vertex = model.vertices.len();
     let block_light = (packed_light & 0xFFFF) as u16;
     let sky_light = ((packed_light as u32 >> 16) & 0xFFFF) as u16;
-    let write_iris_ext = vertex_stride >= 56;
+    let write_iris_ext = vertex_stride >= iris_velocity::IRIS_ENTITY_BASE_STRIDE;
+    let velocity_snapshot = iris_velocity::snapshot_for_model(
+        model,
+        iris_velocity::IRIS_ENTITY_BASE_STRIDE,
+        vertex_stride,
+    );
     let base_vertices = model.vertices.as_slice();
     let update_positions = model.update_positions.as_slice();
     let update_normals = model.update_normals.as_slice();
@@ -196,8 +202,13 @@ pub fn copy_iris_quads_batch(
             (0.0, 0.0, 127, 0, 0)
         };
 
-        let verts = [(p0, uv0, n0), (p1, uv1, n1), (p2, uv2, n2), (p2, uv2, n2)];
-        for (slot, (p, uv, n)) in verts.iter().enumerate() {
+        let verts = [
+            (i0, p0, uv0, n0),
+            (i1, p1, uv1, n1),
+            (i2, p2, uv2, n2),
+            (i2, p2, uv2, n2),
+        ];
+        for (slot, (vi, p, uv, n)) in verts.iter().enumerate() {
             let off = slot * vertex_stride;
             put_f32(out_quad, off, p.x);
             put_f32(out_quad, off + 4, p.y);
@@ -215,7 +226,7 @@ pub fn copy_iris_quads_batch(
             out_quad[off + 33] = quantize_normal(n.y) as u8;
             out_quad[off + 34] = quantize_normal(n.z) as u8;
             out_quad[off + 35] = 0;
-            let written_end = if write_iris_ext {
+            let mut written_end = if write_iris_ext {
                 put_u64(out_quad, off + 36, 0);
                 put_f32(out_quad, off + 44, mid_u);
                 put_f32(out_quad, off + 48, mid_v);
@@ -223,10 +234,20 @@ pub fn copy_iris_quads_batch(
                 out_quad[off + 53] = tan_y;
                 out_quad[off + 54] = tan_z;
                 out_quad[off + 55] = 127;
-                56
+                iris_velocity::IRIS_ENTITY_BASE_STRIDE
             } else {
                 36
             };
+            if let Some(ref vels) = velocity_snapshot {
+                let vel = vels.get(*vi).copied().unwrap_or(glam::Vec3::ZERO);
+                iris_velocity::write_velocity_bytes(
+                    out_quad,
+                    off,
+                    iris_velocity::IRIS_ENTITY_BASE_STRIDE,
+                    vel,
+                );
+                written_end = iris_velocity::IRIS_VELOCITY_STRIDE;
+            }
             if written_end < vertex_stride {
                 out_quad[off + written_end..off + vertex_stride].fill(0);
             }
@@ -301,7 +322,12 @@ pub fn copy_iris_quads(
     let a_u8 = (a_clamped * 255.0).round() as u8;
     let block_light = (packed_light & 0xFFFF) as u16;
     let sky_light = ((packed_light as u32 >> 16) & 0xFFFF) as u16;
-    let write_iris_ext = vertex_stride >= 56;
+    let write_iris_ext = vertex_stride >= iris_velocity::IRIS_ENTITY_BASE_STRIDE;
+    let velocity_snapshot = iris_velocity::snapshot_for_model(
+        model,
+        iris_velocity::IRIS_ENTITY_BASE_STRIDE,
+        vertex_stride,
+    );
     let use_cull = min_area_sq.is_finite() && min_area_sq > 0.0;
 
     let base_vertices = model.vertices.as_slice();
@@ -356,8 +382,13 @@ pub fn copy_iris_quads(
             (0.0, 0.0, 127, 0, 0)
         };
 
-        let verts = [(p0, uv0, n0), (p1, uv1, n1), (p2, uv2, n2), (p2, uv2, n2)];
-        for (slot, (p, uv, n)) in verts.iter().enumerate() {
+        let verts = [
+            (i0, p0, uv0, n0),
+            (i1, p1, uv1, n1),
+            (i2, p2, uv2, n2),
+            (i2, p2, uv2, n2),
+        ];
+        for (slot, (vi, p, uv, n)) in verts.iter().enumerate() {
             let off = slot * vertex_stride;
             put_f32(out_quad, off, p.x);
             put_f32(out_quad, off + 4, p.y);
@@ -375,7 +406,7 @@ pub fn copy_iris_quads(
             out_quad[off + 33] = quantize_normal(n.y) as u8;
             out_quad[off + 34] = quantize_normal(n.z) as u8;
             out_quad[off + 35] = 0;
-            let written_end = if write_iris_ext {
+            let mut written_end = if write_iris_ext {
                 put_u64(out_quad, off + 36, 0);
                 put_f32(out_quad, off + 44, mid_u);
                 put_f32(out_quad, off + 48, mid_v);
@@ -383,10 +414,20 @@ pub fn copy_iris_quads(
                 out_quad[off + 53] = tan_y;
                 out_quad[off + 54] = tan_z;
                 out_quad[off + 55] = 127;
-                56
+                iris_velocity::IRIS_ENTITY_BASE_STRIDE
             } else {
                 36
             };
+            if let Some(ref vels) = velocity_snapshot {
+                let vel = vels.get(*vi).copied().unwrap_or(glam::Vec3::ZERO);
+                iris_velocity::write_velocity_bytes(
+                    out_quad,
+                    off,
+                    iris_velocity::IRIS_ENTITY_BASE_STRIDE,
+                    vel,
+                );
+                written_end = iris_velocity::IRIS_VELOCITY_STRIDE;
+            }
             if written_end < vertex_stride {
                 out_quad[off + written_end..off + vertex_stride].fill(0);
             }
