@@ -31,6 +31,7 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     private final IrisVertexLayout vertexLayout;
     private final int vertexStride;
+    private boolean motionVectorEnabled = true;
     private GpuBuffer vertexBuffer;
     private ByteBuffer staging;
     private int totalQuads;
@@ -70,6 +71,37 @@ final class MmdIrisCompatBatch implements AutoCloseable {
 
     IrisVertexLayout vertexLayout() {
         return vertexLayout;
+    }
+
+    void setMotionVectorEnabled(boolean enabled) {
+        if (this.motionVectorEnabled != enabled) {
+            this.motionVectorEnabled = enabled;
+            invalidateCache();
+        }
+    }
+
+    boolean isMotionVectorEnabled() {
+        return motionVectorEnabled;
+    }
+
+    void zeroVelocityRegion(int startQuad, int quadCount) {
+        if (staging == null || quadCount <= 0 || !vertexLayout.hasVelocity()) {
+            return;
+        }
+        int velOffset = vertexLayout.velocityOffset();
+        int quadBytes = 4 * vertexStride;
+        int limit = staging.capacity();
+        for (int q = 0; q < quadCount; q++) {
+            int quadBase = (startQuad + q) * quadBytes;
+            for (int v = 0; v < 4; v++) {
+                int off = quadBase + v * vertexStride + velOffset;
+                if (off + IrisVertexLayout.VELOCITY_BYTES <= limit) {
+                    staging.putFloat(off, 0.0F);
+                    staging.putFloat(off + 4, 0.0F);
+                    staging.putFloat(off + 8, 0.0F);
+                }
+            }
+        }
     }
 
     void resetFrame() {
@@ -196,6 +228,9 @@ final class MmdIrisCompatBatch implements AutoCloseable {
             outCounts[i] = tris;
             cursor += tris;
         }
+        if (!motionVectorEnabled && vertexLayout.hasVelocity()) {
+            zeroVelocityRegion(startQuad, writtenQuads);
+        }
         totalQuads += writtenQuads;
         return startQuad;
     }
@@ -236,6 +271,9 @@ final class MmdIrisCompatBatch implements AutoCloseable {
                 staging);
         if (writtenQuads < 0) {
             return -1;
+        }
+        if (!motionVectorEnabled && vertexLayout.hasVelocity() && writtenQuads > 0) {
+            zeroVelocityRegion(startQuad, writtenQuads);
         }
         totalQuads += writtenQuads;
         return writtenQuads > 0 ? startQuad : NATIVE_RESULT_EMPTY;

@@ -953,6 +953,15 @@ public final class SettingsSchema {
                                 d -> d.irisShaderEntityCompatEnabled, (d, v) -> d.irisShaderEntityCompatEnabled = v)
                                 .rigorous("光影时走 Iris 实体管线", "目前支持 Fabric 端；开启后角色接入 Iris gbuffers_entities（自动停用卡通渲染与描边）。")
                                 .rigorousWarning("部分光影包（如 MakeUp）可能出现表面噪点或性能下降。搭配 Super Resolution 时请选用自带适配的光影包（如 Sundial Lite，勿对未适配光影强开兼容模式以防白屏），并在光影设置 →「法线」开启「实体顶点TBN」以避免折面着色。"),
+                        SettingItem.bool("irisMotionVectorEnabled", "输出角色运动向量",
+                                "配合 Super Resolution 或光影的 DLSS/FSR 提供逐顶点速度，减少角色移动残影。",
+                                "仅在运行环境提供 at_velocity 顶点格式（68B）时生效；当前 Sundial Lite v1.3.0 等未读取该属性的光影暂时不会有画面变化。",
+                                false, true, false, true,
+                                d -> d.irisShaderEntityCompatEnabled, "未开启",
+                                d -> d.irisMotionVectorEnabled, (d, v) -> d.irisMotionVectorEnabled = v)
+                                .rigorous("Iris 逐顶点运动向量", "检测到 at_velocity / irisExt_velocity 属性（stride >= 68B）时写入逐顶点帧间速度向量；关闭后强制清零，不影响标准 56B 管线。")
+                                .rigorousWarning("需超分模组（如 Super Resolution）启用 iris_velocity_ext 且光影包读取 at_velocity；当前 Sundial Lite v1.3.0 与 SR 26.3 实验分支暂未消费该属性，暂无画面差异属正常现象。")
+                                .rigorousDepends("未生效"),
                         SettingItem.bool("irisSuppressVanillaShadow", "隐藏方块影子",
                                 "开光影时不要显示史蒂夫的方块人影。", null,
                                 false, false, false, true, null, null,

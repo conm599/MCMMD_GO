@@ -38,6 +38,8 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
 
         int lod = ConfigManager.getIrisSamplingLod();
         boolean staticSkip = ConfigManager.isIrisStaticSkipEnabled();
+        boolean motionVectorEnabled = ConfigManager.isIrisMotionVectorEnabled();
+        irisBatch.setMotionVectorEnabled(motionVectorEnabled);
         int interval = lod <= 0 ? (staticSkip ? 2 : 1) : (lod + 1);
         float minAreaSq = 0.0F;
         // 物理已静止冻结的布娃娃尸体各自持有一份静态 56B Iris VBO，之后每帧零 CPU 转换与上传。
@@ -101,6 +103,7 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
                     Arrays.fill(starts, -1);
                     int[] batchStarts = new int[batchCmds.size()];
                     int[] batchCounts = new int[batchCmds.size()];
+                    entry.batch.setMotionVectorEnabled(motionVectorEnabled);
                     entry.batch.beginFrame(minAreaSq);
                     int batchStart = entry.batch.appendModelBatchNative(
                             nativeData, sample.request().model().nativeHandle(),

@@ -112,5 +112,18 @@ class SettingsSchemaTest {
         assertTrue(irisLod.matchesSearch("irissamplinglod", false));
         assertTrue(irisLod.matchesSearch("", true));
         assertNotNull(irisLod.formatValue("2", false));
+
+        SettingItem motionVec = all.stream()
+                .filter(item -> "irisMotionVectorEnabled".equals(item.key))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(motionVec.experimental);
+        assertFalse(motionVec.basic);
+        assertEquals(Boolean.TRUE, motionVec.defaultValue);
+        assertTrue(data.irisMotionVectorEnabled);
+        motionVec.set(data, Boolean.FALSE);
+        assertFalse(data.irisMotionVectorEnabled);
+        assertTrue(motionVec.matchesSearch("运动向量", true));
+        assertTrue(motionVec.matchesSearch("at_velocity", false));
     }
 }

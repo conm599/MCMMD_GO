@@ -23,6 +23,10 @@ public final class ConfigManager {
         return provider != null ? provider.isIrisShaderEntityCompatEnabled() : false;
     }
 
+    public static boolean isIrisMotionVectorEnabled() {
+        return provider != null ? provider.isIrisMotionVectorEnabled() : true;
+    }
+
     public static boolean isIrisSuppressVanillaShadow() {
         return provider != null ? provider.isIrisSuppressVanillaShadow() : true;
     }

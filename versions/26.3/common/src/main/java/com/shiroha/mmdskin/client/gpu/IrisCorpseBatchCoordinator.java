@@ -38,6 +38,8 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
 
         int lod = ConfigManager.getIrisSamplingLod();
         boolean staticSkip = ConfigManager.isIrisStaticSkipEnabled();
+        boolean motionVectorEnabled = ConfigManager.isIrisMotionVectorEnabled();
+        irisBatch.setMotionVectorEnabled(motionVectorEnabled);
         int interval = lod <= 0 ? (staticSkip ? 2 : 1) : (lod + 1);
         // 不再做微面剔除（避免五官/薄饰品破洞），仅保留按 interval 的局部空间帧复用，
         // 且配合按模型批量 copyIrisQuadsBatch 实现零锁零破洞。
@@ -104,6 +106,7 @@ final class IrisCorpseBatchCoordinator implements AutoCloseable {
                     Arrays.fill(starts, -1);
                     int[] batchStarts = new int[batchCmds.size()];
                     int[] batchCounts = new int[batchCmds.size()];
+                    entry.batch.setMotionVectorEnabled(motionVectorEnabled);
                     entry.batch.beginFrame(minAreaSq);
                     int batchStart = entry.batch.appendModelBatchNative(
                             nativeData, sample.request().model().nativeHandle(),

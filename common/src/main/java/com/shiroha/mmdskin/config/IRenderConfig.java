@@ -8,6 +8,8 @@ public interface IRenderConfig {
 
     default boolean isIrisShaderEntityCompatEnabled() { return false; }
 
+    default boolean isIrisMotionVectorEnabled() { return true; }
+
     default boolean isIrisSuppressVanillaShadow() { return true; }
 
     default int getIrisSamplingLod() { return 2; }

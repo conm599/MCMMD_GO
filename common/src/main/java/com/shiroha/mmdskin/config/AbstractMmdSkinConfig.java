@@ -11,6 +11,7 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public boolean isLightingEnabled() { return data.lightingEnabled; }
     @Override public boolean isGpuSkinningEnabled() { return data.gpuSkinningEnabled; }
     @Override public boolean isIrisShaderEntityCompatEnabled() { return data.irisShaderEntityCompatEnabled; }
+    @Override public boolean isIrisMotionVectorEnabled() { return data.irisMotionVectorEnabled; }
     @Override public boolean isIrisSuppressVanillaShadow() { return data.irisSuppressVanillaShadow; }
     @Override public int getIrisSamplingLod() { return Math.clamp(data.irisSamplingLod, 0, 3); }
     @Override public boolean isIrisStaticSkipEnabled() { return data.irisStaticSkipEnabled; }

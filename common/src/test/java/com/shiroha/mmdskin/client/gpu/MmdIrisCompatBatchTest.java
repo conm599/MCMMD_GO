@@ -117,6 +117,10 @@ class MmdIrisCompatBatchTest {
                 0.0F, 0.0F, 0.0F, 0xFFFFFFFF);
         try (MmdIrisCompatBatch batch = new MmdIrisCompatBatch()) {
             batch.beginFrame(0.0F);
+            assertTrue(batch.isMotionVectorEnabled());
+            batch.setMotionVectorEnabled(false);
+            assertFalse(batch.isMotionVectorEnabled());
+            batch.zeroVelocityRegion(0, 2);
             assertEquals(-1, batch.appendCommand(
                     verts, indices, NativeRenderDataPort.IndexType.INT,
                     overflowCmd, new org.joml.Matrix4f(), 0xF000F0, new float[]{1.0F, 1.0F, 1.0F}));

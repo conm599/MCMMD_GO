@@ -27,6 +27,7 @@ public class ConfigData {
     public boolean lightingEnabled = true;
     public boolean gpuSkinningEnabled = true;
     public boolean irisShaderEntityCompatEnabled = false;
+    public boolean irisMotionVectorEnabled = true;
     public boolean irisSuppressVanillaShadow = true;
     public int irisSamplingLod = 2;
     public boolean irisStaticSkipEnabled = false;
@@ -446,6 +447,10 @@ public class ConfigData {
         }
         if (!root.has("irisShaderEntityCompatEnabled")) {
             root.addProperty("irisShaderEntityCompatEnabled", false);
+            changed = true;
+        }
+        if (!root.has("irisMotionVectorEnabled")) {
+            root.addProperty("irisMotionVectorEnabled", true);
             changed = true;
         }
         if (!root.has("irisSuppressVanillaShadow")) {
