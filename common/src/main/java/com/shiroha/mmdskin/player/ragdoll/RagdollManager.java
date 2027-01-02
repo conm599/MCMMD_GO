@@ -102,6 +102,8 @@ public final class RagdollManager {
     private static final long RENDER_READY_FALLBACK_MS = 2000L;
     /** 双方均开启布娃娃同步时，接收端等待对端单包初态的最长宽限期（一旦到达立刻本地开算，避免先开算再歪掉）。 */
     private static final long REMOTE_RAGDOLL_WAIT_MS = 1000L;
+    /** 接收端允许对端初态起点偏离本地尸体坐标的最大距离（格），防止陈旧包跨图拉扯尸体。 */
+    private static final double MAX_REMOTE_RAGDOLL_START_DISTANCE = 16.0;
     /** 与协议兼容的基准身高（模型单位，modelScale=1.0 时保持 17.5f）。 */
     private static final float BASE_MP_MODEL_HEIGHT_UNITS = 17.5f;
     /** 尸体模型的 ownerId 前缀（每条尸体记录一个独立模型实例）。 */
@@ -397,8 +399,7 @@ public final class RagdollManager {
                     && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
                             .shouldExpectRemoteRagdoll(corpse.subjectId)
                     && (now - corpse.readyMs < REMOTE_RAGDOLL_WAIT_MS);
-            if (!corpse.mpRemoteAuthoritative
-                    && !awaitingRemoteStart
+            if (!awaitingRemoteStart
                     && corpse.renderReady && !corpse.ragdollReady
                     && corpse.readyMs > 0L
                     && (corpse.renderedFrames >= MIN_RENDERED_FRAMES
@@ -473,12 +474,16 @@ public final class RagdollManager {
         if (source != null && !source.isRemoved()) {
             params[4] = source.yBodyRot * DEGREES_TO_RADIANS;
         }
+        // 无论本地还是远端初态分支，均同步“死亡闭眼”全局配置到 native 层
+        boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
+        lastCloseEyesOnDeath = closeEyesOnDeath;
+        nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
+
         var remoteStart = corpse.mpRemoteStart;
         float baseGravityY = GRAVITY_METERS_PER_SEC2 / corpse.unitToMeter;
         float resolvedGravityMult;
-        if (remoteStart != null && remoteStart.hasPhysicsParams()) {
-            // 远端玩家倒地：直接沿用对端单包发来的速度向量、关节强度、已解析物理参数（含随机结果）与随机姿势种子，
-            // 纯本地 Bullet 顺滑演算，中途 0 网络传输。
+        if (remoteStart != null) {
+            // 对齐远端初态起点、朝向与地面高度（兼顾新版 77 字节完整包与旧版 37 字节包）
             corpse.x = remoteStart.worldX();
             corpse.y = remoteStart.worldY();
             corpse.z = remoteStart.worldZ();
@@ -486,10 +491,20 @@ public final class RagdollManager {
             corpse.centerX = corpse.x;
             corpse.centerY = corpse.y;
             corpse.centerZ = corpse.z;
+            params[4] = remoteStart.yawRadians();
+            Minecraft mcGround = Minecraft.getInstance();
+            if (mcGround != null && mcGround.level != null) {
+                corpse.groundWorldY = freezeController.sampleGroundY(
+                        mcGround.level, corpse.x, corpse.y, corpse.z, corpse.groundWorldY);
+                params[0] = (float) ((corpse.groundWorldY - corpse.y) / corpse.unitToMeter);
+            }
+        }
+        if (remoteStart != null && remoteStart.hasPhysicsParams()) {
+            // 远端玩家倒地：直接沿用对端单包发来的速度向量、关节强度、已解析物理参数（含随机结果）与随机姿势种子，
+            // 纯本地 Bullet 顺滑演算，中途 0 网络传输。
             params[1] = remoteStart.velX();
             params[2] = remoteStart.velY();
             params[3] = remoteStart.velZ();
-            params[4] = remoteStart.yawRadians();
             params[6] = remoteStart.friction();
             params[7] = remoteStart.restitution();
             params[8] = remoteStart.linearDamping();
@@ -498,17 +513,7 @@ public final class RagdollManager {
             params[10] = baseGravityY * resolvedGravityMult;
             params[11] = remoteStart.jointStrength();
             params[15] = remoteStart.randomSeed();
-            Minecraft mcGround = Minecraft.getInstance();
-            if (mcGround != null && mcGround.level != null) {
-                corpse.groundWorldY = freezeController.sampleGroundY(
-                        mcGround.level, corpse.x, corpse.y, corpse.z, corpse.groundWorldY);
-                params[0] = (float) ((corpse.groundWorldY - corpse.y) / corpse.unitToMeter);
-            }
         } else {
-            // 以启物理当刻读取的实时配置为准，允许玩家在不重进游戏时立刻切换随机/关节强度/死亡闭眼/世界交互开关
-            boolean closeEyesOnDeath = ConfigManager.isRagdollCloseEyesOnDeath();
-            lastCloseEyesOnDeath = closeEyesOnDeath;
-            nativeGateway.safeSetCloseEyesOnDeath(closeEyesOnDeath);
             // 重置基准重力与关节强度，保证同一具 Corpse 二次启物理或重算时完全幂等（避免 params[10] 累乘或被 0 锁死）
             RagdollPhysicsParamsHelper.resetBaseGravity(params, GRAVITY_METERS_PER_SEC2, MODEL_SCALE);
             params[11] = ConfigManager.getRagdollJointStrength();
@@ -587,8 +592,6 @@ public final class RagdollManager {
                 && com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance().hasAnyEligibleRagdollPeer()) {
             int syncId = (int) (corpse.id & 0x7FFFFFFFL);
             corpse.mpPublishedStart = true;
-            corpse.mpSentFrozen = true;
-            corpse.mpLastPoseSentMs = System.currentTimeMillis();
             com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
                     .publishLocalRagdollStart(
                             syncId, corpse.x, corpse.y, corpse.z,
@@ -904,12 +907,21 @@ public final class RagdollManager {
             return;
         }
         var mp = com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance();
-        var remoteStart = mp.getLatestRemoteRagdollStartForPlayer(corpse.subjectId);
-        if (remoteStart == null || corpse.mpAppliedStartId == remoteStart.corpseSyncId()) {
+        var remoteStart = mp.consumeRemoteRagdollStartForPlayer(corpse.subjectId);
+        if (remoteStart == null) {
+            return;
+        }
+        double dx = remoteStart.worldX() - corpse.x;
+        double dy = remoteStart.worldY() - corpse.y;
+        double dz = remoteStart.worldZ() - corpse.z;
+        double maxDistSq = MAX_REMOTE_RAGDOLL_START_DISTANCE * MAX_REMOTE_RAGDOLL_START_DISTANCE;
+        if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)
+                || (dx * dx + dy * dy + dz * dz) > maxDistSq) {
+            LOGGER.debug("[Ragdoll] 丢弃过远或异常的远端初态包: id={} player={} startId={}",
+                    corpse.id, corpse.subjectId, remoteStart.corpseSyncId());
             return;
         }
         corpse.mpRemoteStart = remoteStart;
-        corpse.mpAppliedStartId = remoteStart.corpseSyncId();
         corpse.x = remoteStart.worldX();
         corpse.y = remoteStart.worldY();
         corpse.z = remoteStart.worldZ();
@@ -925,11 +937,6 @@ public final class RagdollManager {
             com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
                     .publishLocalRagdollRemove((int) (corpse.id & 0x7FFFFFFFL));
             corpse.mpPublishedStart = false;
-        }
-        if (corpse.mpRemoteAuthoritative && handle != 0L) {
-            com.shiroha.mmdskin.player.sync.mp.MpSyncClientManager.getInstance()
-                    .clearCachedRagdollBoneMap(handle);
-            corpse.mpRemoteAuthoritative = false;
         }
         nativeGateway.disableRagdoll(handle, corpse.id);
         Long indexedId = corpseIdByEntity.get(corpse.sourceEntity);

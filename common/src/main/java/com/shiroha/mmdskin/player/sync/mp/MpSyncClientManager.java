@@ -85,10 +85,11 @@ public final class MpSyncClientManager {
         }
     }
 
+    private record RemoteCorpseKey(UUID owner, int corpseSyncId) {}
+
     private final Map<UUID, RemotePeer> remotePeers = new ConcurrentHashMap<>();
-    private final Map<Integer, MpSyncCodec.RagdollStart> remoteRagdollStarts = new ConcurrentHashMap<>();
-    private final Map<Integer, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
-    private final Map<Integer, UUID> remoteCorpseOwners = new ConcurrentHashMap<>();
+    private final Map<UUID, MpSyncCodec.RagdollStart> pendingRemoteRagdollStarts = new ConcurrentHashMap<>();
+    private final Map<RemoteCorpseKey, MpSyncCodec.RagdollPoseFrame> remoteRagdollPoses = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> remotePlayerActiveCorpse = new ConcurrentHashMap<>();
     private final Map<Long, int[]> cachedRagdollBoneMaps = new ConcurrentHashMap<>();
     private final Object ragdollScratchLock = new Object();
@@ -178,9 +179,8 @@ public final class MpSyncClientManager {
         }
         p2pCoordinator.clear();
         remotePeers.clear();
-        remoteRagdollStarts.clear();
+        pendingRemoteRagdollStarts.clear();
         remoteRagdollPoses.clear();
-        remoteCorpseOwners.clear();
         remotePlayerActiveCorpse.clear();
         cachedRagdollBoneMaps.clear();
         localModelHandle = 0L;
@@ -493,12 +493,7 @@ public final class MpSyncClientManager {
                 }
                 MpSyncCodec.RagdollStart start = MpSyncCodec.decodeRagdollStart(data);
                 if (start != null) {
-                    int corpseId = start.corpseSyncId();
-                    UUID owner = remoteCorpseOwners.putIfAbsent(corpseId, senderId);
-                    if (owner == null || owner.equals(senderId)) {
-                        remoteRagdollStarts.put(corpseId, start);
-                        remotePlayerActiveCorpse.put(senderId, corpseId);
-                    }
+                    storeRemoteRagdollStart(senderId, start);
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_POSE, MpSyncProtocol.TYPE_RAGDOLL_FREEZE -> {
@@ -507,12 +502,7 @@ public final class MpSyncClientManager {
                 }
                 MpSyncCodec.RagdollPoseFrame frame = MpSyncCodec.decodeRagdollPose(data);
                 if (frame != null) {
-                    int corpseId = frame.corpseSyncId();
-                    UUID owner = remoteCorpseOwners.putIfAbsent(corpseId, senderId);
-                    if (owner == null || owner.equals(senderId)) {
-                        remoteRagdollPoses.put(corpseId, frame);
-                        remotePlayerActiveCorpse.put(senderId, corpseId);
-                    }
+                    storeRemoteRagdollPose(senderId, frame);
                 }
             }
             case MpSyncProtocol.TYPE_RAGDOLL_REMOVE -> {
@@ -520,35 +510,55 @@ public final class MpSyncClientManager {
                     return;
                 }
                 Integer corpseId = MpSyncCodec.decodeRagdollRemove(data);
-                if (corpseId != null && senderId.equals(remoteCorpseOwners.get(corpseId))) {
-                    remoteCorpseOwners.remove(corpseId, senderId);
-                    remoteRagdollStarts.remove(corpseId);
-                    remoteRagdollPoses.remove(corpseId);
-                    remotePlayerActiveCorpse.remove(senderId, corpseId);
+                if (corpseId != null) {
+                    removeRemoteRagdoll(senderId, corpseId);
                 }
             }
             default -> MpSyncMetrics.getInstance().recordDropped();
         }
     }
 
+    void storeRemoteRagdollStart(UUID senderId, MpSyncCodec.RagdollStart start) {
+        if (senderId == null || start == null) {
+            return;
+        }
+        pendingRemoteRagdollStarts.put(senderId, start);
+        remotePlayerActiveCorpse.put(senderId, start.corpseSyncId());
+    }
+
+    void storeRemoteRagdollPose(UUID senderId, MpSyncCodec.RagdollPoseFrame frame) {
+        if (senderId == null || frame == null) {
+            return;
+        }
+        remoteRagdollPoses.put(new RemoteCorpseKey(senderId, frame.corpseSyncId()), frame);
+        remotePlayerActiveCorpse.put(senderId, frame.corpseSyncId());
+    }
+
+    void removeRemoteRagdoll(UUID senderId, int corpseId) {
+        if (senderId == null) {
+            return;
+        }
+        pendingRemoteRagdollStarts.computeIfPresent(senderId,
+                (id, existing) -> existing.corpseSyncId() == corpseId ? null : existing);
+        remoteRagdollPoses.remove(new RemoteCorpseKey(senderId, corpseId));
+        remotePlayerActiveCorpse.remove(senderId, corpseId);
+    }
+
+    MpSyncCodec.RagdollStart pollRemoteRagdollStartUnchecked(UUID playerId) {
+        return playerId == null ? null : pendingRemoteRagdollStarts.remove(playerId);
+    }
+
+    MpSyncCodec.RagdollStart peekRemoteRagdollStartUnchecked(UUID playerId) {
+        return playerId == null ? null : pendingRemoteRagdollStarts.get(playerId);
+    }
+
     public void onPlayerLeave(UUID playerId) {
         if (playerId == null) {
             return;
         }
-        Integer activeCorpse = remotePlayerActiveCorpse.remove(playerId);
-        if (activeCorpse != null && playerId.equals(remoteCorpseOwners.get(activeCorpse))) {
-            remoteCorpseOwners.remove(activeCorpse, playerId);
-            remoteRagdollStarts.remove(activeCorpse);
-            remoteRagdollPoses.remove(activeCorpse);
-        }
-        remoteCorpseOwners.entrySet().removeIf(entry -> {
-            if (playerId.equals(entry.getValue())) {
-                remoteRagdollStarts.remove(entry.getKey());
-                remoteRagdollPoses.remove(entry.getKey());
-                return true;
-            }
-            return false;
-        });
+        pendingRemoteRagdollStarts.remove(playerId);
+        remotePlayerActiveCorpse.remove(playerId);
+        remoteRagdollPoses.keySet().removeIf(key -> playerId.equals(key.owner()));
         RemotePeer removed = remotePeers.remove(playerId);
         if (removed != null) {
             removed.stateMachine.onDisconnect();
@@ -618,11 +628,35 @@ public final class MpSyncClientManager {
         sendRaw(MpSyncCodec.encodeRagdollRemove(corpseSyncId));
     }
 
-    public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(int corpseSyncId) {
-        return remoteRagdollPoses.get(corpseSyncId);
+    public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(UUID ownerId, int corpseSyncId) {
+        if (ownerId == null) {
+            return null;
+        }
+        return remoteRagdollPoses.get(new RemoteCorpseKey(ownerId, corpseSyncId));
     }
 
-    /** 查询指定远端玩家当前最新的权威布娃娃起点（世界坐标 + 朝向 + 身高缩放）。 */
+    public MpSyncCodec.RagdollPoseFrame getRemoteRagdollPose(int corpseSyncId) {
+        for (Map.Entry<RemoteCorpseKey, MpSyncCodec.RagdollPoseFrame> entry : remoteRagdollPoses.entrySet()) {
+            if (entry.getKey().corpseSyncId() == corpseSyncId) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    /** 消费式读取指定远端玩家待认领的权威布娃娃初态包（认领即移除，防止二次死亡复用上次死亡坐标）。 */
+    public MpSyncCodec.RagdollStart consumeRemoteRagdollStartForPlayer(UUID playerId) {
+        if (playerId == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
+            return null;
+        }
+        RemotePeer peer = remotePeers.get(playerId);
+        if (peer == null || !peer.caps.ragdoll()) {
+            return null;
+        }
+        return pollRemoteRagdollStartUnchecked(playerId);
+    }
+
+    /** 查询指定远端玩家当前最新的权威布娃娃起点（只读视图，不消费）。 */
     public MpSyncCodec.RagdollStart getLatestRemoteRagdollStartForPlayer(UUID playerId) {
         if (playerId == null || !ConfigManager.isMpSyncEnabled() || !ConfigManager.isMpSyncRagdoll()) {
             return null;
@@ -631,8 +665,7 @@ public final class MpSyncClientManager {
         if (peer == null || !peer.caps.ragdoll()) {
             return null;
         }
-        Integer corpseId = remotePlayerActiveCorpse.get(playerId);
-        return corpseId == null ? null : remoteRagdollStarts.get(corpseId);
+        return peekRemoteRagdollStartUnchecked(playerId);
     }
 
     /** 判断某远端玩家是否具备活跃的布娃娃同步通道（用于接收端避免重复创建再销毁本地 Bullet 世界）。 */
@@ -654,7 +687,7 @@ public final class MpSyncClientManager {
             return null;
         }
         Integer corpseId = remotePlayerActiveCorpse.get(playerId);
-        return corpseId == null ? null : remoteRagdollPoses.get(corpseId);
+        return corpseId == null ? null : remoteRagdollPoses.get(new RemoteCorpseKey(playerId, corpseId));
     }
 
     /** 将远端 16 段权威布娃娃位姿映射到指定尸体模型上（不创建本地 Bullet 世界）。 */

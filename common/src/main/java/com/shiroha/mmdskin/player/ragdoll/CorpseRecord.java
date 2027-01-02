@@ -76,15 +76,8 @@ final class CorpseRecord {
     /** 共享世界模式下记录上一 tick 部位坐标，供水流推力与浮力阻尼计算。 */
     final float[] prevWorldPartPos = new float[48];
     boolean hasPrevWorldPartPos;
-    /** 联机同步状态：本机布娃娃序号/节流/冻结已发标记；远端权威接管标记。 */
-    int mpSyncSeq;
-    long mpLastPoseSentMs;
-    boolean mpSentFrozen;
+    /** 联机单包初态同步状态（仅在倒地瞬间发/收一次，不再维护旧版流式覆盖字段）。 */
     boolean mpPublishedStart;
-    boolean mpRemoteAuthoritative;
-    int mpLastRemoteSeq = -1;
-    int mpAppliedStartId = -1;
-    boolean mpPendingPoseFlush;
     com.shiroha.mmdskin.player.sync.mp.MpSyncCodec.RagdollStart mpRemoteStart;
     /** 尸体模型实例（异步加载完成后填充）。 */
     MmdModelInstance model;
@@ -167,8 +160,6 @@ final class CorpseRecord {
         this.autoFrozen = false;
         this.permanentFrozen = false;
         this.hasPrevWorldPartPos = false;
-        this.mpPendingPoseFlush = false;
-        this.mpAppliedStartId = -1;
         this.mpRemoteStart = null;
         if (wasRagdollReady) {
             double driftX = this.centerX - this.x;
@@ -203,10 +194,6 @@ final class CorpseRecord {
      *（26.3 移植期踩过的坑）。
      */
     boolean shouldAdvance() {
-        if (mpPendingPoseFlush) {
-            // 远端权威冻结帧刚下发：必须再推进 1 帧把最终姿态写进骨骼和网格，再停止推进
-            return true;
-        }
         if (!ragdollReady && !physicsFrozen) {
             // 布娃娃还没就绪：必须继续推进，骨骼要从绑定姿势（T-pose）走出来。
             return true;

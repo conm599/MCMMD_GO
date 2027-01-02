@@ -238,7 +238,6 @@ final class CorpseRenderSubmitter {
                 && corpse.ragdollReady
                 && corpse.renderedFrames >= RagdollManager.MIN_RENDERED_FRAMES;
         runtime.frameUpdater().updateOnce(frameId, instance, snapshot, deltaSeconds, allowLod);
-        corpse.mpPendingPoseFlush = false;
         corpse.renderedFrames++;
     }
 

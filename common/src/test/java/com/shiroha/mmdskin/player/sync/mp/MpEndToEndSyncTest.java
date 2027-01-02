@@ -223,4 +223,47 @@ class MpEndToEndSyncTest {
         assertNotNull(legacyDecoded);
         assertFalse(legacyDecoded.hasPhysicsParams());
     }
+
+    @Test
+    void remoteRagdollIdsAreIsolatedPerPlayerAndStartsAreConsumedOnce() {
+        MpSyncClientManager mgr = MpSyncClientManager.getInstance();
+        mgr.onDisconnect();
+        try {
+            // 两位不同玩家各自第一次死亡都发 corpseSyncId = 1，不能互抢或静默丢弃
+            MpSyncCodec.RagdollStart startA = new MpSyncCodec.RagdollStart(
+                    1, 10.0, 64.0, 10.0, 0.25f, 17.5f,
+                    true, 1.0f, 0.0f, 0.0f, 1.2f, 0.7f, 0.04f, 0.22f, 0.55f, 1.0f, 111.0f);
+            MpSyncCodec.RagdollStart startB = new MpSyncCodec.RagdollStart(
+                    1, 20.0, 64.0, 20.0, 1.50f, 17.5f,
+                    true, -1.0f, 0.5f, 0.0f, 2.0f, 0.6f, 0.05f, 0.20f, 0.50f, 1.05f, 222.0f);
+            MpSyncCodec.RagdollPoseFrame poseA = new MpSyncCodec.RagdollPoseFrame(
+                    1, 1, false, List.of(new MpSyncCodec.RagdollBodyPose(0, 1f, 0f, 0f, 0f, 0f, 0f, 1f)));
+            MpSyncCodec.RagdollPoseFrame poseB = new MpSyncCodec.RagdollPoseFrame(
+                    1, 1, false, List.of(new MpSyncCodec.RagdollBodyPose(0, 2f, 0f, 0f, 0f, 0f, 0f, 1f)));
+
+            mgr.storeRemoteRagdollStart(HOST, startA);
+            mgr.storeRemoteRagdollStart(GUEST, startB);
+            mgr.storeRemoteRagdollPose(HOST, poseA);
+            mgr.storeRemoteRagdollPose(GUEST, poseB);
+
+            assertEquals(1.0f, mgr.getRemoteRagdollPose(HOST, 1).bodies().get(0).px(), 1e-4f);
+            assertEquals(2.0f, mgr.getRemoteRagdollPose(GUEST, 1).bodies().get(0).px(), 1e-4f);
+
+            // 消费式读取：首次认领 A 的初态后立即移除，二次死亡不会复用旧初态；也不影响 B
+            MpSyncCodec.RagdollStart consumedA = mgr.pollRemoteRagdollStartUnchecked(HOST);
+            assertNotNull(consumedA);
+            assertEquals(10.0, consumedA.worldX(), 1e-6);
+            assertEquals(null, mgr.pollRemoteRagdollStartUnchecked(HOST));
+            assertNotNull(mgr.peekRemoteRagdollStartUnchecked(GUEST));
+            assertEquals(20.0, mgr.peekRemoteRagdollStartUnchecked(GUEST).worldX(), 1e-6);
+
+            // 移除 A 的 1 号尸体不会误删 B 的 1 号尸体
+            mgr.removeRemoteRagdoll(HOST, 1);
+            assertEquals(null, mgr.getRemoteRagdollPose(HOST, 1));
+            assertNotNull(mgr.getRemoteRagdollPose(GUEST, 1));
+            assertEquals(20.0, mgr.pollRemoteRagdollStartUnchecked(GUEST).worldX(), 1e-6);
+        } finally {
+            mgr.onDisconnect();
+        }
+    }
 }
