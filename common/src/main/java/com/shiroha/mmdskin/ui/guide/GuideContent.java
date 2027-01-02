@@ -126,7 +126,11 @@ public final class GuideContent {
                             new Entry("pf_shader",
                                     "gui.mmdskin.guide.pf_shader.title", "光影（Iris）兼容说明",
                                     "gui.mmdskin.guide.pf_shader.body",
-                                    "开启 Iris 光影后若模型发暗、泛白或掉帧，可在「光影兼容」页签切换是否走 Iris 实体管线，并按需调整 Iris 抽样 LOD。大部分情况下符合预期。")
+                                    "开启 Iris 光影后若模型发暗、泛白或掉帧，可在「光影兼容」页签切换是否走 Iris 实体管线，并按需调整 Iris 抽样 LOD。大部分情况下符合预期。"),
+                            new Entry("pf_sr",
+                                    "gui.mmdskin.guide.pf_sr.title", "Super Resolution（超分辨率）搭配提示",
+                                    "gui.mmdskin.guide.pf_sr.body",
+                                    "与 Super Resolution 模组共存时，请使用自带 superresolution.json 适配的光影包（如 Sundial Lite），切勿对未适配光影强开「启用未适配光影兼容模式」（实测 MakeUp 会直接白屏）。\n若模型在光影下变成折面/马赛克小人儿，请在光影设置 →「法线」中开启「实体顶点TBN」（Entity vertex TBN），恢复平滑曲面法线。")
                     )),
             new Section(
                     "multiplayer",
